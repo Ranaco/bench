@@ -28,6 +28,11 @@ export interface MotorSpec {
   readonly ratedAmps: number;
   /** The fastest it's built to turn, rpm ("nmax"). */
   readonly maxRpm: number;
+  /**
+   * For a gear motor: how many turns of the motor make one turn of its output shaft. Every other number here is the
+   * motor's own, before the gears. Without gears, 1.
+   */
+  readonly gearRatio?: number;
 }
 
 /**
@@ -47,6 +52,58 @@ export const FAULHABER_1516_009SR: MotorSpec = {
   stallTorque: 1.61e-3,
   ratedAmps: 0.18,
   maxRpm: 15000,
+};
+
+/** Radians a second in one rpm. */
+const RPM = (2 * Math.PI) / 60;
+
+/** Adafruit's bench test of one TT motor (product 3777): volts, no-load amps, no-load output rpm, stall amps. */
+const TT_BENCH_TEST = [
+  [3, 0.15, 120, 1.1],
+  [4.5, 0.155, 185, 1.2],
+  [6, 0.16, 250, 1.5],
+] as const;
+const TT_GEARS = 48;
+/** The winding: the middle measurement's stall, 4.5 V ÷ 1.2 A. */
+const TT_OHMS = TT_BENCH_TEST[1][0] / TT_BENCH_TEST[1][3];
+/** Volts per radian a second, the motor's own: what each no-load run leaves for turning, averaged over all three. */
+const TT_TORQUE_PER_AMP =
+  TT_BENCH_TEST.map(([volts, amps, rpm]) => (volts - amps * TT_OHMS) / (rpm * TT_GEARS * RPM)).reduce((a, b) => a + b) /
+  TT_BENCH_TEST.length;
+
+/**
+ * The yellow "TT" gear motor nearly every two-wheeled robot kit uses, as Adafruit sells it (product 3777: 3 to 6 V,
+ * gears 1:48), from what its page gives. Its maker publishes no datasheet, so most of these are worked out from
+ * Adafruit's bench test of one motor (no load: 150 mA at 120 rpm on 3 V, 155 mA at 185 on 4.5 V, 160 mA at 250 on
+ * 6 V; held still: 1.1, 1.2 and 1.5 A), and say so. Every figure is the motor's own, before its gears.
+ *
+ *   ohms           the 4.5 V stall, 4.5 V ÷ 1.2 A. The same motor measured 1.1 A at 3 V and 1.5 A at 6 V, which
+ *                  this puts at 0.80 and 1.60 A: "there will be variation from motor to motor", as the page says.
+ *   torquePerAmp   from the three no-load runs, averaged: each leaves (volts − current × ohms) for turning.
+ *   frictionTorque what its 160 mA at no load, 6 V, pays for.
+ *   noLoadRpm      250 rpm at the output on 6 V, × 48.
+ *   henries,
+ *   inertia        Bench's estimates: no maker of these publishes them. The inertia is a rotor about 13 mm across
+ *                  and 12 mm long, mostly iron; the inductance only sets how fast its current rises, in about 0.05 ms,
+ *                  far quicker than anything Bench shows.
+ *   stallTorque    what this model gives held still on 6 V, its own. The page's 0.8 kg·cm at the output is after
+ *                  gears that lose most of it, which Bench doesn't model yet.
+ *   ratedAmps      its 6 V stall current: no continuous rating is published.
+ *   maxRpm         the 6 V no-load speed, with the ±10% the page gives its speeds.
+ */
+export const ADAFRUIT_3777_TT: MotorSpec = {
+  volts: 6,
+  ohms: TT_OHMS,
+  henries: 0.2e-3,
+  torquePerAmp: TT_TORQUE_PER_AMP,
+  frictionTorque: TT_TORQUE_PER_AMP * TT_BENCH_TEST[2][1],
+  inertia: 1.6e-7,
+  noLoadAmps: TT_BENCH_TEST[2][1],
+  noLoadRpm: TT_BENCH_TEST[2][2] * TT_GEARS,
+  stallTorque: TT_TORQUE_PER_AMP * (TT_BENCH_TEST[2][0] / TT_OHMS - TT_BENCH_TEST[2][1]),
+  ratedAmps: TT_BENCH_TEST[2][3],
+  maxRpm: TT_BENCH_TEST[2][2] * TT_GEARS * 1.1,
+  gearRatio: TT_GEARS,
 };
 
 /**

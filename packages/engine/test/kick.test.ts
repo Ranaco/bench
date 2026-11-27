@@ -159,7 +159,7 @@ describe('Small steps', () => {
     const plus = c.node('plus');
     const collector = c.node('collector');
     const base = c.node('base');
-    const chip = c.add(new Esp32('U1', vdd, gnd, { 2: gpio2 }));
+    const chip = c.add(new Esp32('U1', vdd, gnd, { 2: gpio2 }, { v5: c.node('5V') }));
     c.add(new Battery('B1', plus, gnd, ENERGIZER_522.volts, ENERGIZER_522.ohms));
     c.add(new Coil('L1', plus, collector, HENRIES, OHMS));
     const q = c.add(new Transistor('Q1', collector, base, gnd));

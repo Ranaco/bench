@@ -17,6 +17,8 @@ import transistorText from '../../../../packages/engine/src/models/transistor/de
 import motorText from '../../../../packages/engine/src/models/motor/default.ts?raw';
 import diodeText from '../../../../packages/engine/src/parts/diode.ts?raw';
 import driverText from '../../../../packages/engine/src/models/driver/default.ts?raw';
+import regulatorText from '../../../../packages/engine/src/models/regulator/default.ts?raw';
+import servoText from '../../../../packages/engine/src/parts/servo.ts?raw';
 import ledStub from '../../../../packages/engine/src/lesson-1-light-an-led/led.ts?raw';
 import switchStub from '../../../../packages/engine/src/lesson-2-switches/switch.ts?raw';
 import potentiometerStub from '../../../../packages/engine/src/lesson-3-knob/potentiometer.ts?raw';
@@ -25,6 +27,7 @@ import transistorStub from '../../../../packages/engine/src/lesson-5-transistors
 import gpioStub from '../../../../packages/engine/src/lesson-6-microcontroller/gpio.ts?raw';
 import motorStub from '../../../../packages/engine/src/lesson-7-motors/motor.ts?raw';
 import driverStub from '../../../../packages/engine/src/lesson-8-direction/driver.ts?raw';
+import regulatorStub from '../../../../packages/engine/src/lesson-9-power/regulator.ts?raw';
 import programStub from '../../../../packages/engine/src/lesson-6-microcontroller/program.ts?raw';
 
 /**
@@ -46,6 +49,8 @@ export const DEFAULT_SOURCES: Readonly<Record<ModuleId, string>> = {
   diode: diodeText,
   motor: motorText,
   driver: driverText,
+  regulator: regulatorText,
+  servo: servoText,
 };
 
 /** Where each of Bench's defaults is written, in Bench's own code: change one there and it changes everywhere. */
@@ -64,6 +69,8 @@ export const DEFAULT_FILES: Readonly<Record<ModuleId, string>> = {
   diode: 'packages/engine/src/parts/diode.ts',
   motor: 'packages/engine/src/models/motor/default.ts',
   driver: 'packages/engine/src/models/driver/default.ts',
+  regulator: 'packages/engine/src/models/regulator/default.ts',
+  servo: 'packages/engine/src/parts/servo.ts',
 };
 
 /** The parts you write in lessons, and the lesson that introduces each. */
@@ -76,6 +83,7 @@ export const LESSON_MODULES = {
   gpio: 'microcontroller',
   motor: 'motors',
   driver: 'direction',
+  regulator: 'power',
 } as const satisfies Partial<Record<ModuleId, string>>;
 
 export type LessonModule = keyof typeof LESSON_MODULES;
@@ -92,6 +100,7 @@ export const STUB_SOURCES: Readonly<Record<LessonModule, string>> = {
   gpio: gpioStub,
   motor: motorStub,
   driver: driverStub,
+  regulator: regulatorStub,
 };
 
 /** What Lesson 6's ESP32 starts with. */

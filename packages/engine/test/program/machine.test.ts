@@ -3,7 +3,7 @@
  * for all three of your pin's jobs.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Circuit, Esp32, Gpio, Machine, Machines, NotWrittenYet, ProgramRunner, Resistor, Switch, TACT_SWITCH, type Node, type Program, type Stamp } from '../../src/index';
+import { Circuit, Esp32, ESP32_CHIP, Gpio, Machine, Machines, NotWrittenYet, ProgramRunner, Resistor, Switch, TACT_SWITCH, type Node, type Program, type Stamp } from '../../src/index';
 import {
   analogRead,
   delay,
@@ -38,7 +38,7 @@ function board(program: Program) {
   const vdd = c.node('3V3');
   const gnd = c.node('GND');
   const pins = { 2: c.node('GPIO2'), 4: c.node('GPIO4'), 34: c.node('GPIO34') };
-  const chip = c.add(new Esp32('U1', vdd, gnd, pins));
+  const chip = c.add(new Esp32('U1', vdd, gnd, pins, { v5: c.node('5V') }));
   const machine = new Machine(c, chip, new ProgramRunner(program), { 34: 1 });
   return { c, vdd, gnd, pins, chip, machine };
 }
@@ -78,15 +78,35 @@ const FAST: Program = {
 
 describe.runIf(gpioWritten)('An ESP32 running a program', () => {
   it('blinks: the pin goes HIGH and LOW every 500 ms of the circuit’s time', async () => {
-    const { c, gnd, pins, machine } = board(BLINK);
+    const { c, vdd, gnd, pins, machine } = board(BLINK);
     c.add(new Resistor('R1', pins[2], gnd, 330));
     await run(machine, 0.25);
-    expect(c.across(pins[2], gnd)).toBeCloseTo((3.3 * 330) / (330 + 16.5), 6); // HIGH, through the driver's 16.5 Ω
+    // HIGH, through the driver's 16.5 Ω, from the 3V3 rail: its regulator holds it a hair under 3.3 V under load.
+    expect(c.across(vdd, gnd)).toBeCloseTo(3.3, 2);
+    expect(c.across(pins[2], gnd)).toBeCloseTo((c.across(vdd, gnd) * 330) / (330 + 16.5), 6);
     await run(machine, 0.5);
     expect(c.across(pins[2], gnd)).toBeCloseTo(0, 6);
     await run(machine, 1.4);
     expect(machine.serial).toBe('on 2\noff 502\non 1002\noff 1502\non 2002\n'); // setup() at 1 ms, loop() from 2
     expect(machine.failure).toBeUndefined();
+  });
+
+  it('counts millis() from when its program started, not from when the circuit did, as an upload restarts the clock', async () => {
+    const c = new Circuit();
+    const chip = c.add(new Esp32('U1', c.node('3V3'), c.node('GND'), { 2: c.node('GPIO2') }, { v5: c.node('5V') }));
+    c.step(1); // the board's been running a second before this program arrives
+    const program: Program = {
+      setup() {
+        Serial.println(`setup ${String(millis())}`);
+      },
+      async loop() {
+        Serial.println(`loop ${String(millis())}`);
+        await delay(100);
+      },
+    };
+    const machine = new Machine(c, chip, new ProgramRunner(program));
+    await run(machine, 0.15);
+    expect(machine.serial).toBe('setup 1\nloop 2\nloop 102\n');
   });
 
   it('prints the same and ends the same at any frame rate', async () => {
@@ -129,7 +149,8 @@ describe.runIf(gpioWritten)('An ESP32 running a program', () => {
     expect(pin?.highShare).toBeCloseTo(0.5, 1);
     expect(pin?.volts).toBeCloseTo(on / 2, 1);
     expect(pin?.amps).toBeCloseTo(on / 330 / 2, 3);
-    expect(averages?.supplyAmps).toBeCloseTo(on / 330 / 2, 3); // all of it, out of the 3V3 supply
+    // Out of the 3V3 supply: the pin's, and the chip's own draw beside it (68 mA at 3.3 V).
+    expect(averages?.supplyAmps).toBeCloseTo(on / 330 / 2 + ESP32_CHIP.runningAmps, 3);
     expect(pin?.switches).toBeGreaterThan(100); // HIGH and LOW 62 times each in 250 ms
     expect(averages?.pins.get(4)?.highShare).toBe(0); // an input never drives
     expect(machine.takeAverages()).toBeUndefined(); // no ticks since
@@ -279,7 +300,7 @@ describe('Two ESP32s on one circuit', () => {
       const vdd = c.node(`${label}.3V3`);
       const gnd = c.node(`${label}.GND`);
       const pin = c.node(`${label}.GPIO2`);
-      const esp = c.add(new Esp32(label, vdd, gnd, { 2: pin }));
+      const esp = c.add(new Esp32(label, vdd, gnd, { 2: pin }, { v5: c.node(`${label}.5V`) }));
       c.add(new Resistor(`R${label}`, pin, gnd, 330));
       return { esp, gnd, pin };
     };

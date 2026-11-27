@@ -6,6 +6,8 @@
  * These calls only work while Bench is running your program. They talk to whichever board is running it right now.
  */
 
+import { arduinoMap, attachRange, pulseTicks, SERVO_MAX_MICROSECONDS, SERVO_MIN_MICROSECONDS, SERVO_TIMER_BITS, ticksToUs, toInt, writeToMicroseconds } from './esp32servo';
+
 export const LOW = 0;
 export const HIGH = 1;
 export type PinLevel = typeof LOW | typeof HIGH;
@@ -24,6 +26,8 @@ export interface Host {
   digitalWrite(pin: number, level: PinLevel): void;
   digitalRead(pin: number): PinLevel;
   analogRead(pin: number): number;
+  /** Sends a servo pulses of `microseconds` on `pin`, or stops (undefined): what a Servo's attach() and write() do. */
+  servo(pin: number, microseconds: number | undefined): void;
   print(text: string): void;
 }
 
@@ -122,6 +126,77 @@ export function delay(ms: number): Promise<void> {
     s.park(waiting);
   });
 }
+
+/**
+ * A hobby servo on one pin, as the ESP32Servo library has it: `const steering = new Servo()` at the top, then
+ * `steering.attach(5)` in setup() and `steering.write(90)` to turn it. The pin then sends one pulse every 20 ms, its
+ * width the angle: write(0) to write(180) maps onto 544–2400 µs, or the range given to attach(pin, min, max). A
+ * value of 500 or more is taken as microseconds. Like the library, each pulse is rounded to its timer's steps
+ * (19.5 µs), so a write() and the read() after it can differ by a degree.
+ */
+export class Servo {
+  private pin: number | undefined;
+  private min = SERVO_MIN_MICROSECONDS;
+  private max = SERVO_MAX_MICROSECONDS;
+  private bits = SERVO_TIMER_BITS;
+  /** The pulse it sends, in timer ticks; undefined until the first write(). */
+  private ticks: number | undefined;
+
+  /** Starts sending this pin's pulses (from the first write()). Returns its PWM channel, 1 up. */
+  attach(pin: number, min = SERVO_MIN_MICROSECONDS, max = SERVO_MAX_MICROSECONDS): number {
+    const [low, high] = attachRange(min, max);
+    this.min = low;
+    this.max = high;
+    this.pin = toInt(pin);
+    // Set up, but nothing sent until a write().
+    board('Servo.attach()').host.servo(this.pin, undefined);
+    attachedCount += 1;
+    return attachedCount;
+  }
+
+  /** Turns it: 0 to 180 degrees, or a pulse width in µs from 500 up. */
+  write(value: number): void {
+    this.writeMicroseconds(writeToMicroseconds(value, this.min, this.max));
+  }
+
+  /** Sends pulses `us` microseconds wide (held between min and max). */
+  writeMicroseconds(us: number): void {
+    const session = board('Servo.writeMicroseconds()');
+    if (this.pin === undefined) return; // As the library: nothing happens on a Servo that isn't attached.
+    this.ticks = pulseTicks(us, this.min, this.max, this.bits);
+    session.host.servo(this.pin, ticksToUs(this.ticks, this.bits));
+  }
+
+  /** The angle it was last sent, 0 to 180 (from the pulse, so a degree off what was written, at times). */
+  read(): number {
+    return arduinoMap(this.readMicroseconds(), this.min, this.max, 0, 180);
+  }
+
+  /** The pulse it sends, µs (whole); 0 when it isn't attached. */
+  readMicroseconds(): number {
+    return this.pin === undefined || this.ticks === undefined ? 0 : Math.trunc(ticksToUs(this.ticks, this.bits));
+  }
+
+  attached(): boolean {
+    return this.pin !== undefined;
+  }
+
+  /** Its timer's bits, 10 to 20: more is finer pulses. Set before attach(). */
+  setTimerWidth(bits: number): void {
+    this.bits = Math.min(20, Math.max(10, toInt(bits)));
+  }
+
+  /** Stops its pulses, and lets the pin go. */
+  detach(): void {
+    if (this.pin === undefined) return;
+    board('Servo.detach()').host.servo(this.pin, undefined);
+    this.pin = undefined;
+    this.ticks = undefined;
+  }
+}
+
+/** How many Servos this run has attached: each gets the next channel. */
+let attachedCount = 0;
 
 /** The serial port: what your program prints, for the Serial Monitor. */
 export const Serial = {

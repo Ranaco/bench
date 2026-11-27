@@ -25,6 +25,14 @@ export const ENERGIZER_522: CellSpec = { volts: 9.35, ohms: 1.75 };
 export const ENERGIZER_E91: CellSpec = { volts: 1.5, ohms: 0.225 };
 
 /**
+ * An AA alkaline cell well into its life: read from the Energizer Alkaline Handbook's fig. 10 ("Internal Resistance
+ * change as battery is discharged": an AA at a 50 mA drain, its resistance measured each hour by a 1 s pulse). About
+ * 40 hours in, roughly three quarters of the way to flat, it sits near 1.2 V and its resistance has risen from about
+ * 0.13 Ω to about 0.5 Ω. Curve readings, so approximate; a cell's resistance climbs as it wears, its voltage falls.
+ */
+export const WORN_AA: CellSpec = { volts: 1.2, ohms: 0.5 };
+
+/**
  * Battery: a push of `volts`, with a little resistance inside it.
  *
  *   plus ──/\/\/── cell ──| |── minus

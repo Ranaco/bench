@@ -29,6 +29,24 @@ function sheetOf(supply: Supply): SpecSheet {
         ['datasheet', '1.5 V a cell, where its light-load test curves start; two cells in series.'],
         ['datasheet', '“150 to 300 milliohms (fresh)” a cell: the middle of that range, twice.'],
       );
+    case '4aa':
+      return sheet(
+        'Energizer',
+        'E91 × 4',
+        'Four AA alkaline cells in series, fresh: what a robot kit’s battery holder takes',
+        'E91 datasheet (EBC-1102Q)',
+        ['datasheet', '1.5 V a cell, where its light-load test curves start; four cells in series.'],
+        ['datasheet', '“150 to 300 milliohms (fresh)” a cell: the middle of that range, four times.'],
+      );
+    case '4aa-worn':
+      return sheet(
+        'Energizer',
+        'AA × 4, worn',
+        'Four AA alkaline cells well into their life, about three quarters of the way to flat',
+        'Energizer Alkaline Handbook, fig. 10 (internal resistance as an AA discharges at 50 mA)',
+        ['estimate', 'About 1.2 V a cell some 40 hours into the handbook’s 50 mA test: read off its curve.'],
+        ['estimate', 'About 0.5 Ω a cell by then, up from about 0.13 Ω fresh: read off the same curve. A worn cell’s resistance is what pulls it down under a load.'],
+      );
     case 'usb':
       return sheet(
         'USB',

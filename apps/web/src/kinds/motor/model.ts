@@ -1,5 +1,16 @@
-import type { MotorModel } from '@bench/engine';
-import { defineKind } from '../kind';
+import { ADAFRUIT_3777_TT, FAULHABER_1516_009SR, type MotorModel, type MotorSpec } from '@bench/engine';
+import { defineKind, type Props } from '../kind';
+
+/** The motors in the kit: the precise one Lessons 7 and 8 use, and the gear motor a robot car runs on. */
+export const MOTOR_MODELS = [
+  { id: 'faulhaber-1516', label: 'Faulhaber 1516', detail: '9 V micromotor', board: '1516 SR', spec: FAULHABER_1516_009SR },
+  { id: 'tt', label: 'TT gear motor', detail: '6 V, gears 1:48', board: 'TT 1:48', spec: ADAFRUIT_3777_TT },
+] as const satisfies readonly { id: string; label: string; detail: string; board: string; spec: MotorSpec }[];
+
+export type MotorModelId = (typeof MOTOR_MODELS)[number]['id'];
+
+/** The motor a part's saved setting names: the Faulhaber when it names none (every motor before there was a choice). */
+export const motorModelFor = (props: Props) => MOTOR_MODELS.find((m) => m.id === props.model) ?? MOTOR_MODELS[0];
 
 /** Radians a second in one rpm. */
 export const RPM = (2 * Math.PI) / 60;
@@ -27,9 +38,9 @@ export const motor = defineKind<MotorModel, MotorMemo>({
     { id: 'minus', x: 0, y: 60, name: 'minus (−)' },
   ],
   box: { x: -30, y: -60, width: 60, height: 120 }, // out to its circle
-  defaults: {},
+  defaults: { model: 'faulhaber-1516' },
   modules: ['motor'],
-  create: (label, nodes, _props, code) => new code.motor(label, nodes.plus, nodes.minus),
+  create: (label, nodes, props, code) => new code.motor(label, nodes.plus, nodes.minus, motorModelFor(props).spec),
   memo: () => ({ halves: [] }),
   track: ({ c, part, memo, written, failed }) => {
     if (!written || failed) return;

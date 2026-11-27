@@ -31,17 +31,20 @@ export interface Writes {
   readonly floating: number[];
   /** Pins it read with analogRead(). */
   readonly analog: number[];
+  /** Servo pulses it set, in order: a pin, and each pulse's width in µs (null: it stopped sending them). */
+  readonly servos: (readonly [pin: number, microseconds: number | null])[];
 }
 
 /** A Host that reads from a snapshot and writes down what the program does. */
 class SnapshotHost implements Host {
-  readonly writes: { modes: [number, PinMode][]; levels: [number, boolean][]; printed: string; floating: number[]; analog: number[] } = {
-    modes: [],
-    levels: [],
-    printed: '',
-    floating: [],
-    analog: [],
-  };
+  readonly writes: {
+    modes: [number, PinMode][];
+    levels: [number, boolean][];
+    printed: string;
+    floating: number[];
+    analog: number[];
+    servos: [number, number | null][];
+  } = { modes: [], levels: [], printed: '', floating: [], analog: [], servos: [] };
 
   constructor(private readonly snapshot: Snapshot) {}
 
@@ -84,6 +87,13 @@ class SnapshotHost implements Host {
     if (value === undefined) throw new ProgramMistake(`GPIO${String(pin)} can’t be read with analogRead() on this board.`);
     this.writes.analog.push(pin);
     return value;
+  }
+
+  servo(pin: number, microseconds: number | undefined): void {
+    if (this.pin(pin).inputOnly) {
+      throw new ProgramMistake(`GPIO${String(pin)} can only read: it has no output driver to send a servo its pulses.`);
+    }
+    this.writes.servos.push([pin, microseconds ?? null]);
   }
 
   print(text: string): void {

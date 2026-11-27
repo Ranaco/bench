@@ -82,7 +82,7 @@ describe('Loading part code from text', () => {
       export class Esp32 extends Base { readonly pinCode = Gpio; }`;
     const code = buildCode({ gpio: { text: pin, file: 'gpio.ts' }, esp32: { text: esp32, file: 'esp32.ts' } }, DEFAULTS);
     expect(code.gpio).not.toBe(DEFAULTS.gpio);
-    const chip = new code.esp32('U1', 1 as never, 2 as never, {});
+    const chip = new code.esp32('U1', 1 as never, 2 as never, {}, { v5: 3 as never });
     expect((chip as unknown as { pinCode: unknown }).pinCode).toBe(code.gpio);
     expect(code.resistor).toBe(Resistor); // what isn't given stays as it was
   });

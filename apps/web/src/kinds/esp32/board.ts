@@ -3,7 +3,7 @@ import type { AdcUnit } from '@bench/engine';
 /**
  * The ESP32-DevKitC V4's pins on Bench's board: a handful of its 38, in the same order down each side as on the real
  * board (3V3, then GPIO34, 32 and 33 down the left; GPIO21, 19, 18, 5, 4 and 2 down the right), with a GND at the
- * foot of each. Which pins can analogRead(), and on which converter, and which can only read, are from the ESP32
+ * foot of each, and the 5V pin below the left one's, last on that side as on the board. Which pins can analogRead(), and on which converter, and which can only read, are from the ESP32
  * datasheet v5.3 (its pin table; "GPIO pins 34-39 are input-only").
  */
 export interface Esp32Pin {
@@ -26,6 +26,7 @@ export const ESP32_PINS: readonly Esp32Pin[] = [
   { id: 'gpio32', name: 'GPIO32', gpio: 32, adc: 1, x: -100, y: 0 },
   { id: 'gpio33', name: 'GPIO33', gpio: 33, adc: 1, x: -100, y: 20 },
   { id: 'gnd', name: 'GND', x: -100, y: 60 },
+  { id: 'v5', name: '5V', x: -100, y: 80 },
   { id: 'gpio21', name: 'GPIO21', gpio: 21, x: 100, y: -60 },
   { id: 'gpio19', name: 'GPIO19', gpio: 19, x: 100, y: -40 },
   { id: 'gpio18', name: 'GPIO18', gpio: 18, x: 100, y: -20 },
@@ -44,4 +45,4 @@ export const ESP32_ADC: Readonly<Partial<Record<number, AdcUnit>>> = Object.from
 );
 
 /** The body's half-width and half-height, inside the pins' leads. */
-export const ESP32_BODY = { halfX: 80, halfY: 80 };
+export const ESP32_BODY = { halfX: 80, halfY: 100 };

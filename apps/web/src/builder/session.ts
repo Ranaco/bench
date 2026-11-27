@@ -6,6 +6,7 @@ import {
   copyParts,
   EMPTY_BOARD,
   moveParts,
+  namePart,
   pasteClip,
   removeItems,
   rotateParts,
@@ -61,6 +62,8 @@ export interface Session {
   /** Turns the given parts, or every selected part. */
   readonly rotate: (ids?: readonly string[]) => void;
   readonly setProp: (id: string, key: string, value: string | number) => void;
+  /** Gives a part your own name for it; a blank name takes it away. */
+  readonly namePart: (id: string, name: string) => void;
   /** Removes everything selected, in one undo step. */
   readonly remove: () => void;
   readonly duplicate: () => void;
@@ -391,6 +394,10 @@ export function useSessionState(source: SessionSource, parts: readonly PartKind[
     rotate,
     setProp: (id, key, value) => {
       history.commit((b) => setProp(b, id, key, value), `prop:${id}:${key}`);
+    },
+    namePart: (id, name) => {
+      // Typing a name is one change to undo, not one a letter.
+      history.commit((b) => namePart(b, id, name), `name:${id}`);
     },
     remove,
     duplicate,

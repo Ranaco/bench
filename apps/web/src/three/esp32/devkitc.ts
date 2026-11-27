@@ -97,6 +97,7 @@ export const BOARD_PINS: Readonly<Record<string, { readonly row: 'front' | 'back
   gpio32: { row: 'front', index: 6 },
   gpio33: { row: 'front', index: 7 },
   gnd: { row: 'front', index: 13 },
+  v5: { row: 'front', index: 18 },
   gnd2: { row: 'back', index: 0 },
   gpio21: { row: 'back', index: 5 },
   gpio19: { row: 'back', index: 7 },

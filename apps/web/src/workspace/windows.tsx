@@ -224,6 +224,7 @@ export function InspectorWindow() {
         sim={s.sim}
         selection={s.selection}
         onProp={s.setProp}
+        onName={s.namePart}
         onRotate={() => {
           s.rotate();
         }}

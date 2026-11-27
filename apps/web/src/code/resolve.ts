@@ -6,7 +6,8 @@
  *      - in a project (Build): Bench's default, always. Every part there is written, whether or not you've done the
  *        lesson that teaches it.
  *      - in a lesson: your lesson code while the lesson that introduces it isn't finished (and always in that
- *        lesson): lessons/<module>.ts, which starts as the lesson's empty stub; Bench's default after that
+ *        lesson): lessons/<module>.ts, which starts as the lesson's empty stub; Bench's default after that. A part from
+ *        a lesson still to come (the board's regulator, in Lesson 6) runs Bench's default: you haven't got there yet.
  *
  * The base is the same in every project: changing it for all of them is changing it in the code.
  */
@@ -42,18 +43,37 @@ export interface Chosen {
 /** Where a project keeps its own source for `module`. */
 export const projectCodeFile = (slug: string, module: ModuleId) => `projects/${slug}/parts/${module}.ts`;
 
+/** Where a lesson comes in the course: 1 for the first. */
+export type LessonOrder = (lesson: string) => number;
+
+/** Without an order, no lesson counts as still to come. */
+const UNORDERED: LessonOrder = () => 0;
+
 /** Which code the parts run for `module`, and why. */
-export function choose(module: ModuleId, scope: CodeScope, files: CodeFiles, finished: (lesson: string) => boolean): Chosen {
+export function choose(
+  module: ModuleId,
+  scope: CodeScope,
+  files: CodeFiles,
+  finished: (lesson: string) => boolean,
+  order: LessonOrder = UNORDERED,
+): Chosen {
   const own = scope.project && files.project.get(module);
   if (scope.project && own !== undefined) return { origin: 'project', source: { text: own, file: projectCodeFile(scope.project.slug, module) } };
-  return base(module, scope, files, finished);
+  return base(module, scope, files, finished, order);
 }
 
 /** What `module` runs without a project's own source for it: Bench's default in every project. */
-export function base(module: ModuleId, scope: CodeScope, files: CodeFiles, finished: (lesson: string) => boolean): Chosen {
+export function base(
+  module: ModuleId,
+  scope: CodeScope,
+  files: CodeFiles,
+  finished: (lesson: string) => boolean,
+  order: LessonOrder = UNORDERED,
+): Chosen {
   if (!scope.project && isLessonModule(module)) {
     const lesson = LESSON_MODULES[module];
-    if (scope.lesson === lesson || !finished(lesson)) return lessonSource(module, files);
+    const toCome = scope.lesson !== undefined && order(lesson) > order(scope.lesson);
+    if (scope.lesson === lesson || (!finished(lesson) && !toCome)) return lessonSource(module, files);
   }
   return { origin: 'default', source: undefined };
 }
@@ -124,14 +144,24 @@ export function build(chosen: Readonly<Record<ModuleId, Chosen>>, refused: Reado
 }
 
 /** Every module's choice. */
-export function chooseAll(scope: CodeScope, files: CodeFiles, finished: (lesson: string) => boolean): Record<ModuleId, Chosen> {
-  return Object.fromEntries(MODULES.map((m) => [m, choose(m, scope, files, finished)])) as Record<ModuleId, Chosen>;
+export function chooseAll(
+  scope: CodeScope,
+  files: CodeFiles,
+  finished: (lesson: string) => boolean,
+  order: LessonOrder = UNORDERED,
+): Record<ModuleId, Chosen> {
+  return Object.fromEntries(MODULES.map((m) => [m, choose(m, scope, files, finished, order)])) as Record<ModuleId, Chosen>;
 }
 
 /** The custom sources a board would run, each once: what has to pass a trial run before it goes live. */
-export function customSources(scope: CodeScope, files: CodeFiles, finished: (lesson: string) => boolean): { module: ModuleId; source: ModuleSource }[] {
+export function customSources(
+  scope: CodeScope,
+  files: CodeFiles,
+  finished: (lesson: string) => boolean,
+  order: LessonOrder = UNORDERED,
+): { module: ModuleId; source: ModuleSource }[] {
   const seen = new Map<string, { module: ModuleId; source: ModuleSource }>();
-  for (const [module, chosen] of Object.entries(chooseAll(scope, files, finished)) as [ModuleId, Chosen][]) {
+  for (const [module, chosen] of Object.entries(chooseAll(scope, files, finished, order)) as [ModuleId, Chosen][]) {
     if (chosen.source) seen.set(chosen.source.text, { module, source: chosen.source });
   }
   return [...seen.values()];

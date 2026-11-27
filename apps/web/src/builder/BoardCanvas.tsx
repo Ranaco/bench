@@ -16,7 +16,7 @@ import { useCamera } from '../components/useCamera';
 import { flowSpeed, ledGlow } from '../flow';
 import { formatSI } from '../format';
 import type { Point } from '../geometry';
-import { moveParts, samePin, type Board, type Landing, type PartKind, type PinRef, type PlacedPart } from './board';
+import { moveParts, partTitle, samePin, type Board, type Landing, type PartKind, type PinRef, type PlacedPart } from './board';
 import { CATALOG, GRID, pinAt, snap } from './catalog';
 import { VIEWS } from '../kinds/views';
 import { turnOf } from '../kinds/knob/model';
@@ -186,8 +186,11 @@ function parsePin(key: string | null): PinRef | undefined {
 /** How far a drag on a knob's dial goes, in screen pixels, to turn it from one end to the other. */
 const TURN_PIXELS = 200;
 
-/** What's written beside a part: its name, then its value. */
-const labelLines = (part: PlacedPart) => VIEWS[part.kind].label(part);
+/** What's written beside a part: its label (with your name for it, if it has one), then its value. */
+function labelLines(part: PlacedPart): readonly string[] {
+  const lines = VIEWS[part.kind].label(part);
+  return part.name === undefined || lines.length === 0 ? lines : [partTitle(part), ...lines.slice(1)];
+}
 
 /**
  * One more line for a part's label, for live notes like its temperature: below
@@ -852,7 +855,7 @@ function PartView(props: {
       data-part={part.id}
       role="button"
       tabIndex={0}
-      aria-label={`${part.label}, ${name}${lines[1] ? ` ${lines[1]}` : ''}`}
+      aria-label={`${partTitle(part)}, ${name}${lines[1] ? ` ${lines[1]}` : ''}`}
       aria-pressed={selected}
       onKeyDown={onKeyDown}
     >

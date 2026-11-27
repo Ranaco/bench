@@ -670,6 +670,17 @@ input[type='range']:active::-webkit-slider-thumb {
   fill: var(--fill);
 }
 
+/* A supply strip's line where the chip gives up (the brownout level): red, dashed, so a dip across it reads at once. */
+.supply-warn {
+  stroke: var(--red);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.supply-warn-label {
+  fill: var(--red);
+}
+
 .pin-now {
   fill: var(--text);
   font-size: 11px;
@@ -3544,4 +3555,80 @@ a.lesson-card:active {
   .header-actions {
     margin-left: auto;
   }
+}
+
+/* Your own name for a part, in the Inspector under its title */
+.part-name {
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--faint);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  outline: none;
+}
+
+.part-name:focus-visible {
+  border-color: var(--wire-live);
+}
+
+.part-name::placeholder {
+  color: var(--muted);
+}
+
+/* A project's Share: the link, ready to copy */
+.share-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 32px));
+  padding: 12px;
+}
+
+.share-panel p {
+  margin: 0;
+}
+
+.share-link {
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--faint);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  outline: none;
+}
+
+.share-link:focus-visible {
+  border-color: var(--wire-live);
+}
+
+/* Settings: what a backup holds, before it's restored */
+.backup-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.backup-confirm p,
+.backup-confirm ul {
+  margin: 0;
+}
+
+.backup-confirm ul {
+  padding-left: 18px;
+}
+
+.backup-group {
+  font-weight: 600;
+}
+
+/* A servo's arm, pointing where it's turned to */
+.servo-arm {
+  stroke-width: 4;
 }

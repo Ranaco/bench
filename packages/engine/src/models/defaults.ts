@@ -4,6 +4,7 @@
  */
 import { Battery } from '../parts/battery';
 import { Diode } from '../parts/diode';
+import { ServoMotor } from '../parts/servo';
 import { Electrolytic } from '../parts/electrolytic';
 import { Esp32 } from '../parts/esp32';
 import { Resistor } from '../parts/resistor';
@@ -14,6 +15,7 @@ import { Gpio } from './gpio/default';
 import { Led } from './led/default';
 import { Motor } from './motor/default';
 import { MotorDriver } from './driver/default';
+import { Regulator } from './regulator/default';
 import { Potentiometer } from './potentiometer/default';
 import { Switch } from './switch/default';
 import { Transistor } from './transistor/default';
@@ -31,6 +33,8 @@ export const DEFAULTS: Code = {
   gpio: Gpio,
   esp32: Esp32,
   diode: Diode,
+  servo: ServoMotor,
   motor: Motor,
   driver: MotorDriver,
+  regulator: Regulator,
 };

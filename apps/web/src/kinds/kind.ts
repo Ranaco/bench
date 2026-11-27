@@ -5,7 +5,7 @@
  */
 import type { Circuit, Code, ModuleId, Node, Part } from '@bench/engine';
 import type { PartKind, PlacedPart } from '../builder/board';
-import type { ChipReadout, ChipPin, PartReading, Trace } from '../sim/readings';
+import type { ChipReadout, ChipPin, PartReading, ServoSignal, Trace } from '../sim/readings';
 
 /** A part's settings, as saved with the board. */
 export type Props = Readonly<Record<string, string | number>>;
@@ -31,6 +31,8 @@ export interface Box {
 export interface ChipProgram {
   /** The pins it has read with analogRead(). */
   readonly analogPins: ReadonlySet<number>;
+  /** The pins a Servo is sending pulses on, with each pulse's width in µs. */
+  readonly servoPins: ReadonlyMap<number, number>;
   /** Its pins as a multimeter would show them, refreshed a few times a second; undefined until the first. */
   readout(pins: Readonly<Record<string, ChipPin>>, supplyAmps: number): ChipReadout | undefined;
 }
@@ -59,6 +61,8 @@ export interface ReadContext<P extends Part, M> extends PartContext<P, M> {
   readonly seen: number | undefined;
   /** For an ESP32: the program running on it. */
   readonly program: ChipProgram | undefined;
+  /** For a servo: what reaches its signal pin. */
+  readonly servoSignal: ServoSignal | undefined;
 }
 
 /** What a kind adds to a part's reading. Anything left out keeps the plain value (nothing burnt, nothing over). */
@@ -114,6 +118,7 @@ export const PLAIN: Omit<PartReading, 'amps' | 'volts' | 'watts' | 'written'> = 
   motor: undefined,
   driver: undefined,
   chip: undefined,
+  servo: undefined,
   flips: undefined,
   glowing: undefined,
   peakAmps: undefined,

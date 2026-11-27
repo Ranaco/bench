@@ -3,10 +3,12 @@ import type { Board } from './builder/board';
 import { storedBoard, type SessionSource } from './builder/session';
 import { CodeContext } from './code/context';
 import { useBoardCode, type BoardCode } from './code/useBoardCode';
+import { ShareButton } from './components/ShareButton';
 import { TopNav } from './components/TopNav';
 import { openStore, type FileStore } from './files/store';
 import { Home } from './home/Home';
 import { LessonSelect } from './home/LessonSelect';
+import { OpenShared } from './home/OpenShared';
 import { ProjectSelect } from './home/ProjectSelect';
 import { Settings } from './home/Settings';
 import { NAME_LENGTH, readProject, renameProject, saveBoard, type ProjectMeta } from './projects/projects';
@@ -42,6 +44,10 @@ export function App() {
     case 'build':
       // Keyed: each project has its own history.
       return <Project key={screen.id} slug={screen.id} />;
+    case 'open':
+      return <OpenShared key={screen.packed} packed={screen.packed} />;
+    case 'short':
+      return <OpenShared key={screen.code} code={screen.code} />;
   }
 }
 
@@ -178,7 +184,7 @@ function ProjectWorkspace({ slug, opened, nav }: { readonly slug: string; readon
   return (
     <CodeContext value={code}>
       <Paused code={code} />
-      <Workspace lesson={undefined} source={running} nav={nav} />
+      <Workspace lesson={undefined} source={running} nav={nav} actions={<ShareButton store={opened.store} slug={slug} />} />
     </CodeContext>
   );
 }

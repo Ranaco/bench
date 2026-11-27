@@ -30,7 +30,7 @@ export interface KindView {
   /** The Inspector's rows: what it's doing right now. `pin` gives a pin's volts from ground. */
   rows?(part: PlacedPart, reading: PartReading, pin: (id: string) => number): readonly Row[];
   /** One line about the state it's in, above the rows. */
-  state?(reading: PartReading): string | undefined;
+  state?(reading: PartReading, part: PlacedPart): string | undefined;
   /** What the Inspector says when it's over what its datasheet allows. */
   overWarning?(part: PlacedPart, reading: PartReading): string | undefined;
   /** Its spec sheet, for its settings. */

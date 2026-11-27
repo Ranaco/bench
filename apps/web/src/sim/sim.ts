@@ -2,13 +2,14 @@
  * The board, simulated: the live circuit kept in step with the board, time moving on (with the ESP32's program, if
  * there is one), what happens over time recorded, and a fresh reading of everything for whoever's drawing it.
  */
-import { Circuit, DEFAULTS, type Esp32Model, type Part } from '@bench/engine';
-import type { Board } from '../builder/board';
+import { Circuit, DEFAULTS, type Esp32Model, type Part, type ServoModel } from '@bench/engine';
+import { netsOf, type Board } from '../builder/board';
+import { ESP32_GPIOS } from '../kinds/esp32/board';
 import { flowSpeed } from '../flow';
 import { PLAIN, type ReadContext } from '../kinds/kind';
 import { LiveBoard, type CodeFor, type LivePart, type LiveWire } from './live';
 import { Programs, type ProgramFor, type ProgramHost } from './programs';
-import type { BoardSnapshot, MeterReadout, PartReading, Trace, WireReading } from './readings';
+import type { BoardSnapshot, MeterReadout, PartReading, ServoSignal, Trace, WireReading } from './readings';
 import { meterReadout, READOUT_SECONDS } from './readout';
 
 const EMPTY: BoardSnapshot = {
@@ -53,6 +54,10 @@ export class BoardSim {
   private readonly listeners = new Set<() => void>();
   private snapshot: BoardSnapshot = EMPTY;
   private stepError: string | undefined;
+  /** The board as last synced: whose wires say which chip pin each servo's signal is on. */
+  private board: Board | undefined;
+  /** What reaches each servo's signal pin, by part id (see linkServos). */
+  private readonly servoSignals = new Map<string, () => ServoSignal>();
 
   /**
    * `programs` runs the ESP32's program; without it, an ESP32 sits on the board doing nothing. `code` says which code
@@ -67,15 +72,61 @@ export class BoardSim {
   setPrograms(programFor: ProgramFor): void {
     this.programs.setPrograms(programFor);
     this.programs.sync(this.chips());
+    this.linkServos();
     this.step(0);
   }
 
   /** Brings the circuit in line with `board`, keeping every part that's still there. */
   sync(board: Board): void {
+    this.board = board;
     const { goneWires } = this.live.sync(board);
     for (const id of goneWires) this.flows.delete(id);
     this.programs.sync(this.chips());
+    this.linkServos();
     this.step(0);
+  }
+
+  /**
+   * Gives each servo the pulses its signal pin gets: from the chip pin its signal is wired to, read afresh every step
+   * from that chip's program, but only while the servo's GND is the chip's (pulses are measured from it) and the chip
+   * is running. Done again whenever parts or programs are rebuilt, since a rebuilt servo is a new one.
+   */
+  private linkServos(): void {
+    this.servoSignals.clear();
+    const board = this.board;
+    if (!board) return;
+    const net = netsOf(board);
+    const pins = new Map<string, { readonly chip: string; readonly label: string; readonly gpio: number }>();
+    const grounds = new Map<string, Set<string>>();
+    for (const doc of board.parts) {
+      if (doc.kind !== 'esp32') continue;
+      for (const pin of ESP32_GPIOS) pins.set(net({ part: doc.id, pin: pin.id }), { chip: doc.id, label: doc.label, gpio: pin.gpio });
+      grounds.set(doc.id, new Set(['gnd', 'gnd2'].map((pin) => net({ part: doc.id, pin }))));
+    }
+    for (const [id, live] of this.live.parts) {
+      if (live.doc.kind !== 'servo') continue;
+      const servo = live.part as ServoModel;
+      const source = pins.get(net({ part: id, pin: 'signal' }));
+      const grounded = source !== undefined && grounds.get(source.chip)?.has(net({ part: id, pin: 'gnd' })) === true;
+      const from = source && `${source.label} GPIO${String(source.gpio)}`;
+      const pulse = () => {
+        if (!source || !grounded) return undefined;
+        const machine = this.programs.machine(source.chip);
+        return machine?.chip.power === 'running' ? machine.pulse(source.gpio) : undefined;
+      };
+      servo.pulse = pulse;
+      this.servoSignals.set(id, (): ServoSignal => {
+        if (from === undefined) return { kind: 'unwired' };
+        if (!grounded) return { kind: 'ground', from };
+        const microseconds = pulse();
+        return microseconds === undefined ? { kind: 'quiet', from } : { kind: 'pulses', from, microseconds };
+      });
+    }
+  }
+
+  /** What reaches servo `id`'s signal pin right now. */
+  servoSignal(id: string): ServoSignal {
+    return this.servoSignals.get(id)?.() ?? { kind: 'unwired' };
   }
 
   /** The board's ESP32s, by part id: each runs its own program. */
@@ -92,6 +143,7 @@ export class BoardSim {
   setCode(code: CodeFor): void {
     this.live.recode(code);
     this.programs.sync(this.chips());
+    this.linkServos();
     this.step(0);
   }
 
@@ -99,6 +151,7 @@ export class BoardSim {
   restartProgram(id: string): void {
     this.programs.restart(id);
     this.programs.sync(this.chips());
+    this.linkServos();
     this.step(0);
   }
 
@@ -147,6 +200,7 @@ export class BoardSim {
   replace(id: string): void {
     this.live.rebuild(id);
     this.programs.sync(this.chips());
+    this.linkServos();
     this.step(0);
   }
 
@@ -298,6 +352,7 @@ export class BoardSim {
       volts: failed || first === undefined || second === undefined ? 0 : c.across(first, second),
       seen: this.circuit.seenCurrent(live.part),
       program: live.doc.kind === 'esp32' ? this.programs.on(live.doc.id) : undefined,
+      servoSignal: live.doc.kind === 'servo' ? this.servoSignal(live.doc.id) : undefined,
     };
   }
 }

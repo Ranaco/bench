@@ -29,6 +29,7 @@ const MODELS: Readonly<Record<string, readonly [withArticle: string, bare: strin
   gpio: ['a microcontroller’s pin', 'pin'],
   motor: ['a motor', 'motor'],
   driver: ['a motor driver', 'motor driver'],
+  regulator: ['a voltage regulator', 'regulator'],
 };
 
 
@@ -36,11 +37,13 @@ const MODELS: Readonly<Record<string, readonly [withArticle: string, bare: strin
 const STAMP_JOBS: Readonly<Record<string, string>> = {
   transistor: 'diodes() and action(), the two jobs its stamp() calls, so the solver knows how it behaves',
   'motor driver': 'drive(), which its stamp() asks which way each output goes',
+  regulator: 'regulate(), which its stamp() asks what voltage to put out',
 };
 
 /** What waits on the jobs left, for a part something else waits on: a program can't run on a half-written pin. */
 const WAITING: Readonly<Record<string, string>> = {
   pin: 'Your program runs once nothing’s left here.',
+  regulator: 'The board has no 3.3 V, and your program can’t run, until it’s written.',
 };
 
 function modelOf(file: string): readonly [string, string] {

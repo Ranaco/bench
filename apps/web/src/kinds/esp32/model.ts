@@ -7,14 +7,19 @@ import { ESP32_ADC, ESP32_BODY, ESP32_GPIOS, ESP32_PINS } from './board';
 /** A pin's voltage over the last little while: what the Graph draws for an ESP32. */
 export const PIN_TRACE_SECONDS = 5;
 
+/** Whether a board's USB cable is plugged in, from its props: plugged, unless it's been unplugged. */
+export const usbPlugged = (props: { readonly usb?: string | number }) => props.usb !== 'unplugged';
+
 /** What happens to one ESP32's pins over time, by pin id ("gpio4"). */
 interface ChipMemo {
-  /** Each pin's recent voltage. */
+  /** Each pin's recent voltage; for the 3V3 and 5V pins ("v3", "v5"), the lowest in each step. */
   readonly traces: Map<string, { times: number[]; volts: number[] }>;
   /** Each pin's last level while reading, and how many times it's changed. */
   readonly changes: Map<string, { level: ChipPin['level']; changes: number }>;
   /** Each analog pin's lowest and highest analogRead() value seen. */
   readonly analogSeen: Map<string, [number, number]>;
+  /** Its brownouts as last counted, and when the last of them was. */
+  brownout: { count: number; at: number | undefined };
 }
 
 /** What a part method gives, or undefined while it isn't written. */
@@ -60,29 +65,43 @@ export const esp32 = defineKind<Esp32Model, ChipMemo>({
   kind: 'esp32',
   name: 'ESP32 board',
   tile: 'ESP32',
-  blurb: 'An ESP32-DevKitC: a microcontroller that runs your program, powered from USB',
+  blurb: 'An ESP32-DevKitC: a microcontroller that runs your program, powered from USB or a battery on its 5V pin',
   pins: ESP32_PINS.map(({ id, name, x, y }) => ({ id, name, x, y })),
   box: { x: -ESP32_BODY.halfX - 20, y: -ESP32_BODY.halfY, width: 2 * ESP32_BODY.halfX + 40, height: 2 * ESP32_BODY.halfY },
-  defaults: {},
-  modules: ['esp32', 'gpio'],
-  create: (label, nodes, _props, code) =>
+  defaults: { usb: 'plugged' },
+  modules: ['esp32', 'gpio', 'regulator'],
+  create: (label, nodes, props, code) =>
     new code.esp32(
       label,
       nodes.v3,
       nodes.gnd,
       Object.fromEntries(ESP32_GPIOS.map((p) => [p.gpio, nodes[p.id]])),
+      { v5: nodes.v5, usb: usbPlugged(props) },
       undefined,
       [nodes.gnd2],
       new Set(ESP32_GPIOS.filter((p) => p.inputOnly).map((p) => p.gpio)),
       code.gpio,
+      code.regulator,
     ),
-  memo: () => ({ traces: new Map(), changes: new Map(), analogSeen: new Map() }),
+  memo: () => ({ traces: new Map(), changes: new Map(), analogSeen: new Map(), brownout: { count: 0, at: undefined } }),
   /**
    * Its pins over time: each one's voltage, its level changes while reading, and its analog range. A floating pin's
    * voltage means nothing, so it leaves a gap in the trace and counts towards nothing.
    */
   track: ({ c, part, memo, failed }) => {
     if (failed) return;
+    if (part.brownouts !== memo.brownout.count) memo.brownout = { count: part.brownouts, at: c.time };
+    // Its supply: the lowest each pin got since the last step, so a dip of a millisecond still shows.
+    const lowest = part.takeLowest();
+    for (const [id, low, node] of [['v3', lowest.v3, part.vdd], ['v5', lowest.v5, part.v5]] as const) {
+      let trace = memo.traces.get(id);
+      if (!trace) {
+        trace = { times: [], volts: [] };
+        memo.traces.set(id, trace);
+      }
+      // No step since the last (an edit, solved without time passing): as it stands now.
+      record(trace, c.time, Number.isFinite(low) ? low : c.across(node, part.gnd), PIN_TRACE_SECONDS);
+    }
     for (const { id, gpio: number, gpioPart: gpio, volts, ohms, floating } of chipPins(part, c)) {
       let trace = memo.traces.get(id);
       if (!trace) {
@@ -131,10 +150,24 @@ export const esp32 = defineKind<Esp32Model, ChipMemo>({
         // Shown where the program reads it as a number; a pin it reads as HIGH or LOW needn't say.
         analog: unit === undefined || floating || !program?.analogPins.has(number) ? undefined : adcReading(volts, unit),
         floating,
+        servo: program?.servoPins.get(number),
       };
     }
     const supplyAmps = failed ? 0 : (amps ?? 0);
-    const chip = { pins, supplyAmps, readout: failed ? undefined : program?.readout(pins, supplyAmps) };
-    return { volts: failed ? 0 : c.across(part.vdd, part.gnd), over: written && over, chip };
+    const live = written && !failed;
+    const volts5 = live ? c.across(part.v5, part.gnd) : 0;
+    const power = {
+      usb: part.usb,
+      volts5,
+      pinAmps: live ? part.pinAmps(readings) : 0,
+      regulator: live ? part.regulator.mode(readings) : undefined,
+      state: live ? part.power : undefined,
+      brownouts: part.brownouts,
+      sinceBrownout: memo.brownout.at === undefined ? undefined : c.time - memo.brownout.at,
+    };
+    const chip = { pins, supplyAmps, readout: failed ? undefined : program?.readout(pins, supplyAmps), power };
+    // Past its regulator's absolute maximum on the 5V pin, too.
+    const overInput = live && volts5 > part.regulator.spec.maxInputVolts;
+    return { volts: failed ? 0 : c.across(part.vdd, part.gnd), over: written && (over || overInput), chip };
   },
 });

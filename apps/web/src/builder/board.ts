@@ -24,13 +24,16 @@ export type PartKind =
   | 'motor'
   | 'driver'
   | 'esp32'
+  | 'servo'
   | 'junction';
 
 export interface PlacedPart {
   readonly id: string;
   readonly kind: PartKind;
-  /** What it's called on the board: B1, R2, D1… */
+  /** What it's called on the board: B1, R2, D1… Bench's own messages use it, and so does the circuit. */
   readonly label: string;
+  /** Your own name for it ("Steering knob"), shown beside its label. Changing it changes nothing electrical. */
+  readonly name?: string;
   readonly x: number;
   readonly y: number;
   readonly rotation: Rotation;
@@ -97,6 +100,7 @@ const PREFIX: Readonly<Record<PartKind, string>> = {
   motor: 'M',
   driver: 'U',
   esp32: 'U',
+  servo: 'SV',
   junction: 'J',
 };
 
@@ -134,6 +138,27 @@ export function rotatePart(board: Board, id: string): Board {
     parts: board.parts.map((p) => (p.id === id ? { ...p, rotation: ((p.rotation + 90) % 360) as Rotation } : p)),
   };
 }
+
+/** The longest a part's own name may be: a few words, short enough to sit beside it on the board. */
+export const PART_NAME_LENGTH = 32;
+
+/** A name as it's kept: trimmed and cut to length. Blank is no name. */
+export function cleanPartName(name: string): string | undefined {
+  const trimmed = name.trim().slice(0, PART_NAME_LENGTH).trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
+/** Gives a part your own name for it, or takes it away (a blank name). */
+export function namePart(board: Board, id: string, name: string): Board {
+  const clean = cleanPartName(name);
+  const part = board.parts.find((p) => p.id === id);
+  if (!part || part.name === clean) return board;
+  // An undefined name isn't saved: JSON leaves it out.
+  return { ...board, parts: board.parts.map((p) => (p === part ? { ...p, name: clean } : p)) };
+}
+
+/** How a part is called to you: your name for it with its label beside it ("Steering · RV2"), or just its label. */
+export const partTitle = (part: PlacedPart) => (part.name === undefined ? part.label : `${part.name} · ${part.label}`);
 
 export function setProp(board: Board, id: string, key: string, value: string | number): Board {
   return { ...board, parts: board.parts.map((p) => (p.id === id ? { ...p, props: { ...p.props, [key]: value } } : p)) };

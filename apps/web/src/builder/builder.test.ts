@@ -1,6 +1,5 @@
 import { Battery, Circuit, GROUND, JUMPER, Led, RED_LED, Resistor, THERMAL_VOLTAGE, Wire, type Node } from '@bench/engine';
 import { describe, expect, it } from 'vitest';
-import { SUPPLIES } from '../kit';
 import {
   addPart,
   connect,
@@ -19,14 +18,18 @@ import {
   removeWire,
   rotatePart,
   setProp,
+  namePart,
+  partTitle,
+  PART_NAME_LENGTH,
 } from './board';
 import { CATALOG, GRID, pinAt } from './catalog';
 import { boxBetween, inBox, partBox, routeBetween, simplify, tapPoint, wireRoute } from './route';
 import { parseBoard } from './save';
 import { ledLoop, partOf, place, run } from './fixtures';
 import { BoardSim } from '../sim';
+import { supplyFor } from '../kinds/battery/model';
 
-const NINE_VOLT = SUPPLIES[2];
+const NINE_VOLT = supplyFor('9v');
 
 describe('the board', () => {
   it('labels parts by kind, reusing the lowest free number', () => {
@@ -525,5 +528,56 @@ describe('Pasting parts', () => {
     const pasted = pasteClip(led.board, copyParts(led.board, [chip.id, led.id]), 40, 40);
     expect([...pasted.renamed.keys()].sort()).toEqual([chip.id, led.id].sort());
     expect(new Set(pasted.renamed.values())).toEqual(new Set(pasted.parts));
+  });
+});
+
+describe('Your own names for parts', () => {
+  it('keeps a name trimmed and cut to length, and a blank one takes it away', () => {
+    const { board, id } = place(EMPTY_BOARD, 'knob');
+    const named = namePart(board, id, '  Steering knob ');
+    expect(named.parts[0].name).toBe('Steering knob');
+    expect(partTitle(named.parts[0])).toBe('Steering knob · RV1');
+    expect(namePart(board, id, 'x'.repeat(PART_NAME_LENGTH + 10)).parts[0]?.name).toHaveLength(PART_NAME_LENGTH);
+    const cleared = namePart(named, id, '   ');
+    expect(cleared.parts[0].name).toBeUndefined();
+    expect(partTitle(cleared.parts[0])).toBe('RV1');
+    expect(JSON.stringify(cleared)).not.toContain('name');
+  });
+
+  it('changes nothing when the name is the same, so there’s nothing to undo', () => {
+    const { board, id } = place(EMPTY_BOARD, 'knob');
+    const named = namePart(board, id, 'Steering');
+    expect(namePart(named, id, ' Steering ')).toBe(named);
+    expect(namePart(board, 'nope', 'Steering')).toBe(board);
+  });
+
+  it('is saved and read back with the board; a board from before names loads as it was', () => {
+    const { board, id } = place(EMPTY_BOARD, 'motor');
+    const named = namePart(board, id, 'Rear motor');
+    expect(parseBoard(JSON.stringify(named))?.parts[0]?.name).toBe('Rear motor');
+    const raw = JSON.parse(JSON.stringify(board)) as { parts: Record<string, unknown>[] };
+    expect(parseBoard(JSON.stringify(raw))?.parts[0]?.name).toBeUndefined();
+    raw.parts[0] = { ...raw.parts[0], name: 42 };
+    expect(parseBoard(JSON.stringify(raw))?.parts[0]?.name).toBeUndefined();
+    raw.parts[0] = { ...raw.parts[0], name: `  ${'y'.repeat(50)}` };
+    expect(parseBoard(JSON.stringify(raw))?.parts[0]?.name).toBe('y'.repeat(PART_NAME_LENGTH));
+  });
+
+  it('goes with a copy, which gets a label of its own', () => {
+    const { board, id } = place(EMPTY_BOARD, 'knob');
+    const named = namePart(board, id, 'Steering');
+    const pasted = pasteClip(named, copyParts(named, [id]), 40, 0);
+    expect(pasted.board.parts.map((p) => partTitle(p))).toEqual(['Steering · RV1', 'Steering · RV2']);
+  });
+
+  it('changes nothing electrical: a burnt-out LED renamed is still the same, burnt-out LED', () => {
+    const { board, led } = ledLoop(68);
+    const sim = new BoardSim();
+    sim.sync(board);
+    run(sim, 6);
+    expect(partOf(sim, led).burnt).toBe(true);
+    sim.sync(namePart(board, led, 'Warning light'));
+    run(sim, 1 / 60);
+    expect(partOf(sim, led).burnt).toBe(true);
   });
 });

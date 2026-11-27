@@ -1,5 +1,5 @@
 import { JUMPER } from '@bench/engine';
-import type { Board, PartKind, PlacedPart, Rotation, WireDoc, WireEnd } from './board';
+import { cleanPartName, type Board, type PartKind, type PlacedPart, type Rotation, type WireDoc, type WireEnd } from './board';
 import { CATALOG } from './catalog';
 
 /**
@@ -29,7 +29,9 @@ function readPart(value: unknown): PlacedPart | undefined {
       if (typeof saved === typeof settings[key]) settings[key] = saved as string | number;
     }
   }
-  return { id, kind: value.kind, label, x, y, rotation: rotation as Rotation, props: settings };
+  const part: PlacedPart = { id, kind: value.kind, label, x, y, rotation: rotation as Rotation, props: settings };
+  const name = typeof value.name === 'string' ? cleanPartName(value.name) : undefined;
+  return name === undefined ? part : { ...part, name };
 }
 
 function readPin(value: unknown, parts: ReadonlyMap<string, PlacedPart>): WireEnd | undefined {

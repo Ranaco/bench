@@ -45,11 +45,14 @@ export function Workspace({
   lesson,
   source,
   nav,
+  actions,
 }: {
   readonly lesson: Lesson | undefined;
   /** Where the board comes from and is saved, and how its parts and programs run. */
   readonly source: SessionSource;
   readonly nav: ReactNode;
+  /** More header actions, before the board's own (a project's Share). Rendered inside the session, so they can read the board. */
+  readonly actions?: ReactNode;
 }) {
   const mode: Mode = lesson ? 'lessons' : 'build';
   const session = useSessionState(source, lesson?.parts ?? PALETTE);
@@ -71,6 +74,7 @@ export function Workspace({
             <header>
               {nav}
               <div className="header-actions">
+                {actions}
                 <button type="button" className="ghost" disabled={!session.canUndo} onClick={session.undo} title="Undo (Ctrl+Z)">
                   Undo
                 </button>

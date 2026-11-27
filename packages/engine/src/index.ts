@@ -3,7 +3,7 @@ export { FLICKER_FUSION_HZ, SeenAverage } from './seen';
 export { SingularMatrix } from './linear';
 export { awgArea, conductorOhms, COPPER, type Conductor } from './materials';
 export { sweep, type IvPoint } from './measure';
-export { Battery, ENERGIZER_522, ENERGIZER_E91, type CellSpec } from './parts/battery';
+export { Battery, ENERGIZER_522, ENERGIZER_E91, WORN_AA, type CellSpec } from './parts/battery';
 export { Led, RED_LED, type LedSpec } from './models/led/default';
 export { QUARTER_WATT, Resistor, type ResistorSpec } from './parts/resistor';
 export { Supply } from './parts/supply';
@@ -14,9 +14,11 @@ export { Capacitor } from './models/capacitor/default';
 export { Electrolytic, UVR_25V, type ElectrolyticSpec } from './parts/electrolytic';
 export { PN2222A, Transistor, type Inside, type TransistorSpec } from './models/transistor/default';
 export { ESP32_GPIO, Gpio, type GpioMode, type GpioSpec, type Level } from './models/gpio/default';
-export { Esp32 } from './parts/esp32';
-export { Diode, VISHAY_1N4007, type DiodeSpec } from './parts/diode';
-export { FAULHABER_1516_009SR, Motor, type MotorSpec } from './models/motor/default';
+export { Esp32, ESP32_CHIP, USB_CABLE_OHMS, USB_VOLTS, type BoardPower, type ChipPower, type ChipSpec } from './parts/esp32';
+export { Diode, DIODES_BAT760, VISHAY_1N4007, type DiodeSpec } from './parts/diode';
+export { ServoMotor, TOWERPRO_SG90, type ServoMode, type ServoSpec } from './parts/servo';
+export { arduinoMap, pulseForWrite, SERVO_MAX_MICROSECONDS, SERVO_MIN_MICROSECONDS, SERVO_TIMER_BITS } from './program/esp32servo';
+export { ADAFRUIT_3777_TT, FAULHABER_1516_009SR, Motor, type MotorSpec } from './models/motor/default';
 export {
   MotorDriver,
   TB6612FNG,
@@ -27,6 +29,7 @@ export {
   type Output,
   type Outputs,
 } from './models/driver/default';
+export { AMS1117_33, Regulator, type RegulatorMode, type RegulatorSpec } from './models/regulator/default';
 export {
   MODULES,
   type BatteryModel,
@@ -34,6 +37,8 @@ export {
   type Code,
   type DiodeModel,
   type DriverModel,
+  type RegulatorModel,
+  type ServoModel,
   type MotorModel,
   type ElectrolyticModel,
   type Esp32Model,
@@ -50,7 +55,7 @@ export {
 export { DEFAULTS } from './models/defaults';
 export { buildCode, CLASS_NAMES, CodeError, compile, loadModule, loadProgram, type ModuleSource } from './code/loader';
 export { adcMillivolts, adcReading, type AdcUnit } from './program/adc';
-export { Machine, type Averages, type FloatingRead, type PinAverage, type ProgramTransport } from './program/machine';
+export { BROWNOUT_MESSAGE, Machine, type Averages, type FloatingRead, type PinAverage, type ProgramTransport } from './program/machine';
 export { Machines } from './program/machines';
 export { FRESH, isDue, ProgramRunner, type Program, type RunnerState, type Snapshot, type Writes } from './program/runner';
 export { ProgramMistake } from './program/arduino';

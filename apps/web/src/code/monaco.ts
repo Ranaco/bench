@@ -37,6 +37,7 @@ typescriptDefaults.setCompilerOptions({
     'bench/slide-switch': ['engine/parts/slide-switch.ts'],
     'bench/electrolytic': ['engine/parts/electrolytic.ts'],
     'bench/esp32': ['engine/parts/esp32.ts'],
+    'bench/servo': ['engine/parts/servo.ts'],
     'bench/*': ['engine/models/*/default.ts'],
   },
   lib: ['es2023'],

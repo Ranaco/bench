@@ -1,9 +1,10 @@
 /** Which code the parts run: a project's own source, then the base, for a project and for a lesson. */
-import { DEFAULTS } from '@bench/engine';
+import { buildCode, DEFAULTS, MODULES } from '@bench/engine';
 import { describe, expect, it } from 'vitest';
 import { ledLoop, partOf, run } from '../builder/fixtures';
 import { BoardSim } from '../sim';
 import { build, chooseAll, choose, NO_FILES, type CodeFiles, type CodeScope } from './resolve';
+import { defaultText } from './actions';
 import { LESSON_MODULES } from './sources';
 
 const LED = 'export class Led { readonly mine = true; }';
@@ -45,6 +46,16 @@ describe('Which code a part runs', () => {
     expect(choose('led', { lesson: 'a-knob' }, files({ lessons: new Map([['led', LED]]) }), finished).origin).toBe('default');
   });
 
+  it('a part from a lesson still to come runs Bench’s default: the board’s regulator in Lesson 6, yours in Lesson 9', () => {
+    const order = (lesson: string) => ({ microcontroller: 6, direction: 8, power: 9 })[lesson] ?? 0;
+    const yours = files({ lessons: new Map([['regulator', 'export class Regulator {}']]) });
+    expect(choose('regulator', { lesson: 'microcontroller' }, NO_FILES, unfinished, order)).toEqual({ origin: 'default', source: undefined });
+    expect(choose('regulator', { lesson: 'direction' }, yours, unfinished, order).origin).toBe('default');
+    expect(choose('regulator', { lesson: 'power' }, yours, unfinished, order).origin).toBe('lesson');
+    // A part from an earlier lesson, unfinished, is still yours in a later one.
+    expect(choose('gpio', { lesson: 'power' }, NO_FILES, unfinished, order).origin).toBe('lesson');
+  });
+
   it('a project’s own source, over the base, whatever the base is', () => {
     const own = files({ project: new Map([['led', LED]]), lessons: new Map([['led', 'export class Led {}']]) });
     const expected = { origin: 'project', source: { text: LED, file: 'projects/night-light/parts/led.ts' } };
@@ -65,5 +76,11 @@ describe('Which code a part runs', () => {
     expect(built.errors.get('led')?.message).toMatch(/lessons\/led\.ts/);
     expect(built.code.resistor).toBe(DEFAULTS.resistor);
     expect(() => new built.code.led('D1', 1 as never, 2 as never)).toThrow(/lessons\/led\.ts/);
+  });
+
+  it('builds every part’s default as Edit source copies it, its imports pointing at bench', () => {
+    for (const module of MODULES) {
+      expect(() => buildCode({ [module]: { text: defaultText(module), file: `projects/p/parts/${module}.ts` } }, DEFAULTS), module).not.toThrow();
+    }
   });
 });
