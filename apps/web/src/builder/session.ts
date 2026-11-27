@@ -9,12 +9,15 @@ import {
   namePart,
   pasteClip,
   removeItems,
+  raiseParts,
   rotateParts,
   setProp,
+  turnPartTo,
   type Board,
   type Clip,
   type PartKind,
   type Landing,
+  type Rotation,
 } from './board';
 import type { CanvasApi } from './BoardCanvas';
 import { CATALOG, GRID, snap } from './catalog';
@@ -28,6 +31,7 @@ import type { CodeFor } from '../sim';
 import { SHARED_PROGRAM } from '../program/source';
 import { WorkerTransport } from '../program/transport';
 import { useHistory } from './useHistory';
+import { boardMayTake } from './keys';
 
 /**
  * One board being built: its document and undo history, the live circuit, and
@@ -61,6 +65,10 @@ export interface Session {
   readonly connect: (a: Landing, b: Landing) => void;
   /** Turns the given parts, or every selected part. */
   readonly rotate: (ids?: readonly string[]) => void;
+  /** Turns one part to face a given way, in one undo step: the 3D view's turn ring. */
+  readonly turnTo: (id: string, rotation: Rotation) => void;
+  /** Raises parts off the table by some millimetres (lowers them, if negative), in one undo step: seen in 3D. */
+  readonly raise: (ids: readonly string[], mm: number) => void;
   readonly setProp: (id: string, key: string, value: string | number) => void;
   /** Gives a part your own name for it; a blank name takes it away. */
   readonly namePart: (id: string, name: string) => void;
@@ -303,13 +311,8 @@ export function useSessionState(source: SessionSource, parts: readonly PartKind[
   // Shortcuts for the board, wherever focus is (except while typing, or inside a menu).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target;
       const key = event.key.toLowerCase();
-      if (target instanceof HTMLTextAreaElement) return;
-      if (target instanceof HTMLInputElement && (target.type !== 'range' || key.startsWith('arrow'))) return;
-      if (target instanceof HTMLElement && target.closest('[role="separator"], [role="menu"], .dv-tabs-container')) return;
-      // Typing in the code editor (it doesn't always type into a textarea): its keys are its own.
-      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('.monaco-editor'))) return;
+      if (!boardMayTake(event)) return;
 
       if (event.ctrlKey || event.metaKey) {
         if (key === 'z' && !event.shiftKey) history.undo();
@@ -392,6 +395,12 @@ export function useSessionState(source: SessionSource, parts: readonly PartKind[
       }
     },
     rotate,
+    turnTo: (id, rotation) => {
+      history.commit((b) => turnPartTo(b, id, rotation));
+    },
+    raise: (ids, mm) => {
+      history.commit((b) => raiseParts(b, ids, mm));
+    },
     setProp: (id, key, value) => {
       history.commit((b) => setProp(b, id, key, value), `prop:${id}:${key}`);
     },

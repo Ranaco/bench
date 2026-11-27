@@ -16,7 +16,22 @@ import { useCamera } from '../components/useCamera';
 import { flowSpeed, ledGlow } from '../flow';
 import { formatSI } from '../format';
 import type { Point } from '../geometry';
-import { moveParts, partTitle, samePin, type Board, type Landing, type PartKind, type PinRef, type PlacedPart } from './board';
+import {
+  cleanRaised,
+  moveParts,
+  partTitle,
+  raiseParts,
+  samePin,
+  turnPartTo,
+  type Board,
+  type Landing,
+  type PartKind,
+  type PinRef,
+  type PlacedPart,
+  type Rotation,
+} from './board';
+import { boardMayTake } from './keys';
+import { MM_PER_UNIT } from '../three/board/scale';
 import { CATALOG, GRID, pinAt, snap } from './catalog';
 import { VIEWS } from '../kinds/views';
 import { turnOf } from '../kinds/knob/model';
@@ -40,6 +55,9 @@ import {
 import { includes, NOTHING, only, size, toggle, union, type Selection } from './selection';
 import { pinKey, type BoardSim, type BoardSnapshot, type PartReading } from '../sim';
 import { PartSymbol } from './symbols';
+import type { TableView } from './tableView';
+import { apply, boardInView, boardToScreen, inverse, scaleAt as scaleIn, tableTransform, type FlatView, type Size } from './homography';
+import type { Picked, TableCamera } from './tilt';
 import { LedLight } from '../kinds/led/symbol';
 
 /** A part held down while pressed (a push button, a motor's shaft), rather than dragged. */
@@ -55,6 +73,22 @@ export interface CanvasApi {
   fit(): void;
   /** Back to 100%: one drawing unit to one pixel. */
   actualSize(): void;
+  /** The 2D view as it stands, and the canvas's size on the page: where the 3D view starts from. */
+  view(): FlatView;
+  size(): Size;
+  /** Puts the 2D view somewhere, at once: where the 3D view left off. */
+  jumpTo(view: FlatView): void;
+}
+
+/** The board as it's drawn, for the 3D parts standing on it: a part being dragged or turned is where it would land. */
+export interface Shown {
+  readonly parts: readonly PlacedPart[];
+  /** The part whose 3D model is under the pointer. */
+  readonly hovered: string | undefined;
+  /** Parts being dragged or turned: held up off the table. */
+  readonly held: readonly string[];
+  /** The part with a handle above its model to raise and lower it: the one selected. */
+  readonly lifter: string | undefined;
 }
 
 /** What a right-click landed on. */
@@ -77,6 +111,10 @@ interface BoardCanvasProps {
   readonly onPress: (id: string, down: boolean) => void;
   /** Turns a knob to `turn`, 0 to 1. A whole drag is one undo step. */
   readonly onTurn: (id: string, turn: number) => void;
+  /** Turns a part to face a given way: the 3D view's turn ring, once it's let go. */
+  readonly onRotate: (id: string, rotation: Rotation) => void;
+  /** Raises parts off the table by some millimetres, or lowers them: the 3D view's raise handle, or PgUp and PgDn. */
+  readonly onRaise: (ids: readonly string[], mm: number) => void;
   /** A right-click: what it landed on, where on screen, and where on the board. */
   readonly onMenu: (target: MenuTarget, clientX: number, clientY: number, at: Point) => void;
   /** A part being carried in from the palette. */
@@ -86,6 +124,15 @@ interface BoardCanvasProps {
   readonly onLead: (tool: Tool, target: ProbeTarget | undefined) => void;
   /** True while a reading should stay hidden until it's been guessed. */
   readonly hideReading: (key: string) => boolean;
+  /**
+   * The 3D view's camera, while the board is a table in 3D (docs/3d.md): the board tilts itself to match it, and
+   * dragging empty board, the wheel and the zoom buttons move it instead of the 2D view.
+   */
+  readonly tilt?: TableCamera;
+  /** False while parts can be moved, turned and worked, but not wired: no new wires or meter leads (the board in 3D, for now). */
+  readonly canWire?: boolean;
+  /** Drawn over the board but under the meter: the 3D parts, standing on the tilted board. It takes no pointer events. */
+  readonly over?: (shown: Shown) => ReactNode;
   /** Cards and hints that float over the canvas. */
   readonly children?: ReactNode;
 }
@@ -105,6 +152,33 @@ type Gesture =
       readonly collapse: boolean;
       /** Pressed on a slide switch's lever: a click (no drag) flips it. */
       readonly flip: boolean;
+      /** How high above the board it was taken hold of (by its 3D model): it's dragged along that level, so it stays under the pointer. */
+      readonly height: number;
+    }
+  | {
+      /** A part turned by its ring in 3D: it turns in quarters as the pointer goes round it, and a click turns it one. */
+      readonly type: 'spin';
+      readonly part: string;
+      readonly pointer: number;
+      readonly from: Rotation;
+      /** The pointer's angle round the part when last seen, radians, and how far it has gone round since the press. */
+      readonly last: number;
+      readonly swept: number;
+      readonly rotation: Rotation;
+      readonly moved: boolean;
+    }
+  | {
+      /** A part raised or lowered by the handle above its model, in 3D: it follows the pointer up and down. */
+      readonly type: 'raise';
+      readonly part: string;
+      readonly pointer: number;
+      /** Its height when taken hold of, and now, mm. */
+      readonly from: number;
+      readonly raised: number;
+      /** How far above the part's height the handle was taken hold of, mm, so it doesn't jump to the pointer. */
+      readonly grip: number;
+      /** The pointer, in pixels from the canvas's corner: the height is written beside it. */
+      readonly at: Point;
     }
   | {
       readonly type: 'wire';
@@ -144,6 +218,22 @@ type Gesture =
       readonly from: number;
     }
   | {
+      /** The 3D view's camera, dragged: turned round the board, or slid along it holding one board point. */
+      readonly type: 'camera';
+      readonly mode: 'orbit' | 'slide';
+      readonly pointer: number;
+      readonly last: Point;
+      readonly grabbed: Point;
+      readonly moved: boolean;
+    }
+  | {
+      /** Two fingers on the 3D view: spread to move in, and the board point between them stays between them. */
+      readonly type: 'pinch';
+      readonly pointers: readonly [number, number];
+      readonly apart: number;
+      readonly grabbed: Point;
+    }
+  | {
       /** A selection box, dragged out on empty board. */
       readonly type: 'box';
       readonly pointer: number;
@@ -161,6 +251,8 @@ type Gesture =
 const EMPTY_DRAG = 'select' as 'select' | 'pan';
 
 const DOT_SPACING = 18;
+/** How far the board's dotted background reaches from (0, 0) each way, in drawing units: further than any view. */
+const PLANE = 100000;
 /** How far, in screen pixels, a press can wander before it counts as a drag. */
 const DRAG_SLOP = 4;
 /** How close, in screen pixels, a wire end has to come to a pin to land on it… */
@@ -185,6 +277,22 @@ function parsePin(key: string | null): PinRef | undefined {
 
 /** How far a drag on a knob's dial goes, in screen pixels, to turn it from one end to the other. */
 const TURN_PIXELS = 200;
+/** How far the turn ring sits outside a part's outline, drawing units. */
+const RING_GAP = 18;
+/** How far PgUp and PgDn raise and lower the selected parts in 3D, mm. */
+const RAISE_STEP = 5;
+
+/** An angle brought within half a turn of zero. */
+const wrapAngle = (angle: number) => angle - 2 * Math.PI * Math.round(angle / (2 * Math.PI));
+/** The pointer's angle round a part's middle, radians, clockwise on the board from its right. */
+const angleRound = (part: PlacedPart, point: Point) => Math.atan2(point.y - part.y, point.x - part.x);
+/** A rotation turned by some quarter turns, clockwise. */
+const quarters = (rotation: Rotation, turns: number) => ((((rotation + turns * 90) % 360) + 360) % 360) as Rotation;
+/** The turn ring's radius: just clear of the part's outline however it's turned (it turns about its middle). */
+function ringRadius(part: PlacedPart): number {
+  const { x, y, width, height } = CATALOG[part.kind].box;
+  return Math.max(...[x, x + width].flatMap((cx) => [y, y + height].map((cy) => Math.hypot(cx, cy)))) + RING_GAP;
+}
 
 /** What's written beside a part: its label (with your name for it, if it has one), then its value. */
 function labelLines(part: PlacedPart): readonly string[] {
@@ -227,15 +335,28 @@ const placeAt = (part: PlacedPart) => `translate(${String(part.x)} ${String(part
 const typing = (target: EventTarget | null) =>
   target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable);
 
+/** Nothing to listen to: the board isn't tilted. */
+const NO_TILT = () => () => undefined;
+/**
+ * The most the tilted board is laid out at, in pixels (width × height): enough to stay sharp up close, and what
+ * tools/probes/tilt_perf.py measured as still drawing at full speed.
+ */
+const TABLE_PIXELS = 12e6;
+
 export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
-  const { board, sim, selection, ghost } = props;
+  const { board, sim, selection, ghost, tilt } = props;
+  const canWire = props.canWire ?? true;
   const svg = useRef<SVGSVGElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   // Opens framed on the parts already there; after that the view is yours.
   const [opening] = useState(() => boardBounds(board));
-  const camera = useCamera(canvas, opening);
+  const camera = useCamera(canvas, opening, tilt === undefined);
+  // Tilted, the board is drawn again whenever the 3D camera moves, as it is when the 2D view does.
+  const pose = useSyncExternalStore(tilt?.subscribe ?? NO_TILT, () => tilt?.getPose());
   const [gesture, setGesture] = useState<Gesture | undefined>(undefined);
   const [hoverPin, setHoverPin] = useState<PinRef | undefined>(undefined);
+  /** In 3D, the model under the pointer: it glows a little, and the pointer shows what a press would do. */
+  const [hoverModel, setHoverModel] = useState<Picked | undefined>(undefined);
   const [spaceHeld, setSpaceHeld] = useState(false);
   const hovering = useRef(false);
   /** A right-button press: a drag pans, a click opens the menu. */
@@ -246,11 +367,31 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const fingers = useRef(new Map<number, Point>());
   /** A finger put down on empty board: if it lifts without moving, it was a tap, which clears the selection. */
   const emptyTap = useRef<{ pointer: number; x: number; y: number } | undefined>(undefined);
-  const box = camera.viewBox;
   const scale = camera.scale;
+  // Tilted: where the camera puts each board point, the patch of board in view, and how many pixels to a drawing
+  // unit that patch is laid out at: as many as its nearest edge is drawn at, so nothing is blurred, within a budget.
+  const table = (() => {
+    if (!pose) return undefined;
+    const size = camera.size;
+    const m = boardToScreen(pose, size);
+    const back = inverse(m);
+    const patch = boardInView(pose, size);
+    const nearest = scaleIn(m, apply(back, { x: size.width / 2, y: size.height }));
+    const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio;
+    const k = Math.min(nearest, Math.sqrt(TABLE_PIXELS / (dpr * dpr) / Math.max(patch.width * patch.height, 1)));
+    return { m, back, patch, k };
+  })();
+  const box = table?.patch ?? camera.viewBox;
 
-  // While parts are dragged they're drawn where they'd land; the board itself changes once, on release.
-  const shown = gesture?.type === 'move' && gesture.moved ? moveParts(board, gesture.ids, gesture.delta.x, gesture.delta.y) : board;
+  // While parts are dragged or turned they're drawn where they'd land; the board itself changes once, on release.
+  const shown =
+    gesture?.type === 'move' && gesture.moved
+      ? moveParts(board, gesture.ids, gesture.delta.x, gesture.delta.y)
+      : gesture?.type === 'spin'
+        ? turnPartTo(board, gesture.part, gesture.rotation)
+        : gesture?.type === 'raise'
+          ? raiseParts(board, [gesture.part], gesture.raised - gesture.from)
+          : board;
   // Cheap to work out, and the canvas only re-renders on gestures: the live layers handle every frame.
   const parts = new Map(shown.parts.map((p) => [p.id, p]));
   const routes = shown.wires.flatMap((wire) => {
@@ -259,11 +400,32 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   });
   const connected = new Set(shown.wires.flatMap((w) => [pinKey(w.a), pinKey(w.b)]));
 
-  const toDrawing = (event: { clientX: number; clientY: number }): Point => {
+  // Where the board is on screen (builder/tableView.ts): here, by its zoom and pan. In three parts, since the first
+  // reads the page (so it's for pointer events only) and the other two are plain sums, fine while drawing.
+  const toBoard: TableView['toBoard'] = (clientX, clientY) => {
+    if (table) {
+      // Tilted, the SVG's own pointer maths is wrong (it knows nothing of perspective): the camera's is exact.
+      const rect = canvas.current?.getBoundingClientRect();
+      return apply(table.back, { x: clientX - (rect?.left ?? 0), y: clientY - (rect?.top ?? 0) });
+    }
     const matrix = svg.current?.getScreenCTM();
     if (!matrix) return { x: 0, y: 0 };
-    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
     return { x: point.x, y: point.y };
+  };
+  const toCanvas: TableView['toCanvas'] = (point) => (table ? apply(table.m, point) : { x: (point.x - box.x) * scale, y: (point.y - box.y) * scale });
+  const scaleAt: TableView['scaleAt'] = (point) => (table ? scaleIn(table.m, point) : scale);
+  const toDrawing = (event: { clientX: number; clientY: number }): Point => toBoard(event.clientX, event.clientY);
+  /** The point under the pointer on a level `height` above the board (where a model was taken hold of). */
+  const toLevel = (event: { clientX: number; clientY: number }, height: number): Point => {
+    if (!tilt || height <= 0) return toDrawing(event);
+    const rect = canvas.current?.getBoundingClientRect();
+    return tilt.boardAt({ x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) }, height);
+  };
+  /** The board point under a point given in pixels from the canvas's corner. */
+  const fromCanvas = (point: Point): Point => {
+    const rect = canvas.current?.getBoundingClientRect();
+    return toBoard((rect?.left ?? 0) + point.x, (rect?.top ?? 0) + point.y);
   };
 
   useImperativeHandle(ref, () => ({
@@ -272,12 +434,61 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       if (!rect || clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return undefined;
       return toDrawing({ clientX, clientY });
     },
-    centre: () => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 }),
+    centre: () => fromCanvas({ x: camera.size.width / 2, y: camera.size.height / 2 }),
     fit: () => {
-      camera.show(boardBounds(board));
+      if (tilt) tilt.frame(boardBounds(board));
+      else camera.show(boardBounds(board));
     },
-    actualSize: camera.actualSize,
+    actualSize: () => {
+      if (tilt) tilt.zoomBy(1 / tilt.flat().zoom);
+      else camera.actualSize();
+    },
+    view: () => camera.view,
+    size: () => camera.size,
+    jumpTo: camera.jumpTo,
   }));
+
+  // The 3D camera sees through the same window as the board.
+  useEffect(() => {
+    tilt?.resize(camera.size);
+  }, [tilt, camera.size]);
+
+  // Tilted, the wheel moves the 3D camera in and out, about the board point under the pointer.
+  useEffect(() => {
+    const element = canvas.current;
+    if (!tilt || !element) return;
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = element.getBoundingClientRect();
+      const lines = event.deltaMode === 1 ? 16 : 1;
+      tilt.dollyAt(Math.exp(-event.deltaY * lines * (event.ctrlKey ? 0.01 : 0.0015)), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+    };
+    element.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      element.removeEventListener('wheel', wheel);
+    };
+  }, [tilt]);
+
+  // In 3D, PgUp and PgDn raise and lower the selected parts.
+  const raiseRef = useRef<(mm: number) => void>(() => undefined);
+  useEffect(() => {
+    raiseRef.current = (mm) => {
+      if (selection.parts.length > 0) props.onRaise(selection.parts, mm);
+    };
+  });
+  useEffect(() => {
+    if (!tilt) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || !boardMayTake(event)) return;
+      if (event.key !== 'PageUp' && event.key !== 'PageDown') return;
+      event.preventDefault();
+      raiseRef.current(event.key === 'PageUp' ? RAISE_STEP : -RAISE_STEP);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [tilt]);
 
   // Esc drops a wire being drawn.
   useEffect(() => {
@@ -320,13 +531,14 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
    * so a drop near a wire's end lands on its pin), else a grid point along a wire.
    */
   const landingAt = (point: Point, from: Landing | undefined): Landing | undefined => {
-    const pin = pinNear(parts.values(), point, PIN_REACH / scale);
+    const reach = scaleAt(point);
+    const pin = pinNear(parts.values(), point, PIN_REACH / reach);
     if (pin && !(from && 'pin' in from && samePin(pin, from.pin))) return { pin };
     let best: { wire: string; distance: number } | undefined;
     for (const route of routes) {
       if (from && 'tap' in from && from.tap.wire === route.id) continue;
       const { distance } = nearestOnRoute(route.points, point);
-      if (distance <= WIRE_REACH / scale && (!best || distance < best.distance)) best = { wire: route.id, distance };
+      if (distance <= WIRE_REACH / reach && (!best || distance < best.distance)) best = { wire: route.id, distance };
     }
     const route = best && routes.find((r) => r.id === best.wire);
     const spot = route && tapPoint(route.points, point);
@@ -335,14 +547,15 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
 
   /** Where a lead's tip touches: a pin (not for the clamp, which closes round wires), or a point along a wire. */
   const leadTargetAt = (at: Point, tool: Tool): ProbeTarget | undefined => {
+    const reach = LEAD_REACH / scaleAt(at);
     if (tool !== 'clamp') {
-      const pin = pinNear(parts.values(), at, LEAD_REACH / scale);
+      const pin = pinNear(parts.values(), at, reach);
       if (pin) return { kind: 'pin', pin };
     }
     let best: { wire: string; t: number; distance: number } | undefined;
     for (const route of routes) {
       const near = nearestOnRoute(route.points, at);
-      if (near.distance <= LEAD_REACH / scale && (!best || near.distance < best.distance)) best = { wire: route.id, t: near.t, distance: near.distance };
+      if (near.distance <= reach && (!best || near.distance < best.distance)) best = { wire: route.id, t: near.t, distance: near.distance };
     }
     return best && { kind: 'wire', wire: best.wire, t: best.t };
   };
@@ -356,23 +569,35 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     return route && pointAlong(route.points, target.t);
   };
 
-  // The meter lives in screen space so it stays in reach at any zoom; its tips touch the board in drawing space.
-  const heightPx = box.height * scale;
-  const jackY = heightPx - 18;
+  // The meter lives in screen space (its own layer over the board, in pixels) so it stays in reach at any zoom, and
+  // flat when the board is tilted; its tips touch the board in drawing space.
+  const jackY = Math.max(camera.size.height, 1) - 18;
   const jack = (tool: Tool): Point => ({ x: JACK_X[tool], y: jackY });
-  const docked = (tool: Tool): Point => ({ x: box.x + JACK_X[tool] / scale, y: box.y + (jackY - 40) / scale });
-  const toScreen = (point: Point): Point => ({ x: (point.x - box.x) * scale, y: (point.y - box.y) * scale });
+  /** Where a lead rests, above its socket, in canvas pixels. */
+  const resting = (tool: Tool): Point => ({ x: JACK_X[tool], y: jackY - 40 });
   const tools: readonly Tool[] = props.meter.mode === 'volts' ? ['black', 'red'] : ['clamp'];
   const placed = (tool: Tool) => {
     const target = liveTarget(board, props.meter.leads[tool]);
     return target && targetPoint(target);
   };
-  const tipOf = (tool: Tool): Point => (gesture?.type === 'lead' && gesture.tool === tool ? gesture.at : (placed(tool) ?? docked(tool)));
+  const held = (tool: Tool) => (gesture?.type === 'lead' && gesture.tool === tool ? gesture.at : undefined);
+  /** A lead's tip, on the board. */
+  const tipOf = (tool: Tool): Point => held(tool) ?? placed(tool) ?? fromCanvas(resting(tool));
+  /** A lead's tip, in canvas pixels. */
+  const tipOnCanvas = (tool: Tool): Point => {
+    const on = held(tool) ?? placed(tool);
+    return on ? toCanvas(on) : resting(tool);
+  };
 
-  const dragged = (start: Point, point: Point) => Math.hypot(point.x - start.x, point.y - start.y) * scale > DRAG_SLOP;
+  /** A press that has wandered more than a few pixels on screen is a drag. */
+  const dragged = (start: Point, point: Point) => {
+    const a = toCanvas(start);
+    const b = toCanvas(point);
+    return Math.hypot(b.x - a.x, b.y - a.y) > DRAG_SLOP;
+  };
 
   const onPointerDown = (event: PointerEvent<SVGSVGElement>) => {
-    const element = event.target instanceof Element ? event.target : null;
+    let element = event.target instanceof Element ? event.target : null;
     if (element?.closest('.pill')) return; // the Replace button handles its own click
 
     // Working on the board: let go of whatever had focus elsewhere (so Space pans rather than pressing that
@@ -390,19 +615,47 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       const cap = element?.closest('[data-actuator]')?.getAttribute('data-actuator');
       if (other !== undefined && !(cap && holdable(parts.get(cap)))) {
         const at = fingers.current.get(other);
+        emptyTap.current = undefined;
+        if (tilt) {
+          // Tilted: the two fingers move the 3D camera, holding the board point between them.
+          if (!at) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          const between = { x: (at.x + event.clientX) / 2, y: (at.y + event.clientY) / 2 };
+          setGesture({
+            type: 'pinch',
+            pointers: [other, event.pointerId],
+            apart: Math.hypot(event.clientX - at.x, event.clientY - at.y),
+            grabbed: toBoard(between.x, between.y),
+          });
+          return;
+        }
         if (!camera.has(other) && at) {
           setGesture(undefined);
           camera.adopt(other, at.x, at.y);
         }
-        emptyTap.current = undefined;
         camera.beginPan(event);
         return;
       }
     }
 
+    // Tilted, a 3D model under the pointer stands for its part, whatever of the board is drawn beneath it.
+    const picked = tilt?.pick(event.clientX, event.clientY);
+
+    // A part's turn ring, in 3D. It's drawn over the board, but a part beside it (or another part's model in front of
+    // it) takes the press instead; its own part's label, or its own model reaching over it, doesn't.
+    const ringed = element?.closest('[data-turn]')?.getAttribute('data-turn') ?? undefined;
+    let spun: PlacedPart | undefined;
+    if (ringed) {
+      const beneath = document.elementsFromPoint(event.clientX, event.clientY).find((el) => !el.closest('.turn-ring') && svg.current?.contains(el));
+      const other = beneath?.closest('[data-part]')?.getAttribute('data-part');
+      if ((picked && picked.part !== ringed) || (other && other !== ringed)) element = beneath ?? null;
+      else spun = parts.get(ringed);
+    }
+
     // A meter lead: picked up from wherever it is.
-    const tool = element?.closest('[data-tool]')?.getAttribute('data-tool') as Tool | null | undefined;
+    const tool = picked ? undefined : (element?.closest('[data-tool]')?.getAttribute('data-tool') as Tool | null | undefined);
     if (tool && event.button === 0) {
+      if (!canWire) return;
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       const pointer = toDrawing(event);
@@ -418,10 +671,18 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       return;
     }
 
+    /** Tilted: starts a drag of the 3D camera with this press. */
+    const cameraDrag = (mode: 'orbit' | 'slide') => {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setGesture({ type: 'camera', mode, pointer: event.pointerId, last: { x: event.clientX, y: event.clientY }, grabbed: toDrawing(event), moved: false });
+    };
+
     // Panning: the middle button, the right button (a click there opens the menu instead), or Space+drag.
     if (event.button === 1 || event.button === 2 || (event.button === 0 && spaceHeld)) {
       rightPress.current = event.button === 2 ? { x: event.clientX, y: event.clientY, moved: false } : undefined;
-      camera.beginPan(event);
+      if (tilt) cameraDrag('slide');
+      else camera.beginPan(event);
       return;
     }
     if (event.button !== 0) return;
@@ -436,7 +697,33 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       return;
     }
 
-    const pin = parsePin(element?.closest('[data-pin]')?.getAttribute('data-pin') ?? null);
+    // The raise handle above a selected model: dragged up or down, the part follows the pointer.
+    if (picked?.handle === 'lift' && tilt) {
+      const part = parts.get(picked.part);
+      const rect = canvas.current?.getBoundingClientRect();
+      const at = { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
+      const height = part && tilt.heightAt(at, part);
+      if (part && height !== undefined) {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setHoverModel(undefined);
+        const from = part.raised ?? 0;
+        setGesture({ type: 'raise', part: part.id, pointer: event.pointerId, from, raised: from, grip: height * MM_PER_UNIT - from, at });
+        return;
+      }
+    }
+
+    // The turn ring: dragged round, or clicked for a quarter turn.
+    if (spun) {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setHoverModel(undefined);
+      const angle = angleRound(spun, point);
+      setGesture({ type: 'spin', part: spun.id, pointer: event.pointerId, from: spun.rotation, last: angle, swept: 0, rotation: spun.rotation, moved: false });
+      return;
+    }
+
+    const pin = picked || !canWire ? undefined : parsePin(element?.closest('[data-pin]')?.getAttribute('data-pin') ?? null);
     if (pin) {
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -445,7 +732,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     }
 
     // A push button's cap, or a motor's shaft: held down for as long as the pointer is.
-    const actuator = element?.closest('[data-actuator]')?.getAttribute('data-actuator');
+    const actuator = picked ? (picked.actuator ? picked.part : undefined) : element?.closest('[data-actuator]')?.getAttribute('data-actuator');
     // A knob's dial: dragged to turn it.
     const knob = actuator ? parts.get(actuator) : undefined;
     if (actuator && knob?.kind === 'knob' && !additive) {
@@ -467,7 +754,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       return;
     }
 
-    const partId = element?.closest('[data-part]')?.getAttribute('data-part');
+    const partId = picked?.part ?? element?.closest('[data-part]')?.getAttribute('data-part');
     if (partId && parts.has(partId)) {
       event.preventDefault();
       if (additive) {
@@ -477,16 +764,20 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       const inSelection = includes(selection, 'part', partId);
       if (!inSelection) props.onSelect(only('part', partId));
       event.currentTarget.setPointerCapture(event.pointerId);
+      setHoverModel(undefined);
+      // Taken hold of by its 3D model: dragged along the level it was held at, so the model stays under the pointer.
+      const height = picked?.height ?? 0;
       setGesture({
         type: 'move',
         ids: inSelection ? selection.parts : [partId],
         pressed: partId,
         pointer: event.pointerId,
-        start: point,
+        start: toLevel(event, height),
         delta: { x: 0, y: 0 },
         moved: false,
         collapse: inSelection && size(selection) > 1,
         flip: actuator === partId,
+        height,
       });
       return;
     }
@@ -500,6 +791,12 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       setGesture({ type: 'press-wire', wire: wireId, pointer: event.pointerId, start: point });
+      return;
+    }
+
+    // Empty board, tilted: dragging turns the 3D view round it (and a click clears the selection).
+    if (tilt) {
+      cameraDrag('orbit');
       return;
     }
 
@@ -531,10 +828,52 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       setGesture({ ...gesture, at, target: leadTargetAt(at, gesture.tool) });
       return;
     }
+    if (gesture?.type === 'camera' && gesture.pointer === event.pointerId && tilt) {
+      const now = { x: event.clientX, y: event.clientY };
+      const moved = gesture.moved || Math.hypot(now.x - gesture.last.x, now.y - gesture.last.y) > DRAG_SLOP;
+      if (!moved) return;
+      if (gesture.mode === 'orbit') tilt.orbitBy(now.x - gesture.last.x, now.y - gesture.last.y);
+      else {
+        const rect = canvas.current?.getBoundingClientRect();
+        tilt.dragTo(gesture.grabbed, { x: now.x - (rect?.left ?? 0), y: now.y - (rect?.top ?? 0) });
+      }
+      setGesture({ ...gesture, last: now, moved });
+      return;
+    }
+    if (gesture?.type === 'pinch' && gesture.pointers.includes(event.pointerId) && tilt) {
+      const [a, b] = gesture.pointers.map((id) => fingers.current.get(id));
+      if (!a || !b) return;
+      const rect = canvas.current?.getBoundingClientRect();
+      const between = { x: (a.x + b.x) / 2 - (rect?.left ?? 0), y: (a.y + b.y) / 2 - (rect?.top ?? 0) };
+      const apart = Math.hypot(b.x - a.x, b.y - a.y);
+      if (gesture.apart > 0 && apart > 0) tilt.dollyAt(apart / gesture.apart, between);
+      tilt.dragTo(gesture.grabbed, between);
+      setGesture({ ...gesture, apart });
+      return;
+    }
     if (gesture?.type === 'move' && gesture.pointer === event.pointerId) {
-      const point = toDrawing(event);
+      const point = toLevel(event, gesture.height);
       const delta = { x: snap(point.x - gesture.start.x), y: snap(point.y - gesture.start.y) };
       setGesture({ ...gesture, delta, moved: gesture.moved || dragged(gesture.start, point) });
+      return;
+    }
+    if (gesture?.type === 'raise' && gesture.pointer === event.pointerId && tilt) {
+      const part = board.parts.find((p) => p.id === gesture.part);
+      const rect = canvas.current?.getBoundingClientRect();
+      const at = { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
+      const height = part && tilt.heightAt(at, part);
+      if (height === undefined) return;
+      setGesture({ ...gesture, raised: cleanRaised(height * MM_PER_UNIT - gesture.grip), at });
+      return;
+    }
+    if (gesture?.type === 'spin' && gesture.pointer === event.pointerId) {
+      const part = board.parts.find((p) => p.id === gesture.part);
+      if (!part) return;
+      const angle = angleRound(part, toDrawing(event));
+      const swept = gesture.swept + wrapAngle(angle - gesture.last);
+      // Past the middle of a quarter turn, it turns that quarter: it follows the pointer round, a quarter at a time.
+      const rotation = quarters(gesture.from, Math.round(swept / (Math.PI / 2)));
+      setGesture({ ...gesture, last: angle, swept, rotation, moved: gesture.moved || Math.abs(swept) > 0.15 });
       return;
     }
     if (gesture?.type === 'wire' && (gesture.pointer === undefined || gesture.pointer === event.pointerId)) {
@@ -543,6 +882,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       return;
     }
     if (gesture?.type === 'press-wire' && gesture.pointer === event.pointerId) {
+      if (!canWire) return;
       const point = toDrawing(event);
       if (!dragged(gesture.start, point)) return;
       // Pulled far enough: a new wire, starting from a junction where the press was.
@@ -567,6 +907,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       if (moved) props.onSelect(union(gesture.base, inBox(parts.values(), routes, boxBetween(gesture.start, point))));
       return;
     }
+    // In 3D, with nothing held: what's under the pointer, so it can show what a press would take hold of.
+    if (tilt && !gesture && event.pointerType !== 'touch') {
+      const picked = tilt.pick(event.clientX, event.clientY);
+      if (picked?.part !== hoverModel?.part || picked?.actuator !== hoverModel?.actuator) setHoverModel(picked);
+    }
     camera.onPointerMove(event);
   };
 
@@ -587,6 +932,17 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= DRAG_SLOP) props.onSelect(NOTHING);
     }
     if (release(event.pointerId)) return;
+    if (gesture?.type === 'camera' && gesture.pointer === event.pointerId) {
+      // A click on empty table (not a drag, and not the right button's menu) clears the selection.
+      if (!gesture.moved && gesture.mode === 'orbit') props.onSelect(NOTHING);
+      if (gesture.moved && rightPress.current) rightPress.current = { ...rightPress.current, moved: true };
+      setGesture(undefined);
+      return;
+    }
+    if (gesture?.type === 'pinch' && gesture.pointers.includes(event.pointerId)) {
+      setGesture(undefined);
+      return;
+    }
     if (gesture?.type === 'move' && gesture.pointer === event.pointerId) {
       if (gesture.moved && (gesture.delta.x !== 0 || gesture.delta.y !== 0)) props.onMove(gesture.ids, gesture.delta.x, gesture.delta.y);
       else if (!gesture.moved && gesture.flip) props.onFlip(gesture.pressed);
@@ -619,6 +975,18 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       setGesture(undefined);
       return;
     }
+    if (gesture?.type === 'raise' && gesture.pointer === event.pointerId) {
+      if (gesture.raised !== gesture.from) props.onRaise([gesture.part], gesture.raised - gesture.from);
+      setGesture(undefined);
+      return;
+    }
+    if (gesture?.type === 'spin' && gesture.pointer === event.pointerId) {
+      // Let go: turned to where it was shown, or, for a click on the ring, a quarter turn on (as R does).
+      const to = gesture.moved ? gesture.rotation : quarters(gesture.from, 1);
+      if (to !== gesture.from) props.onRotate(gesture.part, to);
+      setGesture(undefined);
+      return;
+    }
     if (gesture?.type === 'box' && gesture.pointer === event.pointerId) {
       if (!gesture.moved) props.onSelect(gesture.base); // a plain click on empty board clears the selection
       setGesture(undefined);
@@ -638,7 +1006,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     }
     const element = event.target instanceof Element ? event.target : null;
     const at = toDrawing(event);
-    const partId = element?.closest('[data-part]')?.getAttribute('data-part') ?? parsePin(element?.closest('[data-pin]')?.getAttribute('data-pin') ?? null)?.part;
+    // In 3D, a model stands for its part, over whatever is drawn beneath it.
+    const partId =
+      tilt?.pick(event.clientX, event.clientY)?.part ??
+      element?.closest('[data-part]')?.getAttribute('data-part') ??
+      parsePin(element?.closest('[data-pin]')?.getAttribute('data-pin') ?? null)?.part;
     if (partId && parts.has(partId)) {
       if (!includes(selection, 'part', partId)) props.onSelect(only('part', partId));
       props.onMenu({ kind: 'part', id: partId }, event.clientX, event.clientY, at);
@@ -653,13 +1025,35 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     props.onMenu({ kind: 'board' }, event.clientX, event.clientY, at);
   };
 
+  const onPointerCancel = (event: PointerEvent<SVGSVGElement>) => {
+    fingers.current.delete(event.pointerId);
+    if (emptyTap.current?.pointer === event.pointerId) emptyTap.current = undefined;
+    if (release(event.pointerId)) return;
+    setGesture(undefined);
+    camera.onPointerUp(event);
+  };
+
   const wiring = gesture?.type === 'wire' ? gesture : undefined;
   const boxing = gesture?.type === 'box' && gesture.moved ? gesture : undefined;
+  const spinning = gesture?.type === 'spin' ? gesture : undefined;
+  const raising = gesture?.type === 'raise' ? gesture : undefined;
+  // In 3D, the one part selected gets a ring to turn it by (not while it's being dragged).
+  const ringFor = (() => {
+    if (!tilt || selection.parts.length !== 1 || selection.wires.length > 0 || (gesture?.type === 'move' && gesture.moved)) return undefined;
+    const part = parts.get(selection.parts[0]);
+    return part && part.kind !== 'junction' ? part : undefined;
+  })();
+  const lifted = gesture?.type === 'move' && gesture.moved ? gesture.ids : spinning ? [spinning.part] : [];
+  // What a press would do, shown by the pointer: take hold of a model, or work it (turn a knob, hold a shaft).
+  const hoverWork = hoverModel ? (hoverModel.handle ? 'lift' : hoverModel.actuator ? 'work' : 'grab') : undefined;
   const classes = [
     'board',
-    camera.panning && 'panning',
+    (camera.panning || (gesture?.type === 'camera' && gesture.moved) || gesture?.type === 'pinch') && 'panning',
+    tilt && 'tilted',
     spaceHeld && 'space',
     gesture?.type === 'move' && gesture.moved && 'moving',
+    spinning && 'spinning',
+    raising && 'raising',
     gesture?.type === 'lead' && 'dragging',
     wiring && 'wiring',
     boxing && 'boxing',
@@ -669,155 +1063,231 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     <div
       className="canvas"
       ref={canvas}
+      data-hover={hoverWork}
       onPointerEnter={() => {
         hovering.current = true;
       }}
       onPointerLeave={() => {
         hovering.current = false;
+        setHoverModel(undefined);
       }}
     >
-      <svg
-        ref={svg}
-        className={classes.filter(Boolean).join(' ')}
-        viewBox={`${String(box.x)} ${String(box.y)} ${String(box.width)} ${String(box.height)}`}
-        role="group"
-        aria-label="Your board"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={(event) => {
-          fingers.current.delete(event.pointerId);
-          if (emptyTap.current?.pointer === event.pointerId) emptyTap.current = undefined;
-          if (release(event.pointerId)) return;
-          setGesture(undefined);
-          camera.onPointerUp(event);
-        }}
-        onContextMenu={onContextMenu}
+      {/* The table: the board itself, on an element of its own that the 3D view tilts (docs/3d.md). */}
+      <div
+        className="table"
+        style={
+          table && {
+            inset: 'auto',
+            left: 0,
+            top: 0,
+            width: box.width * table.k,
+            height: box.height * table.k,
+            transform: tableTransform(table.m, box, table.k),
+          }
+        }
       >
-        <defs>
-          <pattern id="board-dots" x={-GRID / 2} y={-GRID / 2} width={GRID} height={GRID} patternUnits="userSpaceOnUse">
-            <circle cx={GRID / 2} cy={GRID / 2} r="1" className="canvas-dot" />
-          </pattern>
-          <radialGradient id="board-led-glow">
-            <stop offset="0%" stopColor="var(--led)" stopOpacity="0.95" />
-            <stop offset="30%" stopColor="var(--led)" stopOpacity="0.35" />
-            <stop offset="100%" stopColor="var(--led)" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="board-heat-glow">
-            <stop offset="0%" stopColor="var(--hot)" stopOpacity="0.7" />
-            <stop offset="100%" stopColor="var(--hot)" stopOpacity="0" />
-          </radialGradient>
-        </defs>
+        <svg
+          ref={svg}
+          className={classes.filter(Boolean).join(' ')}
+          viewBox={`${String(box.x)} ${String(box.y)} ${String(box.width)} ${String(box.height)}`}
+          role="group"
+          aria-label="Your board"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerCancel}
+          onContextMenu={onContextMenu}
+        >
+          <defs>
+            <pattern id="board-dots" x={-GRID / 2} y={-GRID / 2} width={GRID} height={GRID} patternUnits="userSpaceOnUse">
+              <circle cx={GRID / 2} cy={GRID / 2} r="1" className="canvas-dot" />
+            </pattern>
+            <radialGradient id="board-led-glow">
+              <stop offset="0%" stopColor="var(--led)" stopOpacity="0.95" />
+              <stop offset="30%" stopColor="var(--led)" stopOpacity="0.35" />
+              <stop offset="100%" stopColor="var(--led)" stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id="board-heat-glow">
+              <stop offset="0%" stopColor="var(--hot)" stopOpacity="0.7" />
+              <stop offset="100%" stopColor="var(--hot)" stopOpacity="0" />
+            </radialGradient>
+          </defs>
 
-        <rect className="canvas-bg" x={box.x} y={box.y} width={box.width} height={box.height} fill="url(#board-dots)" />
+          <rect className="canvas-bg" x={-PLANE} y={-PLANE} width={2 * PLANE} height={2 * PLANE} fill="url(#board-dots)" />
 
-        {routes.map(({ wire, d }) => (
-          <path
-            key={wire.id}
-            className={selection.wires.includes(wire.id) ? 'wire-line selected' : 'wire-line'}
-            d={d}
-          />
-        ))}
-        {routes.map(({ wire, d }) => (
-          <path key={wire.id} className="wire-hit" data-wire={wire.id} d={d} aria-label={`Wire ${wire.label}`} />
-        ))}
-
-        <LiveUnder sim={sim} parts={parts} routes={routes} />
-
-        {shown.parts.map((part) => (
-          <PartView
-            key={part.id}
-            part={part}
-            sim={sim}
-            selected={selection.parts.includes(part.id)}
-            onSelect={(additive) => {
-              props.onSelect(additive ? toggle(selection, 'part', part.id) : only('part', part.id));
-            }}
-          />
-        ))}
-
-        <LiveOver sim={sim} parts={parts} hoverPin={wiring ? undefined : hoverPin} onReplace={props.onReplace} />
-
-        {pinsOf(parts.values()).map(({ ref, at }) => {
-          const key = pinKey(ref);
-          const isEnd = (landing: Landing | undefined) => landing !== undefined && 'pin' in landing && samePin(landing.pin, ref);
-          const lit = wiring && (isEnd(wiring.from) || isEnd(wiring.target));
-          const junction = parts.get(ref.part)?.kind === 'junction';
-          const className = ['pin-group', junction ? 'junction-pin' : connected.has(key) ? 'connected' : 'open', lit && 'lit']
-            .filter(Boolean)
-            .join(' ');
-          return (
-            <g
-              key={key}
-              className={className}
-              data-pin={key}
-              onPointerEnter={() => {
-                setHoverPin(ref);
-              }}
-              onPointerLeave={() => {
-                setHoverPin((current) => (current && samePin(current, ref) ? undefined : current));
-              }}
-            >
-              <circle className="pin-hit" cx={at.x} cy={at.y} r={10} />
-              <circle className="pin" cx={at.x} cy={at.y} r={4} />
-            </g>
-          );
-        })}
-
-        {wiring && <WireInProgress parts={parts} wiring={wiring} />}
-
-        {boxing && <rect className="marquee" {...boxBetween(boxing.start, boxing.at)} />}
-
-        {gesture?.type === 'lead' && gesture.target && (
-          <SnapMark at={targetPoint(gesture.target)} radius={9 / scale} />
-        )}
-
-        {ghost && (
-          <g className="ghost-part" transform={`translate(${String(ghost.at.x)} ${String(ghost.at.y)})`}>
-            <PartSymbol kind={ghost.kind} />
-          </g>
-        )}
-
-        <g transform={`translate(${String(box.x)} ${String(box.y)}) scale(${String(1 / scale)})`}>
-          <g className="dock" aria-hidden="true">
-            {tools.map((tool) => (
-              <g key={tool}>
-                <circle className={`jack jack-${tool}`} cx={jack(tool).x} cy={jack(tool).y} r="5" />
-                <text className="jack-label" x={jack(tool).x + 12} y={jack(tool).y + 4}>
-                  {TOOL_LABEL[tool]}
-                </text>
-              </g>
-            ))}
-            <MeterChip
-              sim={sim}
-              board={board}
-              meter={props.meter}
-              hideReading={props.hideReading}
-              at={{ x: (props.meter.mode === 'volts' ? JACK_X.black : JACK_X.clamp) + 46, y: jackY }}
+          {routes.map(({ wire, d }) => (
+            <path
+              key={wire.id}
+              className={selection.wires.includes(wire.id) ? 'wire-line selected' : 'wire-line'}
+              d={d}
             />
-          </g>
-          {tools.map((tool) => {
-            const held = gesture?.type === 'lead' && gesture.tool === tool;
+          ))}
+          {routes.map(({ wire, d }) => (
+            <path key={wire.id} className="wire-hit" data-wire={wire.id} d={d} aria-label={`Wire ${wire.label}`} />
+          ))}
+
+          <LiveUnder sim={sim} parts={parts} routes={routes} />
+
+          {shown.parts.map((part) => (
+            <PartView
+              key={part.id}
+              part={part}
+              sim={sim}
+              selected={selection.parts.includes(part.id)}
+              onSelect={(additive) => {
+                props.onSelect(additive ? toggle(selection, 'part', part.id) : only('part', part.id));
+              }}
+            />
+          ))}
+
+          <LiveOver sim={sim} parts={parts} hoverPin={wiring ? undefined : hoverPin} onReplace={props.onReplace} />
+
+          {pinsOf(parts.values()).map(({ ref, at }) => {
+            const key = pinKey(ref);
+            const isEnd = (landing: Landing | undefined) => landing !== undefined && 'pin' in landing && samePin(landing.pin, ref);
+            const lit = wiring && (isEnd(wiring.from) || isEnd(wiring.target));
+            const junction = parts.get(ref.part)?.kind === 'junction';
+            const className = ['pin-group', junction ? 'junction-pin' : connected.has(key) ? 'connected' : 'open', lit && 'lit']
+              .filter(Boolean)
+              .join(' ');
             return (
-              <g key={tool} className={held ? `tool tool-${tool} held` : `tool tool-${tool}`} data-tool={tool}>
-                <ToolShape tool={tool} tip={toScreen(tipOf(tool))} jack={jack(tool)} resting={!held && !placed(tool)} />
+              <g
+                key={key}
+                className={className}
+                data-pin={key}
+                onPointerEnter={() => {
+                  setHoverPin(ref);
+                }}
+                onPointerLeave={() => {
+                  setHoverPin((current) => (current && samePin(current, ref) ? undefined : current));
+                }}
+              >
+                <circle className="pin-hit" cx={at.x} cy={at.y} r={10} />
+                <circle className="pin" cx={at.x} cy={at.y} r={4} />
               </g>
             );
           })}
+
+          {/* Over everything on the board, to be seen; a press on a part beside it still takes that part. */}
+          {ringFor && <TurnRing part={ringFor} toward={tilt?.towards() ?? { x: 0, y: 1 }} spin={spinning} />}
+
+          {wiring && <WireInProgress parts={parts} wiring={wiring} />}
+
+          {boxing && <rect className="marquee" {...boxBetween(boxing.start, boxing.at)} />}
+
+          {gesture?.type === 'lead' && gesture.target && (
+            <SnapMark at={targetPoint(gesture.target)} radius={9 / scaleAt(gesture.at)} />
+          )}
+
+          {ghost && (
+            <g className="ghost-part" transform={`translate(${String(ghost.at.x)} ${String(ghost.at.y)})`}>
+              <PartSymbol kind={ghost.kind} />
+            </g>
+          )}
+
+        </svg>
+      </div>
+
+      {props.over?.({ parts: shown.parts, hovered: hoverModel?.part, held: lifted, lifter: spinning ? undefined : ringFor?.id })}
+
+      {raising && (
+        <div className="raise-label" style={{ left: raising.at.x + 18, top: raising.at.y - 12 }} role="status">
+          {raising.raised === 0 ? 'On the table' : `${String(raising.raised)} mm above the table`}
+        </div>
+      )}
+
+      {/* Over the board, flat and in screen pixels: the meter's sockets, its display and its leads. */}
+      <svg
+        className="board-hud"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+      >
+        <g className="dock" aria-hidden="true">
+          {tools.map((tool) => (
+            <g key={tool}>
+              <circle className={`jack jack-${tool}`} cx={jack(tool).x} cy={jack(tool).y} r="5" />
+              <text className="jack-label" x={jack(tool).x + 12} y={jack(tool).y + 4}>
+                {TOOL_LABEL[tool]}
+              </text>
+            </g>
+          ))}
+          <MeterChip
+            sim={sim}
+            board={board}
+            meter={props.meter}
+            hideReading={props.hideReading}
+            at={{ x: (props.meter.mode === 'volts' ? JACK_X.black : JACK_X.clamp) + 46, y: jackY }}
+          />
         </g>
+        {tools.map((tool) => {
+          const inHand = held(tool) !== undefined;
+          return (
+            <g key={tool} className={inHand ? `tool tool-${tool} held` : `tool tool-${tool}`} data-tool={tool}>
+              <ToolShape tool={tool} tip={tipOnCanvas(tool)} jack={jack(tool)} resting={!inHand && !placed(tool)} />
+            </g>
+          );
+        })}
       </svg>
 
-      <div className="zoom" role="group" aria-label="Zoom">
-        <button type="button" onClick={camera.zoomOut} aria-label="Zoom out" title="Zoom out">
+      <div className="zoom" role="group" aria-label={tilt ? 'View' : 'Zoom'}>
+        {tilt && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                tilt.turnBy(1);
+              }}
+              aria-label="Turn the view left"
+              title="Turn the view left"
+            >
+              ⟲
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                tilt.turnBy(-1);
+              }}
+              aria-label="Turn the view right"
+              title="Turn the view right"
+            >
+              ⟳
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            if (tilt) tilt.zoomBy(1 / 1.25);
+            else camera.zoomOut();
+          }}
+          aria-label="Zoom out"
+          title="Zoom out"
+        >
           −
         </button>
-        <button type="button" className="zoom-level" onClick={() => {
-            camera.show(boardBounds(board));
+        <button
+          type="button"
+          className="zoom-level"
+          onClick={() => {
+            if (tilt) tilt.frame(boardBounds(board));
+            else camera.show(boardBounds(board));
           }}
-          title="Fit the parts on screen" aria-label="Fit the parts on screen">
-          {`${String(camera.zoomPercent)}%`}
+          title="Fit the parts on screen"
+          aria-label="Fit the parts on screen"
+        >
+          {`${String(tilt ? tilt.zoomPercent() : camera.zoomPercent)}%`}
         </button>
-        <button type="button" onClick={camera.zoomIn} aria-label="Zoom in" title="Zoom in">
+        <button
+          type="button"
+          onClick={() => {
+            if (tilt) tilt.zoomBy(1.25);
+            else camera.zoomIn();
+          }}
+          aria-label="Zoom in"
+          title="Zoom in"
+        >
           +
         </button>
       </div>
@@ -1029,6 +1499,57 @@ function WireInProgress(props: {
         <circle key={`${String(at.x)},${String(at.y)}`} className="junction-dot preview" cx={at.x} cy={at.y} r="4.5" />
       ))}
     </>
+  );
+}
+
+/** A point `radius` out from a part's middle, at an angle clockwise from its right. */
+const outAt = (part: PlacedPart, radius: number, angle: number): Point => ({ x: part.x + radius * Math.cos(angle), y: part.y + radius * Math.sin(angle) });
+
+/**
+ * In 3D, a ring on the table round the selected part, to turn it by: drag anywhere on it and the part turns a quarter
+ * at a time as the pointer goes round; click it and it turns one quarter, as R does. Its grip sits on the side nearest
+ * you, where no model stands in front of it; while turning, the grip follows the pointer and an arc shows how far.
+ */
+function TurnRing(props: { readonly part: PlacedPart; readonly toward: Point; readonly spin: Extract<Gesture, { type: 'spin' }> | undefined }) {
+  const { part, spin } = props;
+  // The part as it was when the turn began: the ring stays put while the part turns inside it.
+  const radius = ringRadius(part);
+  const n = (value: number) => String(Math.round(value * 100) / 100);
+  const near = Math.atan2(props.toward.y, props.toward.x);
+  const grip = spin ? spin.last : near;
+  const at = outAt(part, radius, grip);
+  // Chevrons either side of the grip, pointing round the ring: it turns either way.
+  const chevron = (side: 1 | -1) => {
+    const a = grip + side * 0.32;
+    const tip = outAt(part, radius, a + side * 0.07);
+    const back = (spread: number) => {
+      const c = outAt(part, radius + spread, a);
+      return `${n(c.x)},${n(c.y)}`;
+    };
+    return `M${back(-5)} L${n(tip.x)},${n(tip.y)} L${back(5)}`;
+  };
+  // While turning: the arc it has gone round, and how far the part has turned.
+  const swept = spin && Math.abs(spin.swept) > 0.01 ? spin.swept : 0;
+  const start = spin ? spin.last - swept : 0;
+  const from = outAt(part, radius, start);
+  const arc = swept !== 0 && `M${n(from.x)},${n(from.y)} A${n(radius)},${n(radius)} 0 ${Math.abs(swept) > Math.PI ? '1' : '0'} ${swept > 0 ? '1' : '0'} ${n(at.x)},${n(at.y)}`;
+  const turned = spin ? (spin.rotation - spin.from + 360) % 360 : 0;
+  const label = outAt(part, radius + 22, grip);
+  return (
+    <g className={spin ? 'turn-ring turning' : 'turn-ring'} aria-hidden="true">
+      <circle className="turn-track" cx={part.x} cy={part.y} r={radius} />
+      {arc && <path className="turn-arc" d={arc} />}
+      <circle className="turn-hit" cx={part.x} cy={part.y} r={radius} data-turn={part.id}>
+        <title>Drag round to turn it · click to turn it a quarter (R)</title>
+      </circle>
+      <path className="turn-chevron" d={`${chevron(1)} ${chevron(-1)}`} />
+      <circle className="turn-grip" cx={at.x} cy={at.y} r="7" data-turn={part.id} />
+      {spin && spin.moved && (
+        <text className="turn-label" x={label.x} y={label.y + 4} textAnchor="middle">
+          {turned === 0 ? '0°' : turned === 270 ? '−90°' : `+${String(turned)}°`}
+        </text>
+      )}
+    </g>
   );
 }
 

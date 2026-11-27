@@ -10,6 +10,8 @@ export default defineConfig({
   // benchFiles: your home folder, read and written through the dev server; benchBundledLessons: your lesson code, in a
   // build (see server/files.ts).
   plugins: [react(), benchFiles(), benchBundledLessons()],
+  // Reused 3D outsides (src/three/shells): files to fetch, not code.
+  assetsInclude: ['**/*.glb'],
   resolve: {
     alias: [
       // monaco-vim still imports Monaco's files by their old paths (monaco-editor/esm/vs/…), which Monaco 0.57's package

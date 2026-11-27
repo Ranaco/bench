@@ -7,3 +7,5 @@ bench.local.json
 # This machine's link to its Vercel project, and the token `vercel link` keeps beside it.
 .vercel/
 .env*
+# Python keeps compiled copies of the probe scripts beside them.
+__pycache__/

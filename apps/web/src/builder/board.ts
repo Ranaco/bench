@@ -37,6 +37,11 @@ export interface PlacedPart {
   readonly x: number;
   readonly y: number;
   readonly rotation: Rotation;
+  /**
+   * How far above the table it's held, in whole millimetres: only the 3D view shows it (its legs reach down to its
+   * pins on the board). Left out when it sits on the table. Changing it changes nothing electrical.
+   */
+  readonly raised?: number;
   readonly props: Readonly<Record<string, string | number>>;
 }
 
@@ -331,6 +336,30 @@ export function tidyJunctions(board: Board): Board {
 export function moveParts(board: Board, ids: readonly string[], dx: number, dy: number): Board {
   if (ids.length === 0 || (dx === 0 && dy === 0)) return board;
   return { ...board, parts: board.parts.map((p) => (ids.includes(p.id) ? { ...p, x: p.x + dx, y: p.y + dy } : p)) };
+}
+
+/** The highest a part can be held above the table, mm. */
+export const MAX_RAISED = 150;
+
+/** A height above the table as it's kept: whole millimetres, between the table and the most allowed. */
+export const cleanRaised = (mm: number) => Math.min(MAX_RAISED, Math.max(0, Math.round(mm)));
+
+/** Raises every part in `ids` by `mm` (lowers them, if negative), none below the table nor above the most allowed. */
+export function raiseParts(board: Board, ids: readonly string[], mm: number): Board {
+  if (ids.length === 0 || mm === 0) return board;
+  const parts = board.parts.map((p) => {
+    if (!ids.includes(p.id)) return p;
+    const raised = cleanRaised((p.raised ?? 0) + mm);
+    // Back on the table, it isn't saved: JSON leaves an undefined height out.
+    return raised === (p.raised ?? 0) ? p : { ...p, raised: raised > 0 ? raised : undefined };
+  });
+  // Nothing moved (already on the table, or as high as it goes): the same board, so no undo step.
+  return parts.every((p, i) => p === board.parts[i]) ? board : { ...board, parts };
+}
+
+/** Turns one part to face a given way (a quarter turn is 90, clockwise), about its own centre. */
+export function turnPartTo(board: Board, id: string, rotation: Rotation): Board {
+  return { ...board, parts: board.parts.map((p) => (p.id === id && p.rotation !== rotation ? { ...p, rotation } : p)) };
 }
 
 /** Turns every part in `ids` a quarter, each about its own centre. */

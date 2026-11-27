@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { boxOf, type Model3d } from '../core/model';
 import { MM } from '../core/units';
 import { reducedMotion } from './tween';
+import { STUDIO_LIGHTS, STUDIO_SUN } from './studio';
 
 /** A label pinned to a point on the model, drawn as page text so it stays sharp and readable. */
 export interface StageLabel {
@@ -204,12 +205,11 @@ function Scene({ model, hidden, hovered, selected, onHover, onSelect, labels, dr
   return (
     <>
       <Environment resolution={256} frames={1}>
-        <Lightformer form="rect" intensity={2.2} position={[0, 4, 4]} scale={[10, 4, 1]} />
-        <Lightformer form="rect" intensity={1.2} position={[-5, 2, 0]} rotation-y={Math.PI / 2} scale={[8, 3, 1]} />
-        <Lightformer form="ring" intensity={1.6} position={[4, 3, -4]} scale={3} />
-        <Lightformer form="rect" intensity={0.4} position={[0, -5, 0]} rotation-x={Math.PI / 2} scale={[12, 12, 1]} />
+        {STUDIO_LIGHTS.map((light, n) => (
+          <Lightformer key={n} form={light.form} intensity={light.intensity} position={[...light.position]} rotation={light.rotation && [...light.rotation]} scale={[...light.scale]} />
+        ))}
       </Environment>
-      <directionalLight position={[0.3, 0.6, 0.4]} intensity={1.2} />
+      <directionalLight position={STUDIO_SUN.position} intensity={STUDIO_SUN.intensity} />
       <CameraControls ref={controls} makeDefault regress minDistance={0.015} maxDistance={0.6} />
       <AdaptiveDpr />
 

@@ -35,7 +35,7 @@ const COMPONENTS: Readonly<Record<WindowId, FunctionComponent<IDockviewPanelProp
   code: CodePanel,
 };
 
-/** The Code window in the dock: like the 3D view, its editor loads only once the tab's first brought to the front. */
+/** The Code window in the dock: like Part in 3D, its editor loads only once the tab's first brought to the front. */
 function CodePanel({ api }: IDockviewPanelProps) {
   const [visible, setVisible] = useState(api.isVisible);
   useEffect(() => {
@@ -49,7 +49,7 @@ function CodePanel({ api }: IDockviewPanelProps) {
   return <CodeWindow shown={visible} />;
 }
 
-/** The 3D view in the dock: a tab waiting behind the Board loads nothing until it's first brought to the front. */
+/** The Part in 3D window in the dock: a tab waiting behind the Board loads nothing until it's first brought to the front. */
 function View3dPanel({ api }: IDockviewPanelProps) {
   const [visible, setVisible] = useState(api.isVisible);
   useEffect(() => {

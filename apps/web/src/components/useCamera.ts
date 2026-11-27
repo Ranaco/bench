@@ -55,8 +55,9 @@ function frame(width: number, height: number, box: Box): View {
  * Zoom and pan for an SVG drawing, the way a design tool does it: the scale
  * stays put when the window is resized (you just see more or less), the wheel
  * zooms around the pointer, beginPan() drags the view, and show() frames a box. It opens framed on `opening`, or at actual size around (0, 0).
+ * With `wheelZooms` off, the wheel is someone else's (the 3D view's camera, while the board is tilted).
  */
-export function useCamera(container: RefObject<HTMLDivElement | null>, opening: Box | undefined) {
+export function useCamera(container: RefObject<HTMLDivElement | null>, opening: Box | undefined, wheelZooms = true) {
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<View | undefined>(undefined); // undefined until the canvas has a size
   const [drag, setDrag] = useState<Drag | undefined>(undefined);
@@ -107,9 +108,9 @@ export function useCamera(container: RefObject<HTMLDivElement | null>, opening: 
   };
 
   // The latest values for the native listeners below.
-  const latest = useRef({ shown, zoomAt, opening });
+  const latest = useRef({ shown, zoomAt, opening, wheelZooms });
   useEffect(() => {
-    latest.current = { shown, zoomAt, opening };
+    latest.current = { shown, zoomAt, opening, wheelZooms };
   });
 
   useEffect(() => {
@@ -132,6 +133,7 @@ export function useCamera(container: RefObject<HTMLDivElement | null>, opening: 
     // Attached by hand: React's wheel listeners are passive, and pinch-zoom (ctrl + wheel)
     // must be stopped from zooming the whole page.
     const wheel = (event: WheelEvent) => {
+      if (!latest.current.wheelZooms) return;
       event.preventDefault();
       cancelAnimationFrame(glide.current);
       const rect = element.getBoundingClientRect();
@@ -149,6 +151,15 @@ export function useCamera(container: RefObject<HTMLDivElement | null>, opening: 
 
   return {
     viewBox,
+    /** The drawing's size on the page, in pixels. */
+    size,
+    /** Where the view is: its centre, and pixels to a drawing unit. */
+    view: shown,
+    /** Puts the view somewhere, at once. */
+    jumpTo: (to: View) => {
+      cancelAnimationFrame(glide.current);
+      setView({ cx: to.cx, cy: to.cy, zoom: clampZoom(to.zoom) });
+    },
     /** Screen pixels per drawing unit. */
     scale: shown.zoom,
     panning: drag !== undefined,

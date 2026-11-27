@@ -1,0 +1,51 @@
+[
+  {
+    "id": "resistor-axial",
+    "file": "kicad/resistor-axial.glb",
+    "library": "kicad",
+    "source": "https://gitlab.com/kicad/libraries/kicad-packages3D/blob/706ebf838bc436fbfd8ff19ad9da44e89574bc11/Resistor_THT.3dshapes/R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal.step",
+    "commit": "706ebf838bc436fbfd8ff19ad9da44e89574bc11",
+    "sha256": "85bdadc9190739c38429da06b1d9c76ccf33aef9a0794a2e7a9dd5b58d9d05fe",
+    "licence": "CC-BY-SA-4.0 with the KiCad libraries exception",
+    "copyright": "KiCad library contributors",
+    "changes": "Turned into triangles, turned y-up, origin moved, split into named pieces, colours dropped.",
+    "pieces": [
+      "body",
+      "leads"
+    ],
+    "size": [
+      10.76,
+      5.5,
+      2.5
+    ],
+    "triangles": 3452,
+    "bytes": 79300
+  },
+  {
+    "id": "motor-tt",
+    "file": "adafruit/motor-tt.glb",
+    "library": "adafruit",
+    "source": "https://github.com/adafruit/Adafruit_CAD_Parts/blob/9f2a89f3d5c3491886d58cb7fe83385417563cf4/3777 TT Motor/3777 TT Motor.step",
+    "commit": "9f2a89f3d5c3491886d58cb7fe83385417563cf4",
+    "sha256": "12e0fa54576085011cc9f5221ad95aca62d565e051d995523d192d0a65797ce3",
+    "licence": "MIT",
+    "copyright": "Copyright (c) 2016 Adafruit Industries",
+    "changes": "Turned into triangles, turned y-up, origin moved, split into named pieces, colours dropped.",
+    "pieces": [
+      "gearboxBack",
+      "shaft",
+      "can",
+      "cap",
+      "tail",
+      "gearboxFront",
+      "terminals"
+    ],
+    "size": [
+      22.4,
+      36.6,
+      70.6
+    ],
+    "triangles": 4717,
+    "bytes": 127532
+  }
+]

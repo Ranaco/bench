@@ -1,1 +1,4 @@
 * text=auto eol=lf
+# Reused 3D models: byte-for-byte, so their pinned hashes hold.
+*.step -text
+*.glb binary

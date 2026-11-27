@@ -19,6 +19,8 @@ interface InspectorProps {
   readonly onName: (id: string, name: string) => void;
   /** Turns the selected parts. */
   readonly onRotate: () => void;
+  /** Raises parts off the table by some millimetres (lowers them, if negative): seen in 3D. */
+  readonly onRaise: (ids: readonly string[], mm: number) => void;
   readonly onDuplicate: () => void;
   /** Removes everything selected. */
   readonly onDelete: () => void;
@@ -136,6 +138,20 @@ function PartInspector(
       </div>
       <NameField part={part} onName={props.onName} />
       <p className="inspector-blurb">{kind.blurb}.</p>
+      {part.raised !== undefined && part.raised > 0 && (
+        <div className="notice-row">
+          <p>{`Raised ${String(part.raised)} mm above the table (in 3D).`}</p>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              props.onRaise([part.id], -(part.raised ?? 0));
+            }}
+          >
+            Put it down
+          </button>
+        </div>
+      )}
 
       {view.Controls && (
         <view.Controls

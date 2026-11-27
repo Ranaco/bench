@@ -16,6 +16,8 @@
   --led: #ff3b30;
   --red: #ff453a;
   --hot: #ff9f0a;
+  /* The 3D view's glow: arc-reactor blue (three/board/BoardScene.ts draws in the same). */
+  --holo: #64d2ff;
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --sans: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
@@ -112,6 +114,25 @@ input {
   inset: 0;
 }
 
+/* The board's own element inside the canvas: the 3D view tilts it into a table (docs/3d.md). */
+.table {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+
+/* Over the board, flat, in screen pixels: the meter's sockets and leads. Only the leads' grips take the pointer. */
+.board-hud {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+  touch-action: none;
+}
+
 .board {
   display: block;
   width: 100%;
@@ -167,6 +188,154 @@ input {
 .zoom-level {
   min-width: 52px;
   font-size: 12px;
+}
+
+/* The 2D/3D switch, top left over the board, and the note when 3D can't be had. */
+.view-switch {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.view-switch .segmented {
+  width: 104px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.view-switch .segmented button {
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.view-note {
+  max-width: 300px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* The 3D parts, over the tilted board and under the meter: they take no pointer events (the board asks them). */
+.board-3d-layer,
+.board-3d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* In 3D, what a press would do shows on the pointer: take hold of a model, or work it (turn a knob, hold a shaft). */
+.canvas[data-hover='grab'] .board,
+.canvas[data-hover='grab'] .board * {
+  cursor: grab;
+}
+
+.canvas[data-hover='work'] .board,
+.canvas[data-hover='work'] .board * {
+  cursor: pointer;
+}
+
+.board.spinning,
+.board.spinning * {
+  cursor: grabbing;
+}
+
+.canvas[data-hover='lift'] .board,
+.canvas[data-hover='lift'] .board *,
+.board.raising,
+.board.raising * {
+  cursor: ns-resize;
+}
+
+/* While a part is raised or lowered in 3D: its height, beside the pointer. */
+.raise-label {
+  position: absolute;
+  z-index: 2;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--holo) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  color: var(--holo);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* The ring round the selected part in 3D, on the table, to turn it by. */
+.turn-track {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 1.5;
+  stroke-opacity: 0.45;
+  stroke-dasharray: 2 6;
+  pointer-events: none;
+  transition: stroke-opacity 150ms ease;
+}
+
+.turn-ring.turning .turn-track {
+  stroke-opacity: 0.75;
+}
+
+.turn-arc {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-opacity: 0.85;
+  pointer-events: none;
+}
+
+.turn-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 18;
+  pointer-events: stroke;
+  cursor: grab;
+  touch-action: none;
+}
+
+.turn-chevron {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.turn-grip {
+  fill: var(--holo);
+  stroke: var(--bg);
+  stroke-width: 2;
+  cursor: grab;
+  touch-action: none;
+  filter: drop-shadow(0 0 4px var(--holo));
+}
+
+.turn-label {
+  fill: var(--holo);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .turn-ring:has(.turn-hit:hover) .turn-track,
+  .turn-ring:has(.turn-grip:hover) .turn-track {
+    stroke-opacity: 0.75;
+  }
 }
 
 /* Cards float over the canvas: drag the top bar to move, the chevron to fold. */
@@ -348,6 +517,11 @@ h2 {
 
 .segmented button[aria-checked='true'] {
   color: var(--text);
+}
+
+.segmented button:disabled {
+  color: var(--faint);
+  cursor: not-allowed;
 }
 
 .segmented small {

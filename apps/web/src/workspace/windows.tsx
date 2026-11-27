@@ -22,6 +22,8 @@ import { VIEWS } from '../kinds/views';
 import { LessonPanel } from '../lessons/LessonPanel';
 import type { Subject } from '../three/Viewer3d';
 import { useShowWindow } from './show';
+import { preload3d, useBoardView } from './boardView';
+import { ViewControl } from './ViewControl';
 import { askFor, type CodeView } from '../code/asked';
 import { useCode } from '../code/context';
 
@@ -30,10 +32,14 @@ import { useCode } from '../code/context';
  * open, tabbed, split or floating, and they all show the same board.
  */
 
+// The 3D parts over the tilted board: three.js loads with them, the first time the board goes 3D.
+const Board3d = lazy(preload3d);
+
 export function BoardWindow() {
   const session = useSession();
   const { canvas, board, sim, selection, select, moveParts, connect, replace, ghost, meter, placeLead, guessFirst, guesses } = session;
   const [menu, setMenu] = useState<{ x: number; y: number; at: Point; target: MenuTarget } | undefined>(undefined);
+  const view = useBoardView(canvas);
   const show = useShowWindow();
   const hasCode = useCode() !== undefined;
   const showCode = (what: CodeView) => {
@@ -60,6 +66,8 @@ export function BoardWindow() {
         onTurn={(id, turn) => {
           session.setProp(id, 'turn', turn);
         }}
+        onRotate={session.turnTo}
+        onRaise={session.raise}
         onMenu={(target, x, y, at) => {
           setMenu({ target, x, y, at });
         }}
@@ -67,7 +75,27 @@ export function BoardWindow() {
         meter={meter}
         onLead={placeLead}
         hideReading={(key) => guessFirst && !guesses[key]}
+        tilt={view.tilt}
+        canWire={view.tilt === undefined}
+        over={
+          view.tilt &&
+          ((shown) =>
+            view.tilt && (
+              <Suspense fallback={null}>
+                <Board3d
+                  tilt={view.tilt}
+                  sim={sim}
+                  parts={shown.parts}
+                  selected={selection.parts}
+                  hovered={shown.hovered}
+                  held={shown.held}
+                  lifter={shown.lifter}
+                />
+              </Suspense>
+            ))
+        }
       >
+        <ViewControl view={view} />
         {board.parts.length === 0 && !ghost && (
           <div className="empty-hint" aria-hidden="true">
             <p>Drag parts in from the Parts window.</p>
@@ -228,6 +256,7 @@ export function InspectorWindow() {
         onRotate={() => {
           s.rotate();
         }}
+        onRaise={s.raise}
         onDuplicate={s.duplicate}
         onDelete={s.remove}
         onReplace={s.replace}

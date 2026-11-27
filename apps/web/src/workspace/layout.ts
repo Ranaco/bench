@@ -17,7 +17,7 @@ export const WINDOW_TITLES: Readonly<Record<WindowId, string>> = {
   graph: 'Graph',
   serial: 'Serial Monitor',
   spec: 'Spec sheet',
-  view3d: '3D view',
+  view3d: 'Part in 3D',
   code: 'Code',
 };
 

@@ -1,0 +1,148 @@
+{
+  "libraries": {
+    "kicad": {
+      "name": "KiCad 3D model library (kicad-packages3D)",
+      "url": "https://gitlab.com/kicad/libraries/kicad-packages3D",
+      "commit": "706ebf838bc436fbfd8ff19ad9da44e89574bc11",
+      "licence": "CC-BY-SA-4.0 with the KiCad libraries exception",
+      "copyright": "KiCad library contributors"
+    },
+    "adafruit": {
+      "name": "Adafruit CAD Parts",
+      "url": "https://github.com/adafruit/Adafruit_CAD_Parts",
+      "commit": "9f2a89f3d5c3491886d58cb7fe83385417563cf4",
+      "licence": "MIT",
+      "copyright": "Copyright (c) 2016 Adafruit Industries"
+    }
+  },
+  "shells": [
+    {
+      "id": "resistor-axial",
+      "library": "kicad",
+      "path": "Resistor_THT.3dshapes/R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal.step",
+      "file": "sources/kicad/R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal.step",
+      "sha256": "85bdadc9190739c38429da06b1d9c76ccf33aef9a0794a2e7a9dd5b58d9d05fe",
+      "tessellation": {
+        "linear": 0.03,
+        "angular": 0.35
+      },
+      "up": "z",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "pieces": [
+        {
+          "id": "body",
+          "select": [
+            {
+              "faceColour": [
+                0.754,
+                0.464,
+                0.207
+              ]
+            }
+          ]
+        },
+        {
+          "id": "leads",
+          "select": [
+            {
+              "faceColour": [
+                0.645,
+                0.638,
+                0.572
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "motor-tt",
+      "library": "adafruit",
+      "path": "3777 TT Motor/3777 TT Motor.step",
+      "file": "sources/adafruit/3777 TT Motor.step",
+      "sha256": "12e0fa54576085011cc9f5221ad95aca62d565e051d995523d192d0a65797ce3",
+      "tessellation": {
+        "linear": 0.05,
+        "angular": 0.35
+      },
+      "up": "y",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "pieces": [
+        {
+          "id": "gearboxBack",
+          "select": [
+            {
+              "solid": 0
+            }
+          ]
+        },
+        {
+          "id": "shaft",
+          "select": [
+            {
+              "solid": 1
+            }
+          ]
+        },
+        {
+          "id": "can",
+          "select": [
+            {
+              "solid": 2
+            }
+          ]
+        },
+        {
+          "id": "cap",
+          "select": [
+            {
+              "solid": 3
+            }
+          ]
+        },
+        {
+          "id": "tail",
+          "select": [
+            {
+              "solid": 4
+            }
+          ]
+        },
+        {
+          "id": "gearboxFront",
+          "select": [
+            {
+              "solid": 5
+            }
+          ]
+        },
+        {
+          "id": "terminals",
+          "select": [
+            {
+              "solid": 6
+            },
+            {
+              "solid": 7
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "rejected": [
+    {
+      "library": "adafruit",
+      "path": "1321 Battery 9V/1321 Battery 9V.step",
+      "why": "Its terminals are 14.4 mm apart, centre to centre; Energizer's 522 datasheet prints 12.45 to 12.95 mm. A reused outside has to fit the datasheet (docs/3d.md), so Bench builds the 9 V battery itself."
+    }
+  ]
+}

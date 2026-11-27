@@ -6,6 +6,8 @@ interface Option<T extends string> {
   readonly detail?: string;
   /** Keyboard shortcut, shown as a tooltip. */
   readonly shortcut?: string;
+  /** Why it can't be chosen now, if it can't: shown as its tooltip. */
+  readonly disabled?: string;
 }
 
 interface SegmentedProps<T extends string> {
@@ -32,7 +34,8 @@ export function Segmented<T extends string>({ label, options, value, onChange }:
           role="radio"
           aria-checked={option.value === value}
           aria-keyshortcuts={option.shortcut}
-          title={option.shortcut ? `${option.label} (${option.shortcut})` : undefined}
+          disabled={option.disabled !== undefined}
+          title={option.disabled ?? (option.shortcut ? `${option.label} (${option.shortcut})` : undefined)}
           onClick={() => {
             onChange(option.value);
           }}

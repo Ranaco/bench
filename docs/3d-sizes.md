@@ -1,0 +1,179 @@
+# Sizes for the 3D models, and where each comes from
+
+Read from the makers' own documents on 2026-11-27. Every model's size table quotes from here; a number a source
+doesn't print is listed as **not published**, and a model that needs it draws it and says so (docs/3d.md §1).
+Ranges are as printed (largest / smallest).
+
+## 9 V battery: Energizer 522
+"Energizer 522 – Product Datasheet", Form No. 522GL1019, https://data.energizer.com/pdfs/522.pdf
+("Industry Standard Dimensions, mm (inches)")
+
+| Feature | mm |
+|---|---|
+| Height, base to top of terminals | 48.50 / 46.50 |
+| Height, base to top of case | 46.40 maximum |
+| Width | 26.50 / 24.50 |
+| Thickness | 17.50 / 15.50 |
+| Terminals, centre to centre | 12.95 / 12.45 |
+
+"Miniature Snap" terminals: (−) the larger, petal-shaped snap, (+) the round stud; their sizes are not published.
+"ANSI 1604A, IEC-6LF22 or 6LR61". Typical weight 45 g. **What is inside (how many cells, what shape) is not
+stated on the sheet.**
+
+## AA cell: Energizer E91
+"Energizer E91 – Product Datasheet", Form No. E91NA0426, https://data.energizer.com/pdfs/E91NA0426.pdf
+
+| Feature | mm |
+|---|---|
+| Diameter | 14.50 / 13.70 |
+| Height, with the positive nub | 50.50 / 49.50 |
+| Positive nub, across | 5.50 maximum |
+| Positive nub, above the shoulder | 1.00 minimum |
+
+"ANSI-15A, IEC-LR6". Typical weight 23.0 g. EU sheet (E91EU0823): "Jacket: Plastic Label", "Terminal: Flat Contact".
+
+## TT gear motor: Adafruit 3777
+https://www.adafruit.com/product/3777 : "Body Dimensions: 70 x 22 x 18mm", "Gear Ratio: 1:48", "Weight: 30.6g",
+"plastic gearbox motors". Its diagram (3777_diagram.jpg): 70.00 long overall, 22.44 high, and across the output
+shaft 8.70 + 18.60 + 9.30 = 36.60. No shaft diameter in the text; nothing on what is inside beyond "plastic".
+
+## Servo: TowerPro SG90
+Two sources that disagree by fractions of a millimetre:
+
+| Feature | One-page "SG90 9 g Micro Servo" sheet (not TowerPro's own) | TowerPro's page (sg90-7) |
+|---|---|---|
+| Body, long | 22.2 | B 22.7 |
+| Body, wide | 11.8 | D 12.2 |
+| Across the mounting tabs | 32.2 | E 32.3 |
+| Base to top of the output shaft | 31 (with horn) | A 30.3 |
+| Base to top of the case | not given | C 27 |
+| Base to the tabs | 16 | F 17 |
+
+TowerPro: "Gear type: POM gear set", "servo wire length: 25 cm", "Weight: 9g".
+For comparison, Adafruit's micro servos: 1143 (MG90D, metal gear) "22.8 x 12.2 x 28.5 mm"; 169 (SG92R) "23x11x29 mm".
+
+## Motor: FAULHABER 1516 … SR
+"DC-Micromotors, Precious Metal Commutation, Series 1516 ... SR", edition 2026 Jul. 28,
+https://www.faulhaber.com/fileadmin/Import/Media/EN_1516_SR_DFF.pdf (the 1516 T … SR drawing)
+
+| Feature | mm |
+|---|---|
+| Housing, across | ø15 0/−0.052 |
+| Front step, across / thick | ø13 / 0.75 |
+| Housing rear face to front mounting face | 15.8 ±0.2 |
+| Rear end cap, beyond the housing | 1 |
+| Pilot boss, across / high | ø6 0/−0.05 / 1 |
+| Bearing boss, across / its end from the mounting face | ø3.5 / 2.1 ±0.3 |
+| Shaft, across | ø1.5 −0.004/−0.009 |
+| Shaft end from the mounting face | 8.1 ±0.3 |
+| Mounting holes | 6 × M1.6, 1.4 deep, on a ø10 circle |
+| Terminals: wide / long from the housing's rear face / apart | 2 / 4.2 ±0.5 / 10.6 |
+
+Terminal thickness: not published. "Mass 13 g", "Housing material: steel, nickel plated", "Magnet material:
+NdFeB", "Shaft bearings: sintered bearings | ball bearings, preloaded".
+Inside, from Faulhaber's "Technical Information" (17th edition, 2022,
+https://www.faulhaber.com/fileadmin/Import/Media/EN_TECHNICAL_INFORMATION.pdf): "the System FAULHABER coreless (or
+ironless) progressive, self-supporting, skew-wound rotor winding is at the heart of every System FAULHABER DC
+Motor"; "The term precious metal commutation refers to the materials used in the brushes and commutator which
+consist of high performance precious metal alloys"; "No cogging torque". Number of commutator segments: not read.
+
+## Slide switch: E-Switch EG1218
+Drawing P040040 rev C, 10/30/07, https://configured-product-images.s3.amazonaws.com/2D/specs/EG1218.pdf
+
+| Feature | mm |
+|---|---|
+| Body: long / wide / high | 11.60 / 4.00 / 5.40 |
+| Actuator ("BLACK ACTUATOR") | 2.00 × 2.00, 2.00 above the body |
+| Travel | 2.5 |
+| Terminals: pitch / below the body / wide / thick | 2.50 / 4.70 / 0.60 / 0.50 |
+
+General tolerance X.X = ±0.4, X.XX = ±0.25. "CONTACT MATERIAL: Copper Alloy W/Silver Plating", "CIRCUIT: SPDT",
+"TIMING: NON SHORTING", pin 2 is common. Housing and actuator materials: not published.
+
+## Push button: E-Switch TL1105
+Series datasheet (2.28.2018), https://configured-product-images.s3.amazonaws.com/Datasheets/TL1105.pdf, and
+drawing P010003 rev E (TL1105BF160Q).
+
+| Feature | mm |
+|---|---|
+| Body | 6.00 square |
+| Body, above the seating plane | 3.60 |
+| Actuator, across | ø3.50 |
+| Actuator top above the seating plane | 4.3 (plain), 5.0 (A), 9.5 (B), 7.0 (F)… |
+| Terminals: below the seating plane / wide / thick | 3.50 / 0.70 / 0.30 |
+| Terminal span / board layout | 6.50 / 6.50 × 4.50, ø1.00 holes |
+| Travel | 0.25 +0.20/−0.10 |
+
+"Housing: Nylon or PBT", "Actuator: Nylon, Acetal or PBT", "Cover: Polyester", "Contacts: Gold or silver plated",
+"Terminals: Silver plated brass", "Reliable dome contact technology" (the dome's metal: not published). The pins
+6.50 apart are joined inside.
+
+## LED: Kingbright WP7113ID
+Spec DSAF0012, V.14A, 01/08/2026, https://www.kingbrightusa.com/images/catalog/SPEC/WP7113ID.pdf
+
+| Feature | mm |
+|---|---|
+| Lens, across | ø5 |
+| Flange, across / thick | ø5.9 / 1 |
+| Dome tip to the back of the flange | 8.6 |
+| Lead spacing | 2.54 |
+| Long lead, from the flange | 27 minimum |
+| The lead marked "Cathode" is shorter by | 1.5 ±1 |
+| Lead, square | 0.5 +0.25/−0.1 |
+
+Tolerance ±0.25 unless noted. "Gallium Arsenide Phosphide on Gallium Phosphide Orange Light Emitting Diode";
+"Lens Type: Red Diffused".
+
+## Resistor: Yageo CFR-25 (¼ W carbon film)
+"CARBON FILM RESISTORS, General Purpose, CFR Series", product specification September 27, 2023 V.2 (SparkFun's
+copy: https://cdn.sparkfun.com/assets/a/9/3/0/e/yageo-cfr_datasheet.pdf)
+
+| Feature | mm |
+|---|---|
+| Body, long (L) | 6.3 ±0.5 |
+| Body, across (D) | 2.4 ±0.2 |
+| Each lead, long (H) | 28 ±2.0 |
+| Lead, across (d) | 0.55 ±0.05 |
+
+How it's made, from a two-page CFR sheet hosted by Farnell (https://www.farnell.com/datasheets/3046079.pdf; the
+maker's name isn't in its text, so a weaker source): "manufactured by coating a homogeneous film of pure carbon on
+high grade ceramic rods. After a helical groove has been cut in the resistive layer, tinned connecting leads of
+electrolytic copper are welded to the end-caps. The resistors are coated with layers of tan color lacquer."
+
+## Diode: Vishay 1N4007 (DO-41)
+Document 88503, revision 29-Apr-2020, https://www.vishay.com/docs/88503/1n4001.pdf
+
+| Feature | mm |
+|---|---|
+| Body, long | 5.2 / 4.1 |
+| Body, across | 2.7 / 2.0 |
+| Lead, across | 0.86 / 0.71 |
+| Each lead, long | 25.4 minimum |
+
+"Case: DO-41 (DO-204AL), molded epoxy body"; "Terminals: matte tin plated leads"; "Polarity: color band denotes
+cathode end".
+
+## Motor driver: Toshiba TB6612FNG, and the boards it comes on
+Datasheet, package "SSOP24-P-300-0.65A": body 7.8 ±0.2 long (8.3 max) × 5.6 ±0.2 wide; 7.6 ±0.3 over the leads;
+1.6 high at most; lead pitch 0.65; "Weight: 0.14 g (typ.)".
+
+| Board | Size | Headers | Licence |
+|---|---|---|---|
+| SparkFun ROB-14451 | 20.32 × 20.32 mm | two rows of 8, 15.24 apart, 2.54 pitch | CC BY-SA 4.0 |
+| Pololu 713 | 15.2 × 20.3 mm, board 1.02 thick | two rows of 8, 12.70 apart, 2.54 pitch | none stated |
+| Adafruit 2448 | 19.05 × 26.67 mm | a row of 10 and a row of 6, 15.24 apart | CC BY-SA 3.0 |
+
+SparkFun's rows, top to bottom (top view): VM, VCC, GND, A01, A02, B02, B01, GND | PWMA, AIN2, AIN1, STBY, BIN1,
+BIN2, PWMB, GND. Pololu's (bottom view): PWMA, AIN2, AIN1, STBY, BIN1, BIN2, PWMB, GND | GND, VCC, AO1, AO2, BO2,
+BO1, VMOT, GND.
+
+## USB Micro-B plug
+"Universal Serial Bus Micro-USB Cables and Connectors Specification, Revision 1.01" (usb.org): plug shell 6.85 wide
+× 1.8 high (figure 4-7); plug tip at least 5.4 beyond the overmould (figure 4-8); overmould at most 10.6 wide ×
+8.5 thick (figure 4-5).
+
+## The heat map's colours: "inferno"
+By Nathaniel J. Smith and Stéfan van der Walt (https://bids.github.io/colormap/). `colormaps.py` in BIDS/colormap:
+"This file and the colormaps in it are released under the CC0 license / public domain dedication. We would
+appreciate credit if you use or redistribute these colormaps". matplotlib's own copy has the same 256 colours and no
+licence note.

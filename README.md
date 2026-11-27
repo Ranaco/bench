@@ -105,7 +105,7 @@ Pop-out windows (a window in its own browser window, for a second screen) are no
   maker and part number, the document the numbers come from, and every number Bench simulates it with, each
   labelled with where it comes from (datasheet, standard, fitted to a datasheet graph, worked out, typical for the
   type, or an estimate). Read-only: the numbers are the real parts', read from the engine's own constants.
-- **3D view** (a tab beside the Board, or *See it in 3D* in the Inspector) shows the selected knob, capacitor,
+- **Part in 3D** (a tab beside the Board, or *See it in 3D* in the Inspector) shows the selected knob, capacitor,
   transistor or ESP32 as the real part, to scale, linked to the one on the board; with none selected, one to look at (pick
   which, and the capacitor's size). Drag anywhere to look round it, scroll or pinch to zoom. *Take it apart* lifts every piece
   clear; click a piece, or pick it from the list, to see what it does and where its shape comes from, and hide it to

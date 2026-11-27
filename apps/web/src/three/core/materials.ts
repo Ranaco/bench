@@ -40,6 +40,8 @@ export const FINISHES = {
   whiteBody: { color: '#e4e3cf', metalness: 0, roughness: 0.55, standIn: true, source: 'KiCad 3D colours, "white body"' },
   greyBody: { color: '#464646', metalness: 0, roughness: 0.55, standIn: true, source: 'KiCad 3D colours, "dark grey body"' },
   lightPlastic: { color: '#b0a998', metalness: 0, roughness: 0.5, standIn: true, source: 'KiCad 3D colours, "light brown label"' },
+  // The TT gear motor's case: the colour Adafruit's own model of it gives, kept inside the 30–240 range.
+  yellowBody: { color: '#f0e23c', metalness: 0, roughness: 0.55, standIn: true, source: 'Adafruit’s model of its TT motor, the case’s colour' },
   rubber: { color: [0.023, 0.023, 0.023], metalness: 0, roughness: 0.7, standIn: true, source: `${DB} "Tire", for rubber` },
   carbon: { color: [0.02, 0.02, 0.02], metalness: 0, roughness: 1, standIn: true, source: `${DB} "Charcoal", for carbon` },
   paper: { color: '#cdbf9f', metalness: 0, roughness: 0.85, standIn: true, source: 'an illustration: no paper is measured' },

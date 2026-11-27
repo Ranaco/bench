@@ -17,6 +17,9 @@ import {
   removePart,
   removeWire,
   rotatePart,
+  turnPartTo,
+  raiseParts,
+  MAX_RAISED,
   setProp,
   namePart,
   partTitle,
@@ -68,6 +71,32 @@ describe('the board', () => {
     expect(pinAt(board.parts[0], 'b')).toEqual({ x: 100, y: 160 });
     for (let i = 0; i < 3; i++) board = rotatePart(board, id);
     expect(board.parts[0].rotation).toBe(0);
+  });
+
+  it('turns one part straight to the way it’s asked to face, leaving the board alone if it already does', () => {
+    const board = place(EMPTY_BOARD, 'resistor', 100, 100).board;
+    const id = board.parts[0].id;
+    const turned = turnPartTo(board, id, 270);
+    expect(turned.parts[0].rotation).toBe(270);
+    expect(pinAt(turned.parts[0], 'b')).toEqual({ x: 100, y: 40 });
+    expect(turnPartTo(board, id, 0).parts[0]).toBe(board.parts[0]);
+  });
+
+  it('raises a part off the table in whole millimetres, never below it nor past the most allowed, and saves no height on the table', () => {
+    const board = place(EMPTY_BOARD, 'resistor', 100, 100).board;
+    const id = board.parts[0].id;
+    const up = raiseParts(board, [id], 12.4);
+    expect(up.parts[0].raised).toBe(12);
+    expect(raiseParts(up, [id], 1000).parts[0].raised).toBe(MAX_RAISED);
+    const down = raiseParts(up, [id], -50);
+    expect(down.parts[0].raised).toBeUndefined();
+    expect(JSON.stringify(down)).toBe(JSON.stringify(board));
+    expect(raiseParts(board, [id], -5)).toBe(board);
+    expect(parseBoard(JSON.stringify(up))?.parts[0].raised).toBe(12);
+    const tooHigh = { ...board, parts: [{ ...board.parts[0], raised: 9999 }] };
+    expect(parseBoard(JSON.stringify(tooHigh))?.parts[0].raised).toBe(MAX_RAISED);
+    const onTable = parseBoard(JSON.stringify({ ...board, parts: [{ ...board.parts[0], raised: -3 }] }));
+    expect(onTable && 'raised' in onTable.parts[0]).toBe(false);
   });
 
   it('saves and loads as JSON, and refuses anything else', () => {
