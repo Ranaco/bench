@@ -41,12 +41,24 @@ describe('the ESP32-DevKitC in 3D', () => {
     model.dispose();
   });
 
-  it('puts each of Bench’s board pins on the real pin of the same name', () => {
+  it('puts every one of the board’s 38 pins on Bench’s board, each on the real pin of the same name', () => {
+    expect(ESP32_PINS).toHaveLength(38);
+    expect(new Set(Object.values(BOARD_PINS).map((p) => `${p.row}${String(p.index)}`)).size).toBe(38);
     for (const pin of ESP32_PINS) {
       expect(Object.hasOwn(BOARD_PINS, pin.id), pin.id).toBe(true);
       const place = BOARD_PINS[pin.id];
       const silkscreen = (place.row === 'front' ? FRONT_ROW : BACK_ROW)[place.index];
-      expect(silkscreen, pin.id).toBe(pin.name.replace('GPIO', ''));
+      // "GPIO36 VP" is printed VP; "GPIO34", 34.
+      const printed = pin.name.includes(' ') ? pin.name.split(' ')[1] : pin.name.replace('GPIO', '');
+      expect(silkscreen, pin.id).toBe(printed);
+    }
+  });
+
+  it('lays the 2D symbol out in the board’s own order: down each side as down each row', () => {
+    for (const pin of ESP32_PINS) {
+      const place = BOARD_PINS[pin.id];
+      expect(pin.x < 0 ? 'front' : 'back', pin.id).toBe(place.row);
+      expect(pin.y, pin.id).toBe(-180 + 20 * place.index);
     }
   });
 

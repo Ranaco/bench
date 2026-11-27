@@ -18,7 +18,7 @@ export const driver = defineKind<DriverModel>({
   tile: 'Driver',
   blurb: 'A TB6612FNG: runs two motors either way, three pins each',
   pins: DRIVER_PINS.map(({ id, name, x, y }) => ({ id, name, x, y })),
-  box: { x: -DRIVER_BODY.halfX - 20, y: -DRIVER_BODY.halfY, width: 2 * DRIVER_BODY.halfX + 40, height: 2 * DRIVER_BODY.halfY },
+  box: { x: -DRIVER_BODY.halfX - 20, y: DRIVER_BODY.top, width: 2 * DRIVER_BODY.halfX + 40, height: DRIVER_BODY.bottom - DRIVER_BODY.top },
   defaults: {},
   modules: ['driver'],
   create: (label, nodes, _props, code) =>
@@ -33,7 +33,7 @@ export const driver = defineKind<DriverModel>({
         b: { in1: nodes.bin1, in2: nodes.bin2, pwm: nodes.pwmb, out1: nodes.bo1, out2: nodes.bo2 },
       },
       undefined,
-      [nodes.gnd2],
+      [nodes.gnd2, nodes.gnd3],
     ),
   read: ({ c, part, written, failed }) => {
     if (!written || failed) return { driver: undefined };

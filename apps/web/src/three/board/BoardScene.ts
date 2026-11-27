@@ -1,16 +1,22 @@
 import * as THREE from 'three';
-import type { PlacedPart } from '../../builder/board';
-import { CATALOG, rotate } from '../../builder/catalog';
+import type { PinRef, PlacedPart, WireDoc } from '../../builder/board';
+import { CATALOG, pinAt, rotate } from '../../builder/catalog';
 import { cameraFrame, FOV, type Pose, type Size } from '../../builder/homography';
+import { DEFAULT_LIGHT, towardsSun, type Light } from '../../builder/light';
+import { pinFacing } from '../../builder/route';
 import type { Picked } from '../../builder/tilt';
+import { flowSpeed } from '../../flow';
 import type { BoardSnapshot } from '../../sim';
 import type { Model3d } from '../core/model';
 import { reducedMotion } from '../stage/tween';
-import { STUDIO_SUN, studioEnvironment } from '../stage/studio';
+import { studioEnvironment } from '../stage/studio';
 import type { Kind3d } from './kind3d';
-import { pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, type Pose3d, type Stem } from './place';
+import { pinDirectionsInWorld, pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, type Pose3d, type Stem } from './place';
 import { KIND3D, NO_MODEL_NEEDED } from './registry';
 import { UNITS_PER_MM } from './scale';
+import { crossing, tableRoute, type TableEnd } from '../../builder/tableRoute';
+import type { Point } from '../../geometry';
+import { dotsAlong, HOLE, LYING, roundedCurve, WIRE_COLOURS, WIRE_RADIUS, wireColours, wirePoints } from './wires3d';
 
 /** The arc-reactor blue every glow in the 3D view is drawn in. */
 export const GLOW = '#64d2ff';
@@ -34,6 +40,18 @@ const ACTUATOR_REACH = 10;
 const HANDLE_AT = 1400;
 /** The "no model yet" label's size on the table, drawing units. */
 const LABEL = { width: 120, height: 15 };
+/** Current's dots along a wire: as far apart as on the 2D board, drawing units, and how big. */
+const DOT_SPACING = 18;
+const DOT_RADIUS = WIRE_RADIUS * 1.25;
+/** Where wires join at a tap: a blob of solder, drawn. */
+const BLOB_RADIUS = WIRE_RADIUS * 1.6;
+/** A pin's point, where wires join: how big it's drawn, drawing units, and how near the pointer must come, in pixels. */
+const PAD_RADIUS = WIRE_RADIUS * 0.9;
+const PAD_REACH = 9;
+/** …and how near when it's over a model: right on the point, so the model round it can still be taken hold of. */
+const PAD_ON_MODEL = 5;
+/** How dark the shadows on the table are: enough to show where a part stands, not so dark they hide the board. */
+const SHADOW_OPACITY = 0.32;
 
 /** One part standing on the table: its model, or the marker saying it has none yet. */
 interface Entry {
@@ -50,7 +68,30 @@ interface Entry {
   target: Pose3d;
   /** The top of its model above its group's origin, drawing units: where the raise handle stands. */
   readonly top: number;
+  /** Its model's pins in the world, and which way each points, wherever it's drawn now; and the box round it. */
+  pins: ReadonlyMap<string, THREE.Vector3>;
+  dirs: ReadonlyMap<string, THREE.Vector3>;
+  box: THREE.Box3;
 }
+
+/** One wire in 3D: its mesh, the path it's drawn along, and what that was worked out from. */
+interface Wire3d {
+  key: string;
+  readonly mesh: THREE.Mesh<THREE.TubeGeometry, THREE.MeshStandardMaterial>;
+  curve: THREE.Curve<THREE.Vector3>;
+  length: number;
+}
+
+/** Where a wire meets one of its ends: along the table, and the lead up from the table to the pin (from the pin out). */
+interface WireEndHere {
+  readonly table: TableEnd;
+  readonly lead: readonly THREE.Vector3[];
+  /** A breadboard's contact between the pin and the hole the wire's in, when it's in one. */
+  readonly contact?: readonly [THREE.Vector3, THREE.Vector3];
+}
+
+/** How far a wire comes straight off a pin it meets in the air (a motor's terminal) before it bends down, drawing units. */
+const OFF_PIN = 6;
 
 /** How the parts are being handled: picked out, pointed at, held up while dragged. */
 export interface Handling {
@@ -59,6 +100,21 @@ export interface Handling {
   readonly held: ReadonlySet<string>;
   /** The part with the handle above it that raises and lowers it: the one selected. */
   readonly lifter: string | undefined;
+  /** The wires selected: they glow. */
+  readonly selectedWires: ReadonlySet<string>;
+  /** With the 2D drawing traced under the models: stems from every model pin down to its pin on the table. */
+  readonly stems: boolean;
+  /** The parts whose pins show as points a wire can start from or end on: all of them, while a wire is being drawn. */
+  readonly pads: ReadonlySet<string> | 'all';
+  /** A wire being drawn: from this pin to that one, or to where the pointer is on the table. */
+  readonly draft: { readonly from: PinRef; readonly to: PinRef | undefined; readonly at: Point } | undefined;
+}
+
+/** A pin of a part's model, where a wire joins it. */
+interface Pad {
+  readonly part: string;
+  readonly pin: string;
+  readonly at: THREE.Vector3;
 }
 
 const buildOf = (part: PlacedPart, kind: Kind3d | undefined) => (kind ? kind.key(part.props) : 'none');
@@ -97,6 +153,41 @@ export class BoardScene {
   private readonly handle = raiseHandle();
   private handleFor: string | undefined;
   private handleScale = 1;
+  private handling: Handling = {
+    selected: new Set(),
+    hovered: undefined,
+    held: new Set(),
+    lifter: undefined,
+    selectedWires: new Set(),
+    stems: false,
+    pads: new Set(),
+    draft: undefined,
+  };
+  /** Every pin of every model, where a wire joins it: all can be pointed at, whether or not they're drawn. */
+  private pads: Pad[] = [];
+  private padDots: THREE.InstancedMesh;
+  /** A wire being drawn: a straight glowing line until it's let go. */
+  private readonly draftLine: THREE.Line;
+  /** Every part on the board (ground symbols and taps too, which have no model), and its wires. */
+  private partsById = new Map<string, PlacedPart>();
+  private wires: readonly WireDoc[] = [];
+  private colours = new Map<string, string>();
+  private readonly wireLayer = new THREE.Group();
+  private readonly wire3d = new Map<string, Wire3d>();
+  /** Each wire's route along the table, end to end: for its bend handles. */
+  private readonly routes = new Map<string, readonly Point[]>();
+  private readonly wireOf = new Map<THREE.Object3D, string>();
+  /** A breadboard's contact under each pin a wire meets beside its part: a faint line from the pin to the wire's end. */
+  private readonly contacts: THREE.LineSegments;
+  private readonly blobs: THREE.InstancedMesh;
+  private dots: THREE.InstancedMesh;
+  private readonly sun: THREE.DirectionalLight;
+  /** Takes only shadows, so the board shows through it everywhere else. */
+  private readonly catcher: THREE.Mesh<THREE.PlaneGeometry, THREE.ShadowMaterial>;
+  private light: Light = DEFAULT_LIGHT;
+  /** Reused outsides being fetched, by kind and settings, or that couldn't be: those parts show a marker instead. */
+  private readonly fetching = new Map<string, 'loading' | 'failed'>();
+  private disposed = false;
 
   /** `redraw` asks for a frame: models gliding into place ask for one each step. */
   constructor(
@@ -110,9 +201,31 @@ export class BoardScene {
     this.renderer.clippingPlanes = [this.table];
     this.environment = studioEnvironment(this.renderer);
     this.scene.environment = this.environment.texture;
-    const sun = new THREE.DirectionalLight('#ffffff', STUDIO_SUN.intensity);
-    sun.position.set(...STUDIO_SUN.position);
-    this.scene.add(sun);
+    // The sun, where the light dial puts it, casting shadows onto the table.
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.sun = new THREE.DirectionalLight('#ffffff', DEFAULT_LIGHT.intensity);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.6;
+    this.scene.add(this.sun, this.sun.target);
+    this.catcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: SHADOW_OPACITY }));
+    this.catcher.receiveShadow = true;
+    this.catcher.position.y = 0.02;
+    this.scene.add(this.catcher);
+
+    this.contacts = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: GLOW, transparent: true, opacity: 0.5 }));
+    this.blobs = new THREE.InstancedMesh(new THREE.SphereGeometry(BLOB_RADIUS, 16, 10), materialOf('#c9cdd1', 1, 0.35), 64);
+    this.blobs.count = 0;
+    this.blobs.castShadow = true;
+    this.dots = dotMesh(256);
+    this.padDots = padMesh(256);
+    this.draftLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: GLOW, depthTest: false }));
+    this.draftLine.renderOrder = 9;
+    this.draftLine.frustumCulled = false;
+    this.wireLayer.add(this.contacts, this.blobs, this.dots, this.padDots, this.draftLine);
+    this.scene.add(this.wireLayer);
 
     this.stems = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: STEM, transparent: true, opacity: 0.85 }));
     this.lit = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: GLOW }));
@@ -145,7 +258,11 @@ export class BoardScene {
    * The parts on the board, as it's drawn (with a dragged part where it would land): models are built for new parts,
    * rebuilt for ones whose shape changed and dropped for removed ones. One that moved or turned glides there.
    */
-  setParts(parts: readonly PlacedPart[], handling: Handling): void {
+  setParts(parts: readonly PlacedPart[], wires: readonly WireDoc[], handling: Handling): void {
+    const wiresChanged = wires !== this.wires || parts.length !== this.partsById.size || parts.some((p) => this.partsById.get(p.id) !== p);
+    this.partsById = new Map(parts.map((p) => [p.id, p]));
+    if (wiresChanged) this.colours = wireColours({ parts, wires });
+    this.wires = wires;
     const seen = new Set<string>();
     for (const part of parts) {
       if (NO_MODEL_NEEDED.has(part.kind)) continue;
@@ -161,7 +278,26 @@ export class BoardScene {
       this.entries.set(part.id, this.stand(part, kind));
     }
     for (const entry of [...this.entries.values()]) if (!seen.has(entry.part.id)) this.drop(entry);
+    this.handling = handling;
+    this.applyHandling();
+    if (wiresChanged) this.fitShadow();
+  }
 
+  /** Puts the sun where the light dial says, and fits its shadows to the board. */
+  setLight(light: Light): void {
+    this.light = light;
+    this.sun.intensity = light.intensity;
+    this.fitShadow();
+  }
+
+  /** How many wires are drawn in 3D: for checks. */
+  wireCount(): number {
+    return this.wire3d.size;
+  }
+
+  /** Glows the selected and pointed-at models, lifts the held ones, and puts the raise handle on the selected one. */
+  private applyHandling(): void {
+    const handling = this.handling;
     this.selected = handling.selected;
     for (const entry of this.entries.values()) {
       const id = entry.part.id;
@@ -173,6 +309,7 @@ export class BoardScene {
     this.handleFor = handling.lifter;
     this.glide();
     this.restem();
+    this.rewire();
     this.placeHandle();
   }
 
@@ -188,6 +325,11 @@ export class BoardScene {
     group.updateMatrixWorld(true);
   }
 
+  /** The parts whose models stand on the table now (not those still loading, or with a marker instead). */
+  standing(): string[] {
+    return [...this.entries.values()].filter((entry) => entry.model).map((entry) => entry.part.id);
+  }
+
   /** The live circuit moved on: models follow it (a motor's shaft turns). True if anything you can see changed. */
   live(snapshot: BoardSnapshot): boolean {
     this.readings = snapshot;
@@ -195,7 +337,33 @@ export class BoardScene {
     for (const entry of this.entries.values()) {
       if (entry.model && entry.kind?.update?.(entry.model, entry.part, snapshot.parts[entry.part.id])) changed = true;
     }
-    return changed;
+    return this.flow() || changed;
+  }
+
+  /** Current's dots, moved along each wire it flows in, as the 2D board moves them. True if any were drawn, or went. */
+  private flow(): boolean {
+    const points: THREE.Vector3[] = [];
+    for (const wire of this.wires) {
+      const reading = this.readings?.wires[wire.id];
+      const drawn = this.wire3d.get(wire.id);
+      if (!reading || !drawn || flowSpeed(reading.amps) === 0) continue;
+      points.push(...dotsAlong(drawn.curve, drawn.length, reading.flow, DOT_SPACING));
+    }
+    const before = this.dots.count;
+    if (points.length > this.dots.instanceMatrix.count) {
+      this.wireLayer.remove(this.dots);
+      this.dots.geometry.dispose();
+      (this.dots.material as THREE.Material).dispose();
+      this.dots = dotMesh(points.length * 2);
+      this.wireLayer.add(this.dots);
+    }
+    const matrix = new THREE.Matrix4();
+    points.forEach((point, i) => {
+      this.dots.setMatrixAt(i, matrix.makeTranslation(point));
+    });
+    this.dots.count = points.length;
+    this.dots.instanceMatrix.needsUpdate = true;
+    return points.length > 0 || before > 0;
   }
 
   /**
@@ -214,15 +382,39 @@ export class BoardScene {
       if (grip) return { part: this.handleFor, actuator: false, handle: 'lift', height: grip.point.y };
     }
     const meshes = [...this.entries.values()].flatMap((entry) => entry.model?.pickables ?? []);
+    const wires = [...this.wire3d.values()].map((wire) => wire.mesh);
     // Below the table nothing is drawn (the ends of leads that go into it).
-    const hit = ray.intersectObjects(meshes, false).find((h) => h.point.y >= -1e-3 && this.owner.get(h.object)?.model);
+    const at = { x: clientX - rect.left, y: clientY - rect.top };
+    const hits = ray.intersectObjects([...meshes, ...wires], false).filter((h) => h.point.y >= -1e-3);
+    const hit = hits.find((h) => this.owner.get(h.object)?.model);
     const entry = hit && this.owner.get(hit.object);
-    const near = this.workingPieceNear({ x: clientX - rect.left, y: clientY - rect.top });
+    // In order: a working piece (a shaft), a pin's point, the model itself, a wire. A press on a pin's point starts a
+    // wire and never moves the part; over a model the pointer has to be right on the point, so a small part can still
+    // be taken hold of. A model wins over a wire across it: a wire can be clicked anywhere else along it.
+    const near = this.workingPieceNear(at);
     if (near && (!entry || entry === near.entry)) return { part: near.entry.part.id, actuator: true, piece: near.piece, height: near.height };
-    if (!hit || !entry?.model) return undefined;
-    const piece = entry.model.pieceOf(hit.object);
-    return { part: entry.part.id, actuator: piece !== undefined && (entry.kind?.actuators?.has(piece) ?? false), piece, height: Math.max(hit.point.y, 0) };
+    const pad = this.padNear(at, hit ? PAD_ON_MODEL : PAD_REACH);
+    if (pad) return { part: pad.part, pin: pad.pin, actuator: false, height: Math.max(pad.at.y, 0) };
+    if (hit && entry?.model) {
+      const piece = entry.model.pieceOf(hit.object);
+      return { part: entry.part.id, actuator: piece !== undefined && (entry.kind?.actuators?.has(piece) ?? false), piece, height: Math.max(hit.point.y, 0) };
+    }
+    const wireHit = hits.find((h) => this.wireOf.has(h.object));
+    const wire = wireHit && this.wireOf.get(wireHit.object);
+    return wireHit && wire !== undefined ? { part: '', wire, actuator: false, height: Math.max(wireHit.point.y, 0) } : undefined;
   };
+
+  /** The pin's point nearest a point of the canvas, if one is within reach of it there. */
+  private padNear(at: { x: number; y: number }, reach: number): Pad | undefined {
+    let best: { pad: Pad; distance: number } | undefined;
+    for (const pad of this.pads) {
+      const on = this.onCanvas(pad.at);
+      if (!on) continue;
+      const distance = Math.hypot(at.x - on.x, at.y - on.y);
+      if (distance <= reach && (!best || distance < best.distance)) best = { pad, distance };
+    }
+    return best?.pad;
+  }
 
   /** The small working piece whose middle is nearest a point of the canvas, if one is within reach of it there. */
   private workingPieceNear(at: { x: number; y: number }): { entry: Entry; piece: string; height: number } | undefined {
@@ -289,10 +481,28 @@ export class BoardScene {
   }
 
   dispose(): void {
+    this.disposed = true;
     cancelAnimationFrame(this.rising);
     cancelAnimationFrame(this.gliding);
     this.handle.dispose();
     for (const entry of [...this.entries.values()]) this.drop(entry);
+    for (const wire of this.wire3d.values()) {
+      wire.mesh.geometry.dispose();
+      wire.mesh.material.dispose();
+    }
+    for (const mesh of [this.blobs, this.dots]) {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+    this.contacts.geometry.dispose();
+    (this.contacts.material as THREE.Material).dispose();
+    this.padDots.geometry.dispose();
+    (this.padDots.material as THREE.Material).dispose();
+    this.draftLine.geometry.dispose();
+    (this.draftLine.material as THREE.Material).dispose();
+    this.catcher.geometry.dispose();
+    this.catcher.material.dispose();
+    this.sun.dispose();
     this.stems.geometry.dispose();
     (this.stems.material as THREE.Material).dispose();
     this.lit.geometry.dispose();
@@ -304,6 +514,15 @@ export class BoardScene {
 
   private stand(part: PlacedPart, kind: Kind3d | undefined): Entry {
     const model = kind?.build(part.props);
+    // Built from a reused outside not loaded yet: nothing until it has (then it's stood up), a marker if it can't be.
+    if (kind?.preload && !model) {
+      const key = `${part.kind}:${kind.key(part.props)}`;
+      const state = this.fetching.get(key);
+      if (state !== 'failed') {
+        if (state === undefined) this.fetch(key, part, kind);
+        return this.waiting(part, kind);
+      }
+    }
     if (!kind || !model) return this.marker(part, kind);
     const placement = place(part, kind, model);
     kind.update?.(model, part, this.readings?.parts[part.id]);
@@ -316,11 +535,65 @@ export class BoardScene {
       material.emissiveIntensity = 0;
     }
     const top = new THREE.Box3().setFromObject(placement.group).max.y;
+    placement.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
     const pose = { ...poseOf(part), lift: raisedBy(part) };
-    const entry: Entry = { part, build: buildOf(part, kind), group: placement.group, kind, model, stems: [], glow, shown: pose, target: pose, top };
+    const entry: Entry = {
+      part,
+      build: buildOf(part, kind),
+      group: placement.group,
+      kind,
+      model,
+      stems: [],
+      glow,
+      shown: pose,
+      target: pose,
+      top,
+      pins: new Map(),
+      dirs: new Map(),
+      box: new THREE.Box3(),
+    };
     this.setShown(entry, pose);
     for (const mesh of model.pickables) this.owner.set(mesh, entry);
     return entry;
+  }
+
+  /** Fetches what a kind's models are built from, then stands up every part of that kind still waiting for it. */
+  private fetch(key: string, part: PlacedPart, kind: Kind3d): void {
+    this.fetching.set(key, 'loading');
+    const done = (state: 'failed' | undefined) => {
+      if (this.disposed) return;
+      if (state) this.fetching.set(key, state);
+      else this.fetching.delete(key);
+      for (const entry of [...this.entries.values()]) {
+        if (entry.part.kind !== part.kind || entry.model) continue;
+        this.drop(entry);
+        this.entries.set(entry.part.id, this.stand(entry.part, entry.kind));
+      }
+      this.applyHandling();
+      this.redraw();
+    };
+    kind.preload?.(part.props).then(
+      () => {
+        done(undefined);
+      },
+      () => {
+        done('failed');
+      },
+    );
+  }
+
+  /** A part whose model is still loading: nothing on the table yet but its symbol. */
+  private waiting(part: PlacedPart, kind: Kind3d): Entry {
+    const group = new THREE.Group();
+    group.name = part.id;
+    this.scene.add(group);
+    const pose = poseOf(part);
+    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], shown: pose, target: pose, top: 0, ...NO_PINS() };
   }
 
   /** The same model, for a part that moved, turned, or changed in a way that doesn't change its shape (a knob turned). */
@@ -337,7 +610,10 @@ export class BoardScene {
     entry.shown = pose;
     if (!entry.model || !entry.kind) return;
     setPose(entry.group, pose);
-    entry.stems = stemsOf(entry.part, { pins: pinsInWorld(entry.part, entry.kind, entry.model) });
+    entry.pins = pinsInWorld(entry.part, entry.kind, entry.model);
+    entry.dirs = pinDirectionsInWorld(entry.part, entry.kind, entry.model);
+    entry.box = new THREE.Box3().setFromObject(entry.group);
+    entry.stems = stemsOf(entry.part, { pins: entry.pins });
   }
 
   /** Moves every model that isn't where it's going a step closer each frame, until all are there. A cut with "reduce motion". */
@@ -366,6 +642,7 @@ export class BoardScene {
         if (!there) moving = true;
       }
       this.restem();
+      this.rewire();
       this.placeHandle();
       this.redraw();
       this.gliding = moving ? requestAnimationFrame(step) : 0;
@@ -399,7 +676,7 @@ export class BoardScene {
     group.add(outline, label);
     this.scene.add(group);
     const pose = poseOf(part);
-    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], shown: pose, target: pose, top: 0 };
+    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], shown: pose, target: pose, top: 0, ...NO_PINS() };
   }
 
   private drop(entry: Entry): void {
@@ -418,16 +695,197 @@ export class BoardScene {
     this.entries.delete(entry.part.id);
   }
 
-  /** The stems, as two sets of lines: a selected part's glow. */
+  /** The stems, with the 2D drawing traced: two sets of lines, a selected part's glowing. None without it. */
   private restem(): void {
     const plain: number[] = [];
     const lit: number[] = [];
-    for (const entry of this.entries.values()) {
-      const into = this.selected.has(entry.part.id) ? lit : plain;
-      for (const stem of entry.stems) into.push(...stemSegments(stem));
+    if (this.handling.stems) {
+      for (const entry of this.entries.values()) {
+        const into = this.selected.has(entry.part.id) ? lit : plain;
+        for (const stem of entry.stems) into.push(...stemSegments(stem));
+      }
     }
     this.stems.geometry.setAttribute('position', new THREE.Float32BufferAttribute(plain, 3));
     this.lit.geometry.setAttribute('position', new THREE.Float32BufferAttribute(lit, 3));
+  }
+
+  /** Where a wire runs along the table, end to end, as it's drawn now. */
+  readonly routeOf = (wire: string): readonly Point[] | undefined => this.routes.get(wire);
+
+  /**
+   * Where a wire meets a pin. A model's pin that goes down into the table can't be reached from above (its part is
+   * over it), so the wire goes into the table beside the part instead, in line with the pin, as it would in the next
+   * hole of a breadboard, a contact joining the two. Any other pin of a model (a motor's terminal, a battery's snap, a
+   * pin of a part held up off the table) the wire meets itself, coming straight off it, then down to the table. A part
+   * with no model, a ground or a tap: on the table, where its 2D pin is.
+   */
+  private endOf(ref: PinRef): WireEndHere | undefined {
+    const part = this.partsById.get(ref.part);
+    if (!part) return undefined;
+    const entry = this.entries.get(ref.part);
+    const pin = entry?.pins.get(ref.pin);
+    const along = entry?.dirs.get(ref.pin);
+    const facing = part.kind === 'junction' ? undefined : pinFacing(part, ref.pin);
+    if (entry?.model && pin && along) {
+      if (pin.y > 0.5 || along.y > -0.5) {
+        const off = pin.clone().addScaledVector(along, OFF_PIN);
+        const flat = new THREE.Vector2(along.x, along.z);
+        const out = flat.length() > 0.3 ? { x: flat.x / flat.length(), y: flat.y / flat.length() } : facing;
+        return { table: { at: { x: off.x, y: off.z }, facing: out }, lead: [pin.clone(), off] };
+      }
+      const outward = new THREE.Vector3(facing?.x ?? 0, 0, facing?.y ?? 1).normalize();
+      const hole = pin.clone().addScaledVector(outward, exitDistance(entry.box, pin, outward) + HOLE);
+      hole.y = 0;
+      return {
+        table: { at: { x: hole.x, y: hole.z }, facing },
+        lead: [hole],
+        contact: [new THREE.Vector3(pin.x, 0.15, pin.z), new THREE.Vector3(hole.x, 0.15, hole.z)],
+      };
+    }
+    const pad = pinAt(part, ref.pin);
+    return { table: { at: pad, facing }, lead: [new THREE.Vector3(pad.x, 0, pad.y)] };
+  }
+
+  /**
+   * Every wire as a jumper in 3D: lying on the table along its clean route (or its bends), hopping over the wires drawn
+   * before it where it crosses them; rebuilt only where that changed. Taps get a blob of solder.
+   */
+  private rewire(): void {
+    const seen = new Set<string>();
+    const contacts: number[] = [];
+    /** The straight runs of the wires laid so far: a wire crossing one hops over it. */
+    const laid: (readonly [Point, Point])[] = [];
+    for (const wire of this.wires) {
+      const a = this.endOf(wire.a);
+      const b = this.endOf(wire.b);
+      if (!a || !b) continue;
+      seen.add(wire.id);
+      for (const contact of [a.contact, b.contact]) if (contact) contacts.push(...contact[0].toArray(), ...contact[1].toArray());
+      const route = tableRoute(a.table, b.table, wire.bends3d);
+      this.routes.set(wire.id, route);
+      const runs = route.slice(1).map((end, i) => [route[i], end] as const);
+      const hops = runs.map(([from, to]) => laid.flatMap(([p, q]) => crossing(from, to, p, q)?.t ?? []));
+      laid.push(...runs);
+      const key = JSON.stringify([a.lead, route, b.lead, hops], (_, v: unknown) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v));
+      let drawn = this.wire3d.get(wire.id);
+      if (drawn?.key !== key) {
+        const curve = roundedCurve(wirePoints(a.lead, route, b.lead, hops));
+        const length = curve.getLength();
+        const geometry = new THREE.TubeGeometry(curve, Math.round(THREE.MathUtils.clamp(length / 2.5, 16, 400)), WIRE_RADIUS, 10, false);
+        if (drawn) {
+          drawn.mesh.geometry.dispose();
+          drawn.mesh.geometry = geometry;
+          Object.assign(drawn, { key, curve, length });
+        } else {
+          const mesh = new THREE.Mesh(geometry, materialOf(WIRE_COLOURS.signals[0], 0, 0.45));
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          mesh.name = wire.id;
+          this.wireLayer.add(mesh);
+          this.wireOf.set(mesh, wire.id);
+          drawn = { key, mesh, curve, length };
+          this.wire3d.set(wire.id, drawn);
+        }
+      }
+      const material = drawn.mesh.material;
+      material.color.set(this.colours.get(wire.id) ?? WIRE_COLOURS.signals[0]);
+      material.emissive.set(GLOW);
+      material.emissiveIntensity = this.handling.selectedWires.has(wire.id) ? 0.55 : 0;
+    }
+    for (const [id, drawn] of [...this.wire3d]) {
+      if (seen.has(id)) continue;
+      this.routes.delete(id);
+      this.wireLayer.remove(drawn.mesh);
+      this.wireOf.delete(drawn.mesh);
+      drawn.mesh.geometry.dispose();
+      drawn.mesh.material.dispose();
+      this.wire3d.delete(id);
+    }
+    this.contacts.geometry.setAttribute('position', new THREE.Float32BufferAttribute(contacts, 3));
+    // Solder where wires join at a tap.
+    const taps = [...this.partsById.values()].filter((p) => p.kind === 'junction' && this.wires.some((w) => w.a.part === p.id || w.b.part === p.id));
+    const matrix = new THREE.Matrix4();
+    taps.slice(0, this.blobs.instanceMatrix.count).forEach((tap, i) => {
+      const at = pinAt(tap, 'pin');
+      this.blobs.setMatrixAt(i, matrix.makeTranslation(at.x, LYING, at.y));
+    });
+    this.blobs.count = Math.min(taps.length, this.blobs.instanceMatrix.count);
+    this.blobs.instanceMatrix.needsUpdate = true;
+    this.flow();
+    this.repad();
+  }
+
+  /**
+   * Every model pin's point, where a wire joins it (in the hole beside its part, or on the pin itself), and the ones to
+   * draw: those of the parts being pointed at or selected, or all of them while a wire is being drawn. Then the wire
+   * being drawn, from its first pin to the pointer, or to the pin it would land on.
+   */
+  private repad(): void {
+    this.pads = [];
+    for (const entry of this.entries.values()) {
+      if (!entry.model || !entry.kind) continue;
+      for (const pin of Object.keys(entry.kind.pins(entry.part.props))) {
+        const end = this.endOf({ part: entry.part.id, pin });
+        if (end) this.pads.push({ part: entry.part.id, pin, at: end.lead[0].clone().setY(Math.max(end.lead[0].y, PAD_RADIUS * 0.6)) });
+      }
+    }
+    const { pads, draft } = this.handling;
+    const shown = this.pads.filter((pad) => pads === 'all' || pads.has(pad.part));
+    if (shown.length > this.padDots.instanceMatrix.count) {
+      this.wireLayer.remove(this.padDots);
+      this.padDots.geometry.dispose();
+      (this.padDots.material as THREE.Material).dispose();
+      this.padDots = padMesh(shown.length * 2);
+      this.wireLayer.add(this.padDots);
+    }
+    const matrix = new THREE.Matrix4();
+    shown.forEach((pad, i) => {
+      this.padDots.setMatrixAt(i, matrix.makeTranslation(pad.at));
+    });
+    this.padDots.count = shown.length;
+    this.padDots.instanceMatrix.needsUpdate = true;
+
+    const padOf = (ref: PinRef | undefined) => ref && this.pads.find((pad) => pad.part === ref.part && pad.pin === ref.pin)?.at;
+    const tableOf = (ref: PinRef | undefined) => {
+      const part = ref && this.partsById.get(ref.part);
+      const on = part && pinAt(part, ref.pin);
+      return on && new THREE.Vector3(on.x, 1, on.y);
+    };
+    const from = draft && (padOf(draft.from) ?? tableOf(draft.from));
+    const to = draft && (padOf(draft.to) ?? tableOf(draft.to) ?? new THREE.Vector3(draft.at.x, 1, draft.at.y));
+    this.draftLine.visible = from !== undefined && to !== undefined;
+    if (from && to) this.draftLine.geometry.setFromPoints([from, to]);
+  }
+
+  /** Points the sun's shadows at the board: its camera round everything standing on it, the catcher under all of it. */
+  private fitShadow(): void {
+    const box = new THREE.Box3();
+    for (const entry of this.entries.values()) if (entry.model) box.union(entry.box);
+    for (const wire of this.wire3d.values()) {
+      wire.mesh.geometry.computeBoundingBox();
+      if (wire.mesh.geometry.boundingBox) box.union(wire.mesh.geometry.boundingBox);
+    }
+    for (const part of this.partsById.values()) box.expandByPoint(new THREE.Vector3(part.x, 0, part.y));
+    if (box.isEmpty()) box.set(new THREE.Vector3(-200, 0, -200), new THREE.Vector3(200, 50, 200));
+    const middle = box.getCenter(new THREE.Vector3());
+    middle.y = 0;
+    const size = box.getSize(new THREE.Vector3());
+    // Wide enough for the shadows of the tallest things, cast long by a low sun.
+    const reach = Math.max(size.x, size.z) / 2 + size.y / Math.tan(Math.max((this.light.elevation * Math.PI) / 180, 0.2)) + 40;
+    const towards = new THREE.Vector3(...towardsSun(this.light));
+    this.sun.target.position.copy(middle);
+    this.sun.position.copy(middle).addScaledVector(towards, reach * 2);
+    const camera = this.sun.shadow.camera;
+    camera.left = -reach;
+    camera.right = reach;
+    camera.top = reach;
+    camera.bottom = -reach;
+    camera.near = 1;
+    camera.far = reach * 4;
+    camera.updateProjectionMatrix();
+    this.sun.target.updateMatrixWorld();
+    this.catcher.position.set(middle.x, 0.02, middle.z);
+    this.catcher.scale.set(reach * 2.5, 1, reach * 2.5);
   }
 }
 
@@ -460,6 +918,39 @@ function raiseHandle() {
       (grip.material as THREE.Material).dispose();
     },
   };
+}
+
+/** A part with no model has no pins in 3D. */
+const NO_PINS = () => ({ pins: new Map<string, THREE.Vector3>(), dirs: new Map<string, THREE.Vector3>(), box: new THREE.Box3() });
+
+/** How far from a point inside a box, along a flat direction, to the box's edge. */
+function exitDistance(box: THREE.Box3, from: THREE.Vector3, along: THREE.Vector3): number {
+  const reach = (low: number, high: number, at: number, step: number) => (step > 1e-6 ? (high - at) / step : step < -1e-6 ? (low - at) / step : Infinity);
+  const distance = Math.min(reach(box.min.x, box.max.x, from.x, along.x), reach(box.min.z, box.max.z, from.z, along.z));
+  return Number.isFinite(distance) ? Math.max(distance, 0) : 0;
+}
+
+/** A plain material: a wire's insulation (plastic), or solder (metal). */
+function materialOf(colour: string, metalness: number, roughness: number): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color: colour, metalness, roughness });
+}
+
+/** Room for `count` of current's dots: glowing beads, drawn over the wires they ride on. */
+function dotMesh(count: number): THREE.InstancedMesh {
+  const dots = new THREE.InstancedMesh(new THREE.SphereGeometry(DOT_RADIUS, 12, 8), new THREE.MeshBasicMaterial({ color: GLOW, toneMapped: false }), count);
+  dots.count = 0;
+  dots.frustumCulled = false;
+  return dots;
+}
+
+/** Room for `count` pins' points: small glowing dots, seen through whatever stands in front of them. */
+function padMesh(count: number): THREE.InstancedMesh {
+  const material = new THREE.MeshBasicMaterial({ color: GLOW, toneMapped: false, depthTest: false, transparent: true, opacity: 0.9 });
+  const pads = new THREE.InstancedMesh(new THREE.SphereGeometry(PAD_RADIUS, 12, 8), material, count);
+  pads.count = 0;
+  pads.frustumCulled = false;
+  pads.renderOrder = 8;
+  return pads;
 }
 
 /** A line of text, drawn once into a texture: the "no model yet" label. */

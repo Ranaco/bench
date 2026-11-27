@@ -47,5 +47,27 @@
     ],
     "triangles": 4717,
     "bytes": 127532
+  },
+  {
+    "id": "pinheader-1x08",
+    "file": "kicad/pinheader-1x08.glb",
+    "library": "kicad",
+    "source": "https://gitlab.com/kicad/libraries/kicad-packages3D/blob/706ebf838bc436fbfd8ff19ad9da44e89574bc11/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x08_P2.54mm_Vertical.step",
+    "commit": "706ebf838bc436fbfd8ff19ad9da44e89574bc11",
+    "sha256": "081e2b47a2d73a4502efc64d77b9002c9a28047b5776a46043c3d9ca37bac9e1",
+    "licence": "CC-BY-SA-4.0 with the KiCad libraries exception",
+    "copyright": "KiCad library contributors",
+    "changes": "Turned into triangles, turned y-up, origin moved, split into named pieces, colours dropped.",
+    "pieces": [
+      "plastic",
+      "pins"
+    ],
+    "size": [
+      2.54,
+      11.54,
+      20.32
+    ],
+    "triangles": 580,
+    "bytes": 28064
   }
 ]

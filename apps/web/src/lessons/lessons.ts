@@ -571,7 +571,7 @@ export const MICROCONTROLLER: Lesson = {
           chip !== undefined &&
           snapshot.parts[chip.id]?.written === true &&
           red.pin.pin === 'v3' &&
-          (black.pin.pin === 'gnd' || black.pin.pin === 'gnd2')
+          ['gnd', 'gnd2', 'gnd3'].includes(black.pin.pin)
         );
       },
     },
@@ -768,7 +768,7 @@ export const DIRECTION: Lesson = {
     {
       id: 'wire',
       title: 'Wire up the driver',
-      detail: `Put a Motor driver on the board. Its left side talks to the ESP32: VCC to 3V3, GND to GND, and STBY to 3V3 for now (HIGH: awake). Its right side runs the motor: VM to the 9 V battery’s +, the motor across AO1 and AO2, and its other GND to the battery’s −. Select it: its logic is yours to write, and the Your turn card has the jobs. Job 1 is enough to begin.`,
+      detail: `Put a Motor driver on the board. It’s laid out as Pololu’s board for the chip is: the ESP32’s signals on its left side, power and the motor on its right. STBY (left) to 3V3 for now (HIGH: awake), and a GND to the ESP32’s GND. On the right: VCC to 3V3 too, VMOT to the 9 V battery’s +, the motor across AO1 and AO2, and another GND to the battery’s −. Select it: its logic is yours to write, and the Your turn card has the jobs. Job 1 is enough to begin.`,
       passes: (state) =>
         driven(state).some(({ driver }) => driver.powered && driver.awake && driver.motorVolts >= TB6612FNG.minMotorVolts),
     },
@@ -852,7 +852,7 @@ function onBattery(state: LessonState) {
     const power = reading?.written ? reading.chip?.power : undefined;
     if (!reading || !power || power.usb) return [];
     const v5 = net({ part: part.id, pin: 'v5' });
-    const grounds = [net({ part: part.id, pin: 'gnd' }), net({ part: part.id, pin: 'gnd2' })];
+    const grounds = ['gnd', 'gnd2', 'gnd3'].map((pin) => net({ part: part.id, pin }));
     const battery = ofKind(board, 'battery').find(
       (b) => net({ part: b.id, pin: 'plus' }) === v5 && grounds.includes(net({ part: b.id, pin: 'minus' })),
     );
@@ -905,7 +905,7 @@ export const POWER: Lesson = {
     {
       id: 'brownout',
       title: 'A motor on the same pack',
-      detail: `Now a motor, wired as in Lesson 8: a Motor driver with VCC on 3V3, GND on GND, and STBY, AIN1, AIN2 and PWMA on four GPIOs; a motor across AO1 and AO2, set to the TT gear motor; and the driver’s VM on the same pack’s +. In your program’s setup(), start it (STBY, AIN1 and PWMA HIGH, AIN2 LOW) and print that it has: Serial.println("start"). Guess first: what happens when the motor starts? Then watch the Serial Monitor, and the board’s Graph. (This needs your regulator’s jobs 2 and 3: with job 1 alone, it would hand on whatever came in, which no real regulator can.)`,
+      detail: `Now a motor, wired as in Lesson 8: a Motor driver with VCC on 3V3, GND on GND, and STBY, AIN1, AIN2 and PWMA on four GPIOs; a motor across AO1 and AO2, set to the TT gear motor; and the driver’s VMOT on the same pack’s +. In your program’s setup(), start it (STBY, AIN1 and PWMA HIGH, AIN2 LOW) and print that it has: Serial.println("start"). Guess first: what happens when the motor starts? Then watch the Serial Monitor, and the board’s Graph. (This needs your regulator’s jobs 2 and 3: with job 1 alone, it would hand on whatever came in, which no real regulator can.)`,
       passes: (state) => {
         const net = netsOf(state.board);
         return onBattery(state).some(
@@ -917,7 +917,7 @@ export const POWER: Lesson = {
     {
       id: 'own-pack',
       title: 'Its own pack',
-      detail: `That was a brownout. Starting, the motor draws over half an amp, and the worn pack’s resistance turns that into a dip: its 4.65 V falls to about 3.2 V, the regulator can only give 1.1 V less than that, and below ${String(ESP32_CHIP.brownoutVolts)} V the chip resets. Its pins let go, the driver stops the motor, the pack recovers, the chip starts again, and starts the motor. Fix it the way robots do: give the motor its own pack. A second battery, its + to the driver’s VM, its − to the board’s GND. The dip stays on the motor’s side.`,
+      detail: `That was a brownout. Starting, the motor draws over half an amp, and the worn pack’s resistance turns that into a dip: its 4.65 V falls to about 3.2 V, the regulator can only give 1.1 V less than that, and below ${String(ESP32_CHIP.brownoutVolts)} V the chip resets. Its pins let go, the driver stops the motor, the pack recovers, the chip starts again, and starts the motor. Fix it the way robots do: give the motor its own pack. A second battery, its + to the driver’s VMOT, its − to the board’s GND. The dip stays on the motor’s side.`,
       passes: (state) =>
         onBattery(state).some(
           ({ power }) =>

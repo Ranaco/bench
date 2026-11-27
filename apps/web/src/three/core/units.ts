@@ -10,7 +10,7 @@ export const MM = 0.001;
 /**
  * Where a size comes from:
  *   printed  printed on the datasheet's drawing or table (or its recommended board layout)
- *   scaled   measured off the drawing's proportions, where it prints no number
+ *   scaled   measured off the drawing's proportions, where it prints no number (or off the maker's own 3D model)
  *   drawn    not on the datasheet: an illustration (most insides), or a stand-in
  */
 export type SizeSource = 'printed' | 'scaled' | 'drawn';

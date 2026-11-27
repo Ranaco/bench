@@ -1,6 +1,12 @@
 import { attach, HIGH, LOW, ProgramMistake, type Host, type PinLevel, type PinMode, type Waiting } from './arduino';
 import type { Level } from '../lesson-6-microcontroller/gpio';
 
+/**
+ * GPIO6 to 11: wired to the module's flash memory on an ESP32-WROOM-32, the ESP32 reading its program through them.
+ * Espressif's ESP32-DevKitC V4 user guide: "not recommended for other uses".
+ */
+const FLASH_PINS = { from: 6, to: 11 };
+
 /** A program: setup() once, then loop() over and over. Either may be async, to `await delay()`. */
 export interface Program {
   setup?(): void | Promise<void>;
@@ -50,6 +56,9 @@ class SnapshotHost implements Host {
 
   private pin(pin: number) {
     const found = this.snapshot.pins[pin];
+    if (Number.isInteger(pin) && pin >= FLASH_PINS.from && pin <= FLASH_PINS.to) {
+      throw new ProgramMistake(`GPIO${String(pin)} is wired to the flash memory that holds your program, so it can’t be used for anything else.`);
+    }
     if (!Number.isInteger(pin) || !found) throw new ProgramMistake(`GPIO${String(pin)} isn’t one of this board’s pins.`);
     return found;
   }

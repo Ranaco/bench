@@ -20,7 +20,7 @@ const PINS: Snapshot['pins'] = {
   2: { level: 'low', volts: 0 },
   4: { level: 'high', volts: 3.3 },
   5: { level: 'unknown', volts: 2 },
-  6: { level: 'unknown', volts: 1 },
+  13: { level: 'unknown', volts: 1 },
 };
 
 const at = (millis: number): Snapshot => ({ millis, pins: PINS, analog: { 4: 4095 }, supplyVolts: 3.3 });
@@ -123,12 +123,12 @@ describe('ProgramRunner', () => {
     const reads: number[] = [];
     const runner = new ProgramRunner({
       loop() {
-        reads.push(digitalRead(2), digitalRead(4), digitalRead(5), digitalRead(6));
+        reads.push(digitalRead(2), digitalRead(4), digitalRead(5), digitalRead(13));
       },
     });
     const writes = await runner.resume(at(1));
     expect(reads).toEqual([LOW, HIGH, HIGH, LOW]); // 2 V is over half of 3.3 V; 1 V is under
-    expect(writes.floating).toEqual([5, 6]);
+    expect(writes.floating).toEqual([5, 13]);
   });
 
   it('says what went wrong when a delay() isn’t awaited', async () => {
@@ -161,10 +161,18 @@ describe('ProgramRunner', () => {
   it('names a pin the board doesn’t have, and stops on the program’s own errors', async () => {
     const missing = new ProgramRunner({
       loop() {
+        digitalRead(24);
+      },
+    });
+    await expect(missing.resume(at(1))).rejects.toThrow(/GPIO24 isn’t one of this board’s pins/);
+
+    // GPIO6 to 11 are on the board, but wired to its flash memory: said so, not called missing.
+    const flash = new ProgramRunner({
+      loop() {
         digitalRead(7);
       },
     });
-    await expect(missing.resume(at(1))).rejects.toThrow(/GPIO7 isn’t one of this board’s pins/);
+    await expect(flash.resume(at(1))).rejects.toThrow(/GPIO7 is wired to the flash memory that holds your program/);
 
     const crashing = new ProgramRunner({
       loop() {

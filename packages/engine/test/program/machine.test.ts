@@ -230,11 +230,11 @@ describe.runIf(gpioWritten)('An ESP32 running a program', () => {
   it('stops a program that goes wrong, says why, and keeps the circuit going', async () => {
     const { c, machine } = board({
       loop() {
-        digitalWrite(9, LOW);
+        digitalWrite(24, LOW);
       },
     });
     await run(machine, 0.1);
-    expect(String(machine.failure)).toMatch(/GPIO9 isn’t one of this board’s pins/);
+    expect(String(machine.failure)).toMatch(/GPIO24 isn’t one of this board’s pins/);
     expect(c.time).toBeCloseTo(0.1, 9);
   });
 });

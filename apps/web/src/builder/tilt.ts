@@ -16,6 +16,10 @@ export interface Picked {
   readonly height: number;
   /** The handle above a selected model that raises and lowers it, rather than the model itself. */
   readonly handle?: 'lift';
+  /** A wire in 3D, rather than a part (then `part` is empty). */
+  readonly wire?: string;
+  /** One of the part's pins, where a wire joins it in 3D, rather than its body: a wire starts or ends there. */
+  readonly pin?: string;
 }
 
 /** Radians the view turns for a drag right across it. */
@@ -52,6 +56,21 @@ export class TableCamera {
   /** Which 3D model is under a point on the page, once the 3D parts are there to say. */
   pick(clientX: number, clientY: number): Picked | undefined {
     return this.picker?.(clientX, clientY);
+  }
+
+  private router: ((wire: string) => readonly Point[] | undefined) | undefined;
+
+  /** Where a wire runs along the table in 3D, end to end, once the 3D parts are there to say: for its bend handles. */
+  routeOf(wire: string): readonly Point[] | undefined {
+    return this.router?.(wire);
+  }
+
+  /** The 3D parts' layer says where wires run from now on; the function returned stops it. */
+  offerRoutes(router: (wire: string) => readonly Point[] | undefined): () => void {
+    this.router = router;
+    return () => {
+      if (this.router === router) this.router = undefined;
+    };
   }
 
   /** The 3D parts' layer says what's under the pointer from now on; the function returned stops it. */

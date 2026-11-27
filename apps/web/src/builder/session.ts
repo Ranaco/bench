@@ -12,7 +12,9 @@ import {
   raiseParts,
   rotateParts,
   setProp,
+  setWirePath,
   turnPartTo,
+  type BendView,
   type Board,
   type Clip,
   type PartKind,
@@ -69,6 +71,8 @@ export interface Session {
   readonly turnTo: (id: string, rotation: Rotation) => void;
   /** Raises parts off the table by some millimetres (lowers them, if negative), in one undo step: seen in 3D. */
   readonly raise: (ids: readonly string[], mm: number) => void;
+  /** Bends a wire, as it's drawn in 2D or in 3D, through board points, or (undefined) tidies it back to its clean route there. */
+  readonly bendWire: (id: string, path: readonly Point[] | undefined, view: BendView) => void;
   readonly setProp: (id: string, key: string, value: string | number) => void;
   /** Gives a part your own name for it; a blank name takes it away. */
   readonly namePart: (id: string, name: string) => void;
@@ -400,6 +404,9 @@ export function useSessionState(source: SessionSource, parts: readonly PartKind[
     },
     raise: (ids, mm) => {
       history.commit((b) => raiseParts(b, ids, mm));
+    },
+    bendWire: (id, path, view) => {
+      history.commit((b) => setWirePath(b, id, path, view));
     },
     setProp: (id, key, value) => {
       history.commit((b) => setProp(b, id, key, value), `prop:${id}:${key}`);

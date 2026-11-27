@@ -212,6 +212,133 @@ input {
   font-weight: 600;
 }
 
+.view-trace {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 104px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    border-color 150ms ease;
+}
+
+.view-trace svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.view-tools {
+  display: grid;
+  gap: 6px;
+}
+
+.view-trace[aria-pressed='true'],
+.view-trace[aria-expanded='true'] {
+  border-color: color-mix(in srgb, var(--holo) 45%, transparent);
+  color: var(--holo);
+}
+
+/* The light dial: the board's sky from above, the sun to drag round it, and its brightness. */
+.light-panel {
+  display: grid;
+  gap: 10px;
+  width: 180px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.light-sky {
+  justify-self: center;
+  width: 132px;
+  height: 132px;
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+}
+
+.light-sky:active {
+  cursor: grabbing;
+}
+
+.light-sky:focus-visible .light-horizon {
+  stroke: var(--holo);
+}
+
+.light-horizon {
+  fill: var(--fill);
+  stroke: var(--line);
+}
+
+.light-ring {
+  fill: none;
+  stroke: var(--line);
+  stroke-dasharray: 2 4;
+}
+
+.light-board {
+  fill: none;
+  stroke: var(--faint);
+}
+
+.light-top {
+  fill: var(--muted);
+  font-size: 9px;
+}
+
+.light-ray {
+  stroke: var(--holo);
+  stroke-opacity: 0.5;
+}
+
+.light-sun {
+  fill: var(--holo);
+  filter: drop-shadow(0 0 5px var(--holo));
+}
+
+.light-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.light-row input[type='range'] {
+  width: 90px;
+  accent-color: var(--holo);
+}
+
+.light-reading {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .view-trace:hover {
+    color: var(--text);
+  }
+
+  .view-trace[aria-pressed='true']:hover {
+    color: var(--holo);
+  }
+}
+
 .view-note {
   max-width: 300px;
   margin: 0;
@@ -234,6 +361,41 @@ input {
   pointer-events: none;
 }
 
+/*
+ * In 3D, a part whose model stands for it shows only its label on the table, and only its wired pins: with the 2D trace
+ * on, its symbol shows faintly under the model. A part with no model yet keeps its symbol.
+ */
+.part > g,
+.pin-group {
+  transition: opacity 300ms ease;
+}
+
+.board .part.modelled > g,
+.board .part.modelled > .selection,
+.board .pin-group.unshown {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.part.traced > g {
+  opacity: 0.4;
+}
+
+/* In 3D the wires are 3D jumpers: the flat ones on the table go, or show faintly with the 2D trace on. */
+.board.wires-3d .wire-line,
+.board.wires-3d .flow {
+  display: none;
+}
+
+.board.traced-3d .wire-line,
+.board.traced-3d .flow {
+  opacity: 0.4;
+}
+
+.board.tilted .wire-hit {
+  pointer-events: none;
+}
+
 /* In 3D, what a press would do shows on the pointer: take hold of a model, or work it (turn a knob, hold a shaft). */
 .canvas[data-hover='grab'] .board,
 .canvas[data-hover='grab'] .board * {
@@ -241,7 +403,9 @@ input {
 }
 
 .canvas[data-hover='work'] .board,
-.canvas[data-hover='work'] .board * {
+.canvas[data-hover='work'] .board *,
+.canvas[data-hover='wire'] .board,
+.canvas[data-hover='wire'] .board * {
   cursor: pointer;
 }
 
@@ -255,6 +419,32 @@ input {
 .board.raising,
 .board.raising * {
   cursor: ns-resize;
+}
+
+/* In 3D, over a pin's point: a wire starts there. Its name and voltage go beside the pointer. */
+.canvas[data-hover='pad'] .board,
+.canvas[data-hover='pad'] .board * {
+  cursor: crosshair;
+}
+
+.pad-tip {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--holo) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pad-volts {
+  color: var(--holo);
 }
 
 /* While a part is raised or lowered in 3D: its height, beside the pointer. */
@@ -271,6 +461,29 @@ input {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* A selected wire's handles: its bends, to drag, and the middles of its runs, to pull new bends from. */
+.bend-corner {
+  fill: var(--holo);
+  stroke: var(--bg);
+  stroke-width: 2;
+  cursor: move;
+  touch-action: none;
+  filter: drop-shadow(0 0 3px var(--holo));
+}
+
+.bend-mid {
+  fill: var(--bg);
+  stroke: var(--holo);
+  stroke-width: 1.5;
+  cursor: copy;
+  touch-action: none;
+}
+
+.board.bending,
+.board.bending * {
+  cursor: grabbing;
 }
 
 /* The ring round the selected part in 3D, on the table, to turn it by. */
@@ -1331,6 +1544,11 @@ kbd {
 
 .pin-name {
   font-family: var(--mono);
+}
+
+/* A pin on the board that does nothing here (an ESP32's EN, its flash pins): there, but quieter. */
+.pin-name.unused {
+  opacity: 0.45;
 }
 
 .palette-icon .pin-name,
@@ -3200,6 +3418,40 @@ a.lesson-card:active {
   gap: 8px;
 }
 
+/* Settings: the 3D models Bench reuses, one to a row. */
+.credits {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.credits li {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.credit-name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.credit-detail {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.credit-detail a {
+  color: var(--muted);
+}
+
 .settings-row input {
   flex: 1;
   min-width: 0;
@@ -3670,6 +3922,11 @@ a.lesson-card:active {
 @media (prefers-reduced-motion: reduce) {
   .flow {
     display: none;
+  }
+
+  .part > g,
+  .pin-group {
+    transition: none;
   }
 
   .burst .flash,

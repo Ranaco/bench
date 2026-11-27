@@ -81,7 +81,7 @@ export const esp32View: KindView = {
       // A plain input nothing holds (bare, or wired to something that doesn't: an open button, an LED that's off):
       // not worth a row of its own.
       if (pin.mode === 'input' && pin.floating) {
-        idle.push(`GPIO${String(pin.gpio)}`);
+        idle.push(String(pin.gpio));
         continue;
       }
       const level = pin.mode === 'output' ? driving(pin) : pin.level ? LEVEL_TEXT[pin.level] : '—';
@@ -93,7 +93,8 @@ export const esp32View: KindView = {
       // below jump each time it changes.
       rows.push([`GPIO${String(pin.gpio)}`, `${MODE_TEXT[pin.mode]} · ${level}\n${at}${analog}${current}${average}`]);
     }
-    if (idle.length > 0) rows.push(['Floating inputs', idle.join(', ')]);
+    // All 30 of the board's GPIOs may be here: their numbers, once, in order.
+    if (idle.length > 0) rows.push(['Floating inputs', `GPIO ${idle.sort((a, b) => Number(a) - Number(b)).join(', ')}`]);
     return rows;
   },
   overWarning: (_part, reading) =>

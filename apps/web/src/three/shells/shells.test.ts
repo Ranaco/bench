@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import motor from './adafruit/motor-tt.glb?inline';
+import header from './kicad/pinheader-1x08.glb?inline';
 import resistor from './kicad/resistor-axial.glb?inline';
 import { parseShell, shellBox } from './load';
 
@@ -45,8 +46,25 @@ describe('Reused outsides', () => {
     expect(Math.abs(shaft.min.z + shaft.max.z)).toBeLessThan(0.02);
   });
 
+  it('KiCad’s 1 × 8 pin header: a 2.54 mm strip of plastic, 0.64 mm pins reaching 3 mm one way and 6 mm the other', async () => {
+    const shell = await parseShell(bytesOf(header));
+    expect(Object.keys(shell).sort()).toEqual(['pins', 'plastic']);
+    const plastic = shellBox(shell, ['plastic']);
+    expect(sizeOf(plastic).x).toBeCloseTo(2.54, 2);
+    expect(sizeOf(plastic).y).toBeCloseTo(2.54, 2);
+    expect(sizeOf(plastic).z).toBeCloseTo(20.32, 2);
+    const pins = shellBox(shell, ['pins']);
+    expect(pins.min.x).toBeCloseTo(-0.32, 2);
+    expect(pins.max.x).toBeCloseTo(0.32, 2);
+    expect(pins.min.y).toBeCloseTo(-3, 2);
+    expect(pins.max.y).toBeCloseTo(2.54 + 6, 2);
+    // Pin 1 at the origin, the eighth 7 × 2.54 mm along +z.
+    expect(pins.min.z).toBeCloseTo(-0.32, 2);
+    expect(pins.max.z).toBeCloseTo(7 * 2.54 + 0.32, 2);
+  });
+
   it('every piece has normals and whole triangles', async () => {
-    for (const file of [resistor, motor]) {
+    for (const file of [resistor, motor, header]) {
       for (const geometry of Object.values(await parseShell(bytesOf(file)))) {
         expect(geometry.getAttribute('normal').count).toBe(geometry.getAttribute('position').count);
         expect((geometry.getIndex()?.count ?? 1) % 3).toBe(0);

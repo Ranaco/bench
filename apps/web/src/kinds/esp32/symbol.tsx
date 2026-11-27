@@ -24,12 +24,13 @@ export function Esp32Symbol() {
       {ESP32_PINS.map((p) => (
         <text
           key={p.id}
-          className="pin-name"
+          className={p.unused ? 'pin-name unused' : 'pin-name'}
           x={p.x < 0 ? -ESP32_BODY.halfX + 6 : ESP32_BODY.halfX - 6}
           y={p.y + 3.5}
           textAnchor={p.x < 0 ? 'start' : 'end'}
         >
           {p.name}
+          {p.unused && <title>{p.unused}</title>}
         </text>
       ))}
     </>

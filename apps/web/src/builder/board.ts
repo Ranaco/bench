@@ -79,7 +79,22 @@ export interface WireDoc {
   readonly b: WireEnd;
   /** Its length, which sets its resistance: a whole jumper, or the share of one on each side of a junction. */
   readonly metres: number;
+  /**
+   * Where you've bent it on the 2D board: the board points it passes through, in order, in straight runs from one end
+   * to the other (diagonal, or any way). Left out, it takes the clean square route Bench finds; empty, it runs
+   * straight across. It changes nothing electrical.
+   */
+  readonly bends?: readonly Point[];
+  /**
+   * The same for the wire in 3D. Its own bends: a wire's ends are in different places there (on its part's model, not
+   * its symbol), so a shape made for one view is wrong in the other, as a schematic's is for a real board.
+   */
+  readonly bends3d?: readonly Point[];
 }
+
+/** Which drawing of a wire its bends are for. */
+export type BendView = '2d' | '3d';
+const bendsKey = (view: BendView) => (view === '3d' ? 'bends3d' : 'bends');
 
 export interface Board {
   readonly version: 1;
@@ -332,10 +347,28 @@ export function tidyJunctions(board: Board): Board {
 
 /* Groups: what multi-select acts on. Each is one change, so one undo puts it all back. */
 
-/** Moves every part in `ids` by the same amount; their wires follow because wires join pins. */
+/**
+ * Moves every part in `ids` by the same amount; their wires follow because wires join pins. A wire you've bent between
+ * two of them moves its bends too: the whole of it moves with them.
+ */
 export function moveParts(board: Board, ids: readonly string[], dx: number, dy: number): Board {
   if (ids.length === 0 || (dx === 0 && dy === 0)) return board;
-  return { ...board, parts: board.parts.map((p) => (ids.includes(p.id) ? { ...p, x: p.x + dx, y: p.y + dy } : p)) };
+  const shift = (points: readonly Point[]) => points.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+  const carried = (w: WireDoc) => (w.bends !== undefined || w.bends3d !== undefined) && ids.includes(w.a.part) && ids.includes(w.b.part);
+  const moved = (w: WireDoc): WireDoc => ({ ...w, ...(w.bends ? { bends: shift(w.bends) } : {}), ...(w.bends3d ? { bends3d: shift(w.bends3d) } : {}) });
+  return {
+    ...board,
+    parts: board.parts.map((p) => (ids.includes(p.id) ? { ...p, x: p.x + dx, y: p.y + dy } : p)),
+    wires: board.wires.some(carried) ? board.wires.map((w) => (carried(w) ? moved(w) : w)) : board.wires,
+  };
+}
+
+/**
+ * Bends a wire, in one of its two drawings, through these board points (straight across, if none), or, undefined,
+ * back to its clean route there.
+ */
+export function setWirePath(board: Board, id: string, path: readonly Point[] | undefined, view: BendView): Board {
+  return { ...board, wires: board.wires.map((w) => (w.id === id ? { ...w, [bendsKey(view)]: path } : w)) };
 }
 
 /** The highest a part can be held above the table, mm. */
@@ -436,7 +469,10 @@ export function pasteClip(
     if (a === undefined || b === undefined) return [];
     const label = freeLabel(wireLabels, 'W');
     wireLabels.push(label);
-    return [{ id: `w${String(nextId++)}`, label, a: { ...wire.a, part: a }, b: { ...wire.b, part: b }, metres: wire.metres }];
+    const shifted = (points: readonly Point[] | undefined) => points?.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+    const [bends, bends3d] = [shifted(wire.bends), shifted(wire.bends3d)];
+    const made: WireDoc = { id: `w${String(nextId++)}`, label, a: { ...wire.a, part: a }, b: { ...wire.b, part: b }, metres: wire.metres };
+    return [{ ...made, ...(bends ? { bends } : {}), ...(bends3d ? { bends3d } : {}) }];
   });
   return {
     board: { ...board, parts: [...board.parts, ...parts], wires: [...board.wires, ...wires], nextId },
@@ -453,7 +489,7 @@ export function pasteClip(
  * few milliohms). Returns a function naming a pin's net; a pin with nothing
  * wired to it is a net of its own.
  */
-export function netsOf(board: Board): (ref: PinRef) => string {
+export function netsOf(board: Pick<Board, 'wires'>): (ref: PinRef) => string {
   const parent = new Map<string, string>();
   const find = (key: string): string => {
     let root = key;

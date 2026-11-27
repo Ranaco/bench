@@ -76,6 +76,8 @@ export interface KindModel<P extends Part = Part, M = unknown> {
   readonly blurb: string;
   readonly pins: readonly PinDef[];
   readonly box: Box;
+  /** Its name goes above it even though it's tall: there's no room beside it (pins all the way down both sides). */
+  readonly labelAbove?: boolean;
   readonly defaults: Props;
   /** The code modules its parts run: its own first, then any of the parts inside it. Empty for wiring. */
   readonly modules: readonly ModuleId[];

@@ -101,7 +101,7 @@ export class BoardSim {
     for (const doc of board.parts) {
       if (doc.kind !== 'esp32') continue;
       for (const pin of ESP32_GPIOS) pins.set(net({ part: doc.id, pin: pin.id }), { chip: doc.id, label: doc.label, gpio: pin.gpio });
-      grounds.set(doc.id, new Set(['gnd', 'gnd2'].map((pin) => net({ part: doc.id, pin }))));
+      grounds.set(doc.id, new Set(['gnd', 'gnd2', 'gnd3'].map((pin) => net({ part: doc.id, pin }))));
     }
     for (const [id, live] of this.live.parts) {
       if (live.doc.kind !== 'servo') continue;

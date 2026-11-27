@@ -43,6 +43,7 @@ function PartSheet({ part, sheet }: { readonly part: PlacedPart; readonly sheet:
           {sheet.maker} · {sheet.description}
         </p>
         <p className="spec-doc">From: {sheet.document}</p>
+        {sheet.in3d && <p className="spec-doc">{sheet.in3d}</p>}
       </header>
 
       {part.kind === 'resistor' && (

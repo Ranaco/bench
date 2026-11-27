@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { PlacedPart } from '../../builder/board';
+import type { PinRef, PlacedPart, WireDoc } from '../../builder/board';
+import type { Point } from '../../geometry';
+import type { Light } from '../../builder/light';
 import type { TableCamera } from '../../builder/tilt';
 import type { BoardSim } from '../../sim';
 import { BoardScene } from './BoardScene';
@@ -9,23 +11,41 @@ interface Board3dProps {
   readonly sim: BoardSim;
   /** The parts as the board draws them: a part being dragged or turned is where it would land. */
   readonly parts: readonly PlacedPart[];
+  /** Its wires: each drawn as a jumper in 3D, from pin to pin. */
+  readonly wires: readonly WireDoc[];
   readonly selected: readonly string[];
+  readonly selectedWires: readonly string[];
   /** The part whose model is under the pointer. */
   readonly hovered: string | undefined;
   /** Parts being dragged or turned: their models lift off the table. */
   readonly held: readonly string[];
   /** The part with the handle above its model that raises and lowers it. */
   readonly lifter: string | undefined;
+  /** With the 2D drawing traced under the models: stems from each model's pins to its pins on the table. */
+  readonly trace: boolean;
+  /** Where the sun is, and how bright. */
+  readonly light: Light;
+  /** The parts whose pins show as points to wire from: every part's, while a wire is being drawn. */
+  readonly pads: readonly string[] | 'all';
+  /** A wire being drawn in 3D. */
+  readonly draft: { readonly from: PinRef; readonly to: PinRef | undefined; readonly at: Point } | undefined;
+  /** Told which parts' models stand on the table, whenever that changes: their 2D symbols make way for them. */
+  readonly onStanding: (ids: readonly string[]) => void;
 }
 
 /**
  * The 3D parts over the tilted board (docs/3d.md). Loaded on its own the first time the board goes 3D: three.js
  * comes with it. It draws only when the camera, the parts, the live circuit or the selection change, never in a loop.
  */
-export default function Board3d({ tilt, sim, parts, selected, hovered, held, lifter }: Board3dProps) {
+export default function Board3d(props: Board3dProps) {
+  const { tilt, sim, parts, wires, selected, selectedWires, hovered, held, lifter, trace, light, pads, draft, onStanding } = props;
   const holder = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<BoardScene | undefined>(undefined);
   const draw = useRef<() => void>(() => undefined);
+  const tell = useRef(onStanding);
+  useEffect(() => {
+    tell.current = onStanding;
+  });
 
   // A canvas of its own each time, so nothing of an earlier one's WebGL state carries over.
   useEffect(() => {
@@ -46,19 +66,31 @@ export default function Board3d({ tilt, sim, parts, selected, hovered, held, lif
       });
     };
     const made = new BoardScene(canvas, later);
+    let told = '';
     const now = () => {
       made.setView(tilt.getPose(), tilt.getSize());
       made.render();
       canvas.dataset.frames = String(made.frames());
+      canvas.dataset.wires = String(made.wireCount());
+      // Which models stand, once it's drawn them: a model loaded a moment later is told then.
+      const standing = made.standing();
+      const key = standing.join(' ');
+      if (key !== told) {
+        told = key;
+        tell.current(standing);
+      }
     };
     draw.current = later;
     const unsubscribe = tilt.subscribe(later);
     const unpick = tilt.offerPicker(made.pick);
+    const unroute = tilt.offerRoutes(made.routeOf);
     made.setView(tilt.getPose(), tilt.getSize());
     setScene(made);
     return () => {
       unsubscribe();
       unpick();
+      unroute();
+      tell.current([]);
       draw.current = () => undefined;
       made.dispose();
       canvas.remove();
@@ -80,9 +112,21 @@ export default function Board3d({ tilt, sim, parts, selected, hovered, held, lif
   const risen = useRef(false);
   const heldKey = held.join(' ');
   const selectedKey = selected.join(' ');
+  const selectedWiresKey = selectedWires.join(' ');
+  const padsKey = pads === 'all' ? '*' : pads.join(' ');
+  const draftKey = draft ? JSON.stringify(draft) : '';
   useEffect(() => {
     if (!scene) return;
-    scene.setParts(parts, { selected: new Set(selectedKey.split(' ')), hovered, held: new Set(heldKey.split(' ')), lifter });
+    scene.setParts(parts, wires, {
+      selected: new Set(selectedKey.split(' ')),
+      hovered,
+      held: new Set(heldKey.split(' ')),
+      lifter,
+      selectedWires: new Set(selectedWiresKey.split(' ')),
+      stems: trace,
+      pads: padsKey === '*' ? 'all' : new Set(padsKey.split(' ')),
+      draft: draftKey === '' ? undefined : (JSON.parse(draftKey) as Board3dProps['draft']),
+    });
     if (risen.current) {
       draw.current();
       return;
@@ -91,7 +135,14 @@ export default function Board3d({ tilt, sim, parts, selected, hovered, held, lif
     scene.materialise(() => {
       draw.current();
     });
-  }, [scene, parts, selectedKey, hovered, heldKey, lifter]);
+  }, [scene, parts, wires, selectedKey, selectedWiresKey, hovered, heldKey, lifter, trace, padsKey, draftKey]);
+
+  // The sun, wherever the light dial puts it.
+  useEffect(() => {
+    if (!scene) return;
+    scene.setLight(light);
+    draw.current();
+  }, [scene, light]);
 
   return <div ref={holder} className="board-3d-layer" />;
 }

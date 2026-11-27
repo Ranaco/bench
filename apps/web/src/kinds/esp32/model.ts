@@ -68,6 +68,7 @@ export const esp32 = defineKind<Esp32Model, ChipMemo>({
   blurb: 'An ESP32-DevKitC: a microcontroller that runs your program, powered from USB or a battery on its 5V pin',
   pins: ESP32_PINS.map(({ id, name, x, y }) => ({ id, name, x, y })),
   box: { x: -ESP32_BODY.halfX - 20, y: -ESP32_BODY.halfY, width: 2 * ESP32_BODY.halfX + 40, height: 2 * ESP32_BODY.halfY },
+  labelAbove: true,
   defaults: { usb: 'plugged' },
   modules: ['esp32', 'gpio', 'regulator'],
   create: (label, nodes, props, code) =>
@@ -78,7 +79,7 @@ export const esp32 = defineKind<Esp32Model, ChipMemo>({
       Object.fromEntries(ESP32_GPIOS.map((p) => [p.gpio, nodes[p.id]])),
       { v5: nodes.v5, usb: usbPlugged(props) },
       undefined,
-      [nodes.gnd2],
+      [nodes.gnd2, nodes.gnd3],
       new Set(ESP32_GPIOS.filter((p) => p.inputOnly).map((p) => p.gpio)),
       code.gpio,
       code.regulator,

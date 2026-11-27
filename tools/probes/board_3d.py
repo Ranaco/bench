@@ -4,6 +4,8 @@
 - the 3D parts draw, and a click on a model selects its part;
 - the camera turns and leans with a drag of empty board, and the models follow the tilted board;
 - switching ten times leaves the saved board as it was, and Undo still has nothing to undo;
+- in 3D, a wire can be made from one model's pin to another's (dragged, or with two clicks), and to and from a pin of a
+  part with no model; Esc and a drop on empty table make none;
 - in 3D, a model can be dragged to move its part (and the model goes with it), its ring turns it (a click a quarter,
   a drag round as far as it goes), the handle above it raises it (and PgDn lowers it), a knob turns by its shaft, a
   right-click on a model opens its part's menu, and undoing all of it brings the board back as it was;
@@ -35,11 +37,10 @@ SAVED = "() => localStorage.getItem('bench.files:projects/probe/board.json')"
 HOVER = "() => document.querySelector('.canvas')?.dataset.hover ?? null"
 # Where each part is on screen: the middle of its pins (where its model stands over the table).
 HITS = """() => {
-  const parts = [...document.querySelectorAll('.part[data-part]')].map((el) => el.getAttribute('data-part'));
-  return parts.map((id) => {
-    const pins = [...document.querySelectorAll(`.pin-group[data-pin^="${id}."] .pin`)].map((el) => el.getBoundingClientRect());
-    const mean = (f) => pins.reduce((s, r) => s + f(r), 0) / pins.length;
-    return { id, x: mean((r) => r.x + r.width / 2), y: mean((r) => r.y + r.height / 2) };
+  // The middle of each part's box on the board: where its model stands (its symbol's box is there even when hidden).
+  return [...document.querySelectorAll('.part[data-part]')].map((el) => {
+    const r = el.querySelector('.part-hit').getBoundingClientRect();
+    return { id: el.getAttribute('data-part'), x: r.x + r.width / 2, y: r.y + r.height / 2 };
   });
 }"""
 STATE = """() => ({
@@ -50,6 +51,9 @@ STATE = """() => ({
   undo: !document.querySelector('button[title="Undo (Ctrl+Z)"]')?.disabled,
   note: document.querySelector('.view-note')?.textContent ?? null,
   selected: [...document.querySelectorAll('.part.selected')].map((el) => el.getAttribute('data-part')).sort(),
+  wiresSelected: document.querySelectorAll('.wire-line.selected').length,
+  wires3d: Number(document.querySelector('canvas.board-3d')?.dataset.wires ?? 0),
+  flatWires: [...document.querySelectorAll('.wire-line')].filter((el) => getComputedStyle(el).display !== 'none').length,
 })"""
 failures = []
 
@@ -104,6 +108,30 @@ with sync_playwright() as pw:
     check("…and says, once, what can be done there", "Drag a part to move it" in (s["note"] or ""), s["note"] or "")
     check("three.js fetched once 3D is chosen", any("/three-" in u for u in fetched))
     shot(page, "2-3d")
+
+    # The 2D drawing makes way for the models: a part with a model shows only its label and its wired pins; T traces
+    # the drawing faintly under them, and T again takes it away. Parts without a model keep their symbols.
+    DRAWN = """() => ({
+      modelled: document.querySelectorAll('.part.modelled').length,
+      traced: document.querySelectorAll('.part.traced').length,
+      plain: document.querySelectorAll('.part:not(.modelled):not(.traced)').length,
+      unshown: document.querySelectorAll('.pin-group.unshown').length,
+      pressed: document.querySelector('.view-trace')?.getAttribute('aria-pressed') ?? null,
+    })"""
+    d = page.evaluate(DRAWN)
+    check("in 3D, parts with a model hide their symbols and unwired pins; the rest keep theirs", d["modelled"] > 0 and d["traced"] == 0 and d["unshown"] > 0 and d["pressed"] == "false", json.dumps(d))
+    page.keyboard.press("t")
+    page.wait_for_timeout(400)
+    t = page.evaluate(DRAWN)
+    check("T traces the 2D drawing faintly under the models", t["traced"] == d["modelled"] and t["modelled"] == 0 and t["unshown"] == 0 and t["pressed"] == "true", json.dumps(t))
+    shot(page, "2b-traced")
+    page.keyboard.press("t")
+    page.wait_for_timeout(400)
+    check("…and T again takes it away, the board unchanged", page.evaluate(DRAWN) == d and page.evaluate(SAVED) == before)
+
+    # Wires in 3D: a jumper for every wire on the board, the flat ones gone from the table.
+    s3 = page.evaluate(STATE)
+    check("every wire is a 3D wire, from pin to pin, and the flat ones are gone", s3["wires3d"] == len(BOARD["wires"]) and s3["flatWires"] == 0, f"{s3['wires3d']} 3D of {len(BOARD['wires'])}, {s3['flatWires']} flat showing")
 
     # Click each part's middle (the middle of its pins, where its model stands over the table): it gets selected.
     canvas = page.locator(".canvas").first.bounding_box()
@@ -278,9 +306,205 @@ with sync_playwright() as pw:
             page.wait_for_timeout(400)
             check("PgDn lowers it a step", part_now(motor).get("raised", 0) == max(up - 5, 0), f"{up} → {part_now(motor).get('raised', 0)}")
 
-    # A right-click on a model: its part's menu.
-    if motor:
-        at = middle(motor)
+    # A wire in 3D, found by pointing along the square routes it could take between its ends until the pointer says it
+    # can be clicked: a click selects it, and shows its bend handles. Dragging the middle of a run bends it there (saved
+    # with the board); right-click, Tidy route, and it's back on its clean route.
+    def wire_now(wid):
+        return next(w for w in json.loads(page.evaluate(SAVED))["wires"] if w["id"] == wid)
+
+    picked_wire = None
+    for wire in BOARD["wires"][:16]:
+        ends = page.evaluate("""([a, b]) => [a, b].map((key) => {
+          const r = document.querySelector(`.pin-group[data-pin="${key}"] .pin`)?.getBoundingClientRect();
+          return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+        })""", [f"{wire['a']['part']}.{wire['a']['pin']}", f"{wire['b']['part']}.{wire['b']['pin']}"])
+        if None in ends:
+            continue
+        (ax, ay), (bx, by) = (ends[0]["x"], ends[0]["y"]), (ends[1]["x"], ends[1]["y"])
+        paths = [[(ax, ay), (bx, by)], [(ax, ay), (bx, ay), (bx, by)], [(ax, ay), (ax, by), (bx, by)]]
+        for path in paths:
+            for (x0, y0), (x1, y1) in zip(path, path[1:]):
+                for k in range(1, 15):
+                    x, y = x0 + (x1 - x0) * k / 15, y0 + (y1 - y0) * k / 15
+                    if hover_at(x, y) == "wire":
+                        page.mouse.click(x, y)
+                        page.wait_for_timeout(200)
+                        if page.evaluate(STATE)["wiresSelected"] == 1:
+                            picked_wire = page.evaluate("() => [...document.querySelectorAll('.bend-handles circle')].map((c) => c.getAttribute('data-bend'))[0]?.split('|')[0] ?? null")
+                        break
+                if picked_wire:
+                    break
+            if picked_wire:
+                break
+        if picked_wire:
+            break
+    check("clicking a wire in 3D selects it, and shows its bend handles", picked_wire is not None, str(picked_wire))
+    if picked_wire:
+        shot(page, "9b-wire-selected")
+        mid = page.locator(f'.bend-mid[data-bend^="{picked_wire}|"]').first.bounding_box()
+        if mid:
+            mx, my = mid["x"] + mid["width"] / 2, mid["y"] + mid["height"] / 2
+            page.mouse.move(mx, my)
+            page.mouse.down()
+            for i in range(1, 9):
+                page.mouse.move(mx + 6 * i, my + 5 * i)
+                page.wait_for_timeout(16)
+            page.mouse.up()
+            page.wait_for_timeout(500)
+            bent = wire_now(picked_wire).get("bends3d")
+            check("dragging the middle of a run bends the wire there (in 3D only: its 2D drawing keeps its own route), and the bend is saved", bool(bent) and "bends" not in wire_now(picked_wire) and page.evaluate(STATE)["wires3d"] == len(BOARD["wires"]), json.dumps(bent))
+            shot(page, "9c-wire-bent")
+            corner = page.locator(f'.bend-corner[data-bend^="{picked_wire}|"]').first.bounding_box()
+            if corner:
+                page.mouse.click(corner["x"] + corner["width"] / 2, corner["y"] + corner["height"] / 2, button="right")
+                page.wait_for_timeout(250)
+                tidy = page.locator('[role=menu] [role=menuitem]', has_text="Tidy route")
+                check("right-clicking a bent wire offers to tidy its route", tidy.count() == 1)
+                if tidy.count() == 1:
+                    tidy.click()
+                    page.wait_for_timeout(500)
+                    check("…and Tidy route puts it back on its clean route", "bends3d" not in wire_now(picked_wire))
+                else:
+                    page.keyboard.press("Escape")
+
+    # Wiring in 3D. Each pin of a model has a point where wires join it; its name shows beside the pointer. They're
+    # found here by pointing all over a model until each name has been read.
+    PAD = "() => document.querySelector('.pad-tip')?.dataset.pad ?? null"
+    page.keyboard.press("Escape")
+
+    def pads_round(pid, reach, step):
+        at = middle(pid)
+        found = {}
+        for dy in range(-reach, reach + 1, step):
+            for dx in range(-reach, reach + 1, step):
+                page.mouse.move(at["x"] + dx, at["y"] + dy)
+                page.wait_for_timeout(12)
+                pad = page.evaluate(PAD)
+                if pad and pad.startswith(pid + ".") and pad not in found:
+                    found[pad] = (at["x"] + dx, at["y"] + dy)
+        return found
+
+    def wires_now():
+        return json.loads(page.evaluate(SAVED))["wires"]
+
+    def joins(wire, a, b):
+        ends = {f"{wire['a']['part']}.{wire['a']['pin']}", f"{wire['b']['part']}.{wire['b']['pin']}"}
+        return ends == {a, b}
+
+    chip = next((h["id"] for h in hits if part_now(h["id"])["kind"] == "esp32"), None)
+    driver = next((h["id"] for h in hits if part_now(h["id"])["kind"] == "driver"), None)
+    pack = next((h["id"] for h in hits if part_now(h["id"])["kind"] == "battery" and part_now(h["id"])["props"].get("supply") != "9v"), None)
+    if chip and driver:
+        chip_pads = pads_round(chip, 120, 3)
+        driver_pads = pads_round(driver, 36, 2)
+        missing = sorted(p["id"] for p in CHIP_PINS if f"{chip}.{p['id']}" not in chip_pads) if (CHIP_PINS := page.evaluate("(id) => [...document.querySelectorAll(`.pin-group[data-pin^='${id}.']`)].map((el) => ({ id: el.getAttribute('data-pin').split('.')[1] }))", chip)) else []
+        check("every pin of a model can be pointed at by name, at the default zoom", len(chip_pads) == 38 and len(driver_pads) == 16, f"ESP32 {len(chip_pads)} of 38 (missing {missing}), driver {len(driver_pads)} of 16")
+        a, b = f"{chip}.gpio25", f"{driver}.gnd3"
+        if a in chip_pads and b in driver_pads:
+            count = len(wires_now())
+            # Dragged from one pin's point to another's.
+            page.mouse.move(*chip_pads[a])
+            page.mouse.down()
+            page.mouse.move(chip_pads[a][0] + 20, chip_pads[a][1] - 20)
+            page.wait_for_timeout(60)
+            page.mouse.move(*driver_pads[b])
+            page.wait_for_timeout(120)
+            label = page.evaluate(PAD)
+            shot(page, "9d-wiring")
+            page.mouse.up()
+            page.wait_for_timeout(500)
+            made = wires_now()
+            check("dragging from one pin's point to another's wires exactly those two pins", len(made) == count + 1 and joins(made[-1], a, b) and label == b, f"{len(made) - count} new, label {label}")
+            check("…and it's drawn as a 3D wire like the rest", page.evaluate(STATE)["wires3d"] == len(made))
+
+            # Click, then click: the same, without holding the button.
+            c, d = f"{chip}.gpio26", f"{driver}.gnd2"
+            if c in chip_pads and d in driver_pads:
+                page.mouse.click(*chip_pads[c])
+                page.wait_for_timeout(150)
+                page.mouse.move(*driver_pads[d])
+                page.wait_for_timeout(120)
+                page.mouse.click(*driver_pads[d])
+                page.wait_for_timeout(500)
+                check("a click on one pin's point, then on another's, wires them too", len(wires_now()) == count + 2 and joins(wires_now()[-1], c, d))
+
+            # Esc drops a wire being drawn; a drop on empty table adds none; and neither moves the part.
+            where = part_now(chip)
+            undo_before = page.evaluate(STATE)["undo"]
+            total = len(wires_now())
+            page.mouse.click(*chip_pads[f"{chip}.gpio27"])
+            page.wait_for_timeout(150)
+            page.mouse.move(chip_pads[f"{chip}.gpio27"][0] - 80, chip_pads[f"{chip}.gpio27"][1])
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(300)
+            page.mouse.move(*chip_pads[f"{chip}.gpio27"])
+            page.mouse.down()
+            page.mouse.move(40, canvas["y"] + canvas["height"] - 140)
+            page.wait_for_timeout(80)
+            page.mouse.up()
+            page.wait_for_timeout(500)
+            still = part_now(chip)
+            check("Esc drops a wire being drawn, a drop on empty table adds none, and the part stays where it was", len(wires_now()) == total and (still["x"], still["y"]) == (where["x"], where["y"]) and page.evaluate(STATE)["undo"] == undo_before)
+
+        # To and from a part with no model: its pins are still on the table.
+        if pack:
+            spots = page.evaluate("""(id) => Object.fromEntries(['plus', 'minus'].map((pin) => {
+              const r = document.querySelector(`.pin-group[data-pin="${id}.${pin}"] .pin`).getBoundingClientRect();
+              return [pin, [r.x + r.width / 2, r.y + r.height / 2]];
+            }))""", pack)
+            total = len(wires_now())
+            e = f"{chip}.gpio14"
+            if e in chip_pads:
+                page.mouse.move(*chip_pads[e])
+                page.mouse.down()
+                page.mouse.move(chip_pads[e][0] - 15, chip_pads[e][1] + 15)
+                page.mouse.move(*spots["plus"])
+                page.wait_for_timeout(120)
+                page.mouse.up()
+                page.wait_for_timeout(500)
+                check("a model's pin wires to a pin on the table of a part with no model", len(wires_now()) == total + 1 and joins(wires_now()[-1], e, f"{pack}.plus"))
+            # From the pack's + pin, where a wire already ends: the pin comes before the wire lying on it.
+            f = f"{chip}.gpio33"
+            if f in chip_pads:
+                page.mouse.move(*spots["plus"])
+                page.mouse.down()
+                page.mouse.move(spots["plus"][0] + 15, spots["plus"][1] - 15)
+                page.mouse.move(*chip_pads[f])
+                page.wait_for_timeout(120)
+                page.mouse.up()
+                page.wait_for_timeout(500)
+                check("…and the other way, from the table to a model's pin", joins(wires_now()[-1], f, f"{pack}.plus"), json.dumps(wires_now()[-1]))
+        shot(page, "9e-wired")
+
+    # The light: L opens its dial; dragging the sun moves it, and the shadows with it.
+    page.keyboard.press("Escape")
+    page.keyboard.press("l")
+    page.wait_for_timeout(300)
+    sky = page.locator(".light-sky").bounding_box()
+    check("L opens the light dial", sky is not None)
+    if sky:
+        light_before = page.evaluate("() => localStorage.getItem('bench.view.light')")
+        frames = page.evaluate(STATE)["frames"]
+        shot(page, "10a-light")
+        cx, cy = sky["x"] + sky["width"] / 2, sky["y"] + sky["height"] / 2
+        page.mouse.move(cx, cy - 20)
+        page.mouse.down()
+        for i in range(1, 11):
+            page.mouse.move(cx - 4 * i, cy - 20 + 3 * i)
+            page.wait_for_timeout(16)
+        page.mouse.up()
+        page.wait_for_timeout(300)
+        light_after = page.evaluate("() => localStorage.getItem('bench.view.light')")
+        check("dragging the sun moves the light, and the board redraws", light_after != light_before and page.evaluate(STATE)["frames"] > frames, str(light_after))
+        shot(page, "10b-light-moved")
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(200)
+        check("Esc closes the dial", page.locator(".light-sky").count() == 0)
+
+    # A right-click on a model (one on the table: the motor's raised by now): its part's menu.
+    chip = next((h["id"] for h in hits if part_now(h["id"])["kind"] == "esp32"), None)
+    if chip:
+        at = middle(chip)
         page.mouse.click(at["x"], at["y"], button="right")
         page.wait_for_timeout(250)
         menu = page.evaluate("() => [...document.querySelectorAll('[role=menu] [role=menuitem]')].map((el) => el.textContent.trim())")
@@ -289,7 +513,7 @@ with sync_playwright() as pw:
         page.wait_for_timeout(200)
 
     # Undo it all: the board as it was.
-    for _ in range(12):
+    for _ in range(40):
         if not page.evaluate(STATE)["undo"]:
             break
         page.keyboard.press("Control+z")

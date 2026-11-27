@@ -69,6 +69,17 @@ export function setPose(group: THREE.Group, pose: Pose3d): void {
   group.updateWorldMatrix(true, true);
 }
 
+/** Which way each of the model's pins points in the world (along it, towards its end), by the part's own pin ids. */
+export function pinDirectionsInWorld(part: PlacedPart, kind: Kind3d, model: Model3d): Map<string, THREE.Vector3> {
+  const byModelId = new Map(model.pins.map((pin) => [pin.id, pin]));
+  const directions = new Map<string, THREE.Vector3>();
+  for (const [partPin, modelPin] of Object.entries(kind.pins(part.props))) {
+    const pin = byModelId.get(modelPin);
+    if (pin) directions.set(partPin, new THREE.Vector3(...pin.direction).transformDirection(model.root.matrixWorld));
+  }
+  return directions;
+}
+
 /** The model's pins in the world, by the part's own pin ids, wherever its group is now. */
 export function pinsInWorld(part: PlacedPart, kind: Kind3d, model: Model3d): Map<string, THREE.Vector3> {
   const byModelId = new Map(model.pins.map((pin) => [pin.id, pin]));

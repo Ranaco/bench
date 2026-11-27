@@ -8,6 +8,9 @@ import { buildE522 } from '../battery/buildE522';
 import { E522_INFO } from '../battery/pieces';
 import { buildCapacitor } from '../capacitor/buildCapacitor';
 import { CAP_INFO } from '../capacitor/pieces';
+import { buildCarrier } from '../driver/buildCarrier';
+import { CARRIER_INFO } from '../driver/pieces';
+import { CARRIER_PINS } from '../driver/pololu713';
 import { buildDevKitC } from '../esp32/buildDevKitC';
 import { BOARD_PINS } from '../esp32/devkitc';
 import { DK_INFO } from '../esp32/pieces';
@@ -16,6 +19,8 @@ import { PIECES as KNOB_INFO } from '../knob/pieces';
 import { buildFaulhaber, type FaulhaberModel } from '../motor/buildFaulhaber';
 import { FAULHABER_INFO } from '../motor/pieces';
 import { buildTransistor } from '../transistor/buildTransistor';
+import headerUrl from '../shells/kicad/pinheader-1x08.glb?url';
+import { loadedShell, loadShell } from '../shells/load';
 import { Q_INFO } from '../transistor/pieces';
 import type { Kind3d } from './kind3d';
 
@@ -104,6 +109,18 @@ export const KIND3D: Partial<Readonly<Record<PartKind, Kind3d>>> = {
     info: DK_INFO,
   },
   motor,
+  // Pololu's carrier, turned so its control pins face left, as the driver's symbol has them: its headers are KiCad's.
+  driver: {
+    key: () => 'pololu-713',
+    preload: () => loadShell(headerUrl),
+    build: () => {
+      const header = loadedShell(headerUrl);
+      return header && buildCarrier(header);
+    },
+    stance: () => yaw(Math.PI),
+    pins: () => CARRIER_PINS,
+    info: CARRIER_INFO,
+  },
   // Lying flat, its snaps towards the top of the symbol, + on the left.
   battery: {
     key: (props) => supplyFor(props.supply).id,

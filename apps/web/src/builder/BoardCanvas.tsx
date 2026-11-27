@@ -19,20 +19,25 @@ import type { Point } from '../geometry';
 import {
   cleanRaised,
   moveParts,
+  netsOf,
   partTitle,
   raiseParts,
   samePin,
+  setWirePath,
   turnPartTo,
+  type BendView,
   type Board,
   type Landing,
   type PartKind,
   type PinRef,
   type PlacedPart,
   type Rotation,
+  type WireDoc,
 } from './board';
 import { boardMayTake } from './keys';
 import { MM_PER_UNIT } from '../three/board/scale';
 import { CATALOG, GRID, pinAt, snap } from './catalog';
+import { boardRoutes, draftRoute } from './detour';
 import { VIEWS } from '../kinds/views';
 import { turnOf } from '../kinds/knob/model';
 import { liveTarget, measure, type MeterState, type ProbeTarget, type Tool } from './meter';
@@ -48,9 +53,7 @@ import {
   pinsOf,
   pointAlong,
   roundedPath,
-  routeBetween,
   tapPoint,
-  wireRoute,
 } from './route';
 import { includes, NOTHING, only, size, toggle, union, type Selection } from './selection';
 import { pinKey, type BoardSim, type BoardSnapshot, type PartReading } from '../sim';
@@ -89,6 +92,15 @@ export interface Shown {
   readonly held: readonly string[];
   /** The part with a handle above its model to raise and lower it: the one selected. */
   readonly lifter: string | undefined;
+  /** The wires, as drawn: each a jumper in 3D, from pin to pin. */
+  readonly wires: readonly WireDoc[];
+  readonly selectedWires: readonly string[];
+  /** Whether the 2D drawing is shown under the models (then every model pin gets a stem down to its pin on it). */
+  readonly trace: boolean;
+  /** The parts whose pins show as points to wire from: every part's, while a wire is being drawn. */
+  readonly pads: readonly string[] | 'all';
+  /** A wire being drawn in 3D: from this pin to that one, or to where the pointer is on the table. */
+  readonly draft: { readonly from: PinRef; readonly to: PinRef | undefined; readonly at: Point } | undefined;
 }
 
 /** What a right-click landed on. */
@@ -115,6 +127,8 @@ interface BoardCanvasProps {
   readonly onRotate: (id: string, rotation: Rotation) => void;
   /** Raises parts off the table by some millimetres, or lowers them: the 3D view's raise handle, or PgUp and PgDn. */
   readonly onRaise: (ids: readonly string[], mm: number) => void;
+  /** Bends a wire, in the view it's seen in, through board points, once its handle's let go (or a bend's taken out). */
+  readonly onBend: (id: string, path: readonly Point[] | undefined, view: BendView) => void;
   /** A right-click: what it landed on, where on screen, and where on the board. */
   readonly onMenu: (target: MenuTarget, clientX: number, clientY: number, at: Point) => void;
   /** A part being carried in from the palette. */
@@ -129,10 +143,14 @@ interface BoardCanvasProps {
    * dragging empty board, the wheel and the zoom buttons move it instead of the 2D view.
    */
   readonly tilt?: TableCamera;
-  /** False while parts can be moved, turned and worked, but not wired: no new wires or meter leads (the board in 3D, for now). */
-  readonly canWire?: boolean;
   /** Drawn over the board but under the meter: the 3D parts, standing on the tilted board. It takes no pointer events. */
   readonly over?: (shown: Shown) => ReactNode;
+  /**
+   * In 3D, the parts whose models stand on the table. Each draws only its label and its wired pins on the table, unless
+   * `trace` is on, when its symbol is shown faintly too. A part with no model keeps its symbol: there's nothing else.
+   */
+  readonly standing?: ReadonlySet<string>;
+  readonly trace?: boolean;
   /** Cards and hints that float over the canvas. */
   readonly children?: ReactNode;
 }
@@ -165,6 +183,17 @@ type Gesture =
       readonly last: number;
       readonly swept: number;
       readonly rotation: Rotation;
+      readonly moved: boolean;
+    }
+  | {
+      /** A selected wire's bend dragged by its handle (or a new bend pulled out of the middle of a run). */
+      readonly type: 'bend';
+      readonly wire: string;
+      readonly pointer: number;
+      /** Its bends as they'd be if let go now, and which one is being dragged. */
+      readonly path: readonly Point[];
+      readonly index: number;
+      readonly start: Point;
       readonly moved: boolean;
     }
   | {
@@ -335,6 +364,12 @@ const placeAt = (part: PlacedPart) => `translate(${String(part.x)} ${String(part
 const typing = (target: EventTarget | null) =>
   target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable);
 
+/** No parts standing in 3D. */
+const NONE: ReadonlySet<string> = new Set();
+
+/** How a part's 2D drawing is shown: as the board, faintly under its 3D model, or not at all (its model stands for it). */
+type Drawn = 'plain' | 'traced' | 'modelled';
+
 /** Nothing to listen to: the board isn't tilted. */
 const NO_TILT = () => () => undefined;
 /**
@@ -345,7 +380,6 @@ const TABLE_PIXELS = 12e6;
 
 export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const { board, sim, selection, ghost, tilt } = props;
-  const canWire = props.canWire ?? true;
   const svg = useRef<SVGSVGElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   // Opens framed on the parts already there; after that the view is yours.
@@ -357,6 +391,8 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const [hoverPin, setHoverPin] = useState<PinRef | undefined>(undefined);
   /** In 3D, the model under the pointer: it glows a little, and the pointer shows what a press would do. */
   const [hoverModel, setHoverModel] = useState<Picked | undefined>(undefined);
+  /** Where the pointer was when it came over a pin's point in 3D, in pixels from the canvas's corner: its name goes there. */
+  const [padAt, setPadAt] = useState<Point>({ x: 0, y: 0 });
   const [spaceHeld, setSpaceHeld] = useState(false);
   const hovering = useRef(false);
   /** A right-button press: a drag pans, a click opens the menu. */
@@ -391,14 +427,26 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
         ? turnPartTo(board, gesture.part, gesture.rotation)
         : gesture?.type === 'raise'
           ? raiseParts(board, [gesture.part], gesture.raised - gesture.from)
-          : board;
+          : gesture?.type === 'bend' && gesture.moved
+            ? setWirePath(board, gesture.wire, gesture.path, tilt ? '3d' : '2d')
+            : board;
   // Cheap to work out, and the canvas only re-renders on gestures: the live layers handle every frame.
   const parts = new Map(shown.parts.map((p) => [p.id, p]));
+  // Each wire's route: its usual one where that's clear, else a way round the parts in its way (builder/detour.ts).
+  const routed = boardRoutes(shown);
   const routes = shown.wires.flatMap((wire) => {
-    const points = wireRoute(parts, wire);
+    const points = routed.get(wire.id);
     return points ? [{ wire, id: wire.id, points, d: roundedPath(points) }] : [];
   });
   const connected = new Set(shown.wires.flatMap((w) => [pinKey(w.a), pinKey(w.b)]));
+  const standing = tilt ? (props.standing ?? NONE) : NONE;
+  const trace = props.trace ?? false;
+  // A tap's dot makes way for its blob of solder in 3D, as a model's symbol does for the model.
+  const drawnAs = (id: string): Drawn => {
+    const tap = tilt !== undefined && parts.get(id)?.kind === 'junction';
+    if (!standing.has(id) && !tap) return 'plain';
+    return trace ? 'traced' : 'modelled';
+  };
 
   // Where the board is on screen (builder/tableView.ts): here, by its zoom and pan. In three parts, since the first
   // reads the page (so it's for pointer events only) and the other two are plain sums, fine while drawing.
@@ -530,10 +578,20 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
    * Where a wire end dropped at `point` would land: a pin within reach (pins win,
    * so a drop near a wire's end lands on its pin), else a grid point along a wire.
    */
-  const landingAt = (point: Point, from: Landing | undefined): Landing | undefined => {
+  const landingAt = (point: Point, from: Landing | undefined, pointer: { readonly clientX: number; readonly clientY: number }): Landing | undefined => {
     const reach = scaleAt(point);
+    const notFrom = (pin: PinRef) => !(from && 'pin' in from && samePin(pin, from.pin));
+    if (tilt) {
+      // In 3D: a pin's point on its model, or, for a part with no model (or with the 2D drawing traced), its pin on
+      // the table. Never a pin that isn't shown, and not into the middle of a wire, for now.
+      const pad = tilt.pick(pointer.clientX, pointer.clientY);
+      if (pad?.pin !== undefined) return notFrom({ part: pad.part, pin: pad.pin }) ? { pin: { part: pad.part, pin: pad.pin } } : undefined;
+      const shownPins = [...parts.values()].filter((p) => drawnAs(p.id) !== 'modelled');
+      const onTable = pinNear(shownPins, point, PIN_REACH / reach);
+      return onTable && notFrom(onTable) ? { pin: onTable } : undefined;
+    }
     const pin = pinNear(parts.values(), point, PIN_REACH / reach);
-    if (pin && !(from && 'pin' in from && samePin(pin, from.pin))) return { pin };
+    if (pin && notFrom(pin)) return { pin };
     let best: { wire: string; distance: number } | undefined;
     for (const route of routes) {
       if (from && 'tap' in from && from.tap.wire === route.id) continue;
@@ -589,6 +647,9 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     return on ? toCanvas(on) : resting(tool);
   };
 
+  /** Where a wire runs, end to end, in the view it's seen in: along the 3D table, or the 2D board. */
+  const routeFor = (id: string): readonly Point[] | undefined => (tilt ? tilt.routeOf(id) : routes.find((r) => r.id === id)?.points);
+
   /** A press that has wandered more than a few pixels on screen is a drag. */
   const dragged = (start: Point, point: Point) => {
     const a = toCanvas(start);
@@ -638,14 +699,43 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       }
     }
 
-    // Tilted, a 3D model under the pointer stands for its part, whatever of the board is drawn beneath it.
-    const picked = tilt?.pick(event.clientX, event.clientY);
+    // Tilted, a 3D model under the pointer stands for its part, whatever of the board is drawn beneath it; a wire in 3D
+    // for that wire.
+    const hit = tilt?.pick(event.clientX, event.clientY);
+    // A pin on the table (of a part with no model) comes before a wire that ends on it: a new wire starts there.
+    const pickedWire = element?.closest('[data-pin]') ? undefined : hit?.wire;
+    const picked = hit?.wire === undefined ? hit : undefined;
+
+    // A selected wire's bend handle: dragged, it bends the wire there (from the middle of a run, a new bend);
+    // double-clicked, the bend comes out.
+    const bend = element?.closest('[data-bend]')?.getAttribute('data-bend');
+    const bending = bend ? bendHandle(bend) : undefined;
+    const bentWire = bending && board.wires.find((w) => w.id === bending.wire);
+    const bentRoute = bentWire && routeFor(bentWire.id);
+    if (bending && bentWire && bentRoute && event.button === 0) {
+      event.preventDefault();
+      const at = toDrawing(event);
+      const bends = (tilt ? bentWire.bends3d : bentWire.bends) ?? bentRoute.slice(1, -1);
+      if (bending.kind === 'corner' && event.detail >= 2) {
+        props.onBend(
+          bentWire.id,
+          bends.filter((_, i) => i !== bending.index),
+          tilt ? '3d' : '2d',
+        );
+        return;
+      }
+      const path = bending.kind === 'corner' ? [...bends] : [...bends.slice(0, bending.index), at, ...bends.slice(bending.index)];
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setHoverModel(undefined);
+      setGesture({ type: 'bend', wire: bentWire.id, pointer: event.pointerId, path, index: bending.index, start: at, moved: bending.kind === 'mid' });
+      return;
+    }
 
     // A part's turn ring, in 3D. It's drawn over the board, but a part beside it (or another part's model in front of
     // it) takes the press instead; its own part's label, or its own model reaching over it, doesn't.
     const ringed = element?.closest('[data-turn]')?.getAttribute('data-turn') ?? undefined;
     let spun: PlacedPart | undefined;
-    if (ringed) {
+    if (ringed && pickedWire === undefined && picked?.pin === undefined) {
       const beneath = document.elementsFromPoint(event.clientX, event.clientY).find((el) => !el.closest('.turn-ring') && svg.current?.contains(el));
       const other = beneath?.closest('[data-part]')?.getAttribute('data-part');
       if ((picked && picked.part !== ringed) || (other && other !== ringed)) element = beneath ?? null;
@@ -655,7 +745,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     // A meter lead: picked up from wherever it is.
     const tool = picked ? undefined : (element?.closest('[data-tool]')?.getAttribute('data-tool') as Tool | null | undefined);
     if (tool && event.button === 0) {
-      if (!canWire) return;
+      if (tilt) return; // the meter's leads stay with the 2D board, for now
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       const pointer = toDrawing(event);
@@ -691,9 +781,22 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
 
     // The second click of a click-click wire: land on a pin or a wire, or let go anywhere else.
     if (gesture?.type === 'wire' && gesture.pointer === undefined) {
-      const target = landingAt(point, gesture.from);
+      const target = landingAt(point, gesture.from, event);
       if (target) props.onConnect(gesture.from, target);
       setGesture(undefined);
+      return;
+    }
+
+    // A wire in 3D: a click selects it (Shift or Ctrl: adds it to the selection, or takes it out).
+    if (pickedWire !== undefined) {
+      if (additive) {
+        props.onSelect(toggle(selection, 'wire', pickedWire));
+        return;
+      }
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setHoverModel(undefined);
+      setGesture({ type: 'press-wire', wire: pickedWire, pointer: event.pointerId, start: point });
       return;
     }
 
@@ -723,10 +826,16 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       return;
     }
 
-    const pin = picked || !canWire ? undefined : parsePin(element?.closest('[data-pin]')?.getAttribute('data-pin') ?? null);
+    // A pin: a wire starts there. In 3D, a pin's point on its model; a pin on the table, where its part has no model.
+    const pin = picked
+      ? picked.pin !== undefined
+        ? { part: picked.part, pin: picked.pin }
+        : undefined
+      : parsePin(element?.closest('[data-pin]')?.getAttribute('data-pin') ?? null);
     if (pin) {
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
+      setHoverModel(undefined);
       setGesture({ type: 'wire', from: { pin }, pointer: event.pointerId, start: point, at: point, target: undefined, moved: false });
       return;
     }
@@ -857,6 +966,14 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       setGesture({ ...gesture, delta, moved: gesture.moved || dragged(gesture.start, point) });
       return;
     }
+    if (gesture?.type === 'bend' && gesture.pointer === event.pointerId) {
+      // On the grid, as everything on the board is, unless Alt is held: then anywhere.
+      const point = toDrawing(event);
+      const at = event.altKey ? point : { x: snap(point.x), y: snap(point.y) };
+      const path = gesture.path.map((p, i) => (i === gesture.index ? at : p));
+      setGesture({ ...gesture, path, moved: gesture.moved || dragged(gesture.start, point) });
+      return;
+    }
     if (gesture?.type === 'raise' && gesture.pointer === event.pointerId && tilt) {
       const part = board.parts.find((p) => p.id === gesture.part);
       const rect = canvas.current?.getBoundingClientRect();
@@ -878,11 +995,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     }
     if (gesture?.type === 'wire' && (gesture.pointer === undefined || gesture.pointer === event.pointerId)) {
       const point = toDrawing(event);
-      setGesture({ ...gesture, at: point, target: landingAt(point, gesture.from), moved: gesture.moved || dragged(gesture.start, point) });
+      setGesture({ ...gesture, at: point, target: landingAt(point, gesture.from, event), moved: gesture.moved || dragged(gesture.start, point) });
       return;
     }
     if (gesture?.type === 'press-wire' && gesture.pointer === event.pointerId) {
-      if (!canWire) return;
+      if (tilt) return; // pulling a wire out of the middle of another stays with the 2D board, for now
       const point = toDrawing(event);
       if (!dragged(gesture.start, point)) return;
       // Pulled far enough: a new wire, starting from a junction where the press was.
@@ -890,7 +1007,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       const spot = route && tapPoint(route.points, gesture.start);
       if (!spot) return; // too short a run to tap: it stays a click
       const from: Landing = { tap: { wire: gesture.wire, ...spot } };
-      setGesture({ type: 'wire', from, pointer: event.pointerId, start: gesture.start, at: point, target: landingAt(point, from), moved: true });
+      setGesture({ type: 'wire', from, pointer: event.pointerId, start: gesture.start, at: point, target: landingAt(point, from, event), moved: true });
       return;
     }
     if (gesture?.type === 'turn' && gesture.pointer === event.pointerId) {
@@ -910,7 +1027,12 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     // In 3D, with nothing held: what's under the pointer, so it can show what a press would take hold of.
     if (tilt && !gesture && event.pointerType !== 'touch') {
       const picked = tilt.pick(event.clientX, event.clientY);
-      if (picked?.part !== hoverModel?.part || picked?.actuator !== hoverModel?.actuator) setHoverModel(picked);
+      const same = (['part', 'actuator', 'wire', 'handle', 'pin'] as const).every((key) => picked?.[key] === hoverModel?.[key]);
+      if (!same) {
+        setHoverModel(picked);
+        const rect = canvas.current?.getBoundingClientRect();
+        if (picked?.pin !== undefined) setPadAt({ x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) });
+      }
     }
     camera.onPointerMove(event);
   };
@@ -975,6 +1097,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       setGesture(undefined);
       return;
     }
+    if (gesture?.type === 'bend' && gesture.pointer === event.pointerId) {
+      if (gesture.moved) props.onBend(gesture.wire, gesture.path, tilt ? '3d' : '2d');
+      setGesture(undefined);
+      return;
+    }
     if (gesture?.type === 'raise' && gesture.pointer === event.pointerId) {
       if (gesture.raised !== gesture.from) props.onRaise([gesture.part], gesture.raised - gesture.from);
       setGesture(undefined);
@@ -1006,9 +1133,18 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     }
     const element = event.target instanceof Element ? event.target : null;
     const at = toDrawing(event);
-    // In 3D, a model stands for its part, over whatever is drawn beneath it.
+    // A wire's bend handle is its wire's: whatever else is near it.
+    const handled = bendHandle(element?.closest('[data-bend]')?.getAttribute('data-bend') ?? '')?.wire;
+    // In 3D, a model stands for its part, and a wire for itself, over whatever is drawn beneath them.
+    const hit = handled === undefined ? tilt?.pick(event.clientX, event.clientY) : undefined;
+    const menuWire = handled ?? hit?.wire;
+    if (menuWire !== undefined) {
+      if (!includes(selection, 'wire', menuWire)) props.onSelect(only('wire', menuWire));
+      props.onMenu({ kind: 'wire', id: menuWire }, event.clientX, event.clientY, at);
+      return;
+    }
     const partId =
-      tilt?.pick(event.clientX, event.clientY)?.part ??
+      hit?.part ??
       element?.closest('[data-part]')?.getAttribute('data-part') ??
       parsePin(element?.closest('[data-pin]')?.getAttribute('data-pin') ?? null)?.part;
     if (partId && parts.has(partId)) {
@@ -1037,6 +1173,14 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const boxing = gesture?.type === 'box' && gesture.moved ? gesture : undefined;
   const spinning = gesture?.type === 'spin' ? gesture : undefined;
   const raising = gesture?.type === 'raise' ? gesture : undefined;
+  // The one wire selected shows its bends' handles, on the route it's drawn along in the view it's seen in.
+  const bendable = selection.wires.length === 1 && selection.parts.length === 0 ? selection.wires[0] : undefined;
+  const bendRoute = (() => {
+    if (!bendable) return undefined;
+    const route = routeFor(bendable);
+    if (!route || gesture?.type !== 'bend' || gesture.wire !== bendable) return route;
+    return [route[0], ...gesture.path, route[route.length - 1]];
+  })();
   // In 3D, the one part selected gets a ring to turn it by (not while it's being dragged).
   const ringFor = (() => {
     if (!tilt || selection.parts.length !== 1 || selection.wires.length > 0 || (gesture?.type === 'move' && gesture.moved)) return undefined;
@@ -1045,15 +1189,38 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   })();
   const lifted = gesture?.type === 'move' && gesture.moved ? gesture.ids : spinning ? [spinning.part] : [];
   // What a press would do, shown by the pointer: take hold of a model, or work it (turn a knob, hold a shaft).
-  const hoverWork = hoverModel ? (hoverModel.handle ? 'lift' : hoverModel.actuator ? 'work' : 'grab') : undefined;
+  const hoverWork = hoverModel
+    ? hoverModel.handle
+      ? 'lift'
+      : hoverModel.pin !== undefined
+        ? 'pad'
+        : hoverModel.wire !== undefined
+          ? 'wire'
+          : hoverModel.actuator
+            ? 'work'
+            : 'grab'
+    : undefined;
+  // In 3D, the pin a wire would start from or land on, and where its name goes: beside the pointer.
+  const padNamed = (() => {
+    if (!tilt) return undefined;
+    if (wiring) {
+      const target = wiring.target && 'pin' in wiring.target ? wiring.target.pin : undefined;
+      return target && { pin: target, at: toCanvas(wiring.at) };
+    }
+    return hoverModel?.pin !== undefined ? { pin: { part: hoverModel.part, pin: hoverModel.pin }, at: padAt } : undefined;
+  })();
+  const padPart = padNamed && parts.get(padNamed.pin.part);
   const classes = [
     'board',
     (camera.panning || (gesture?.type === 'camera' && gesture.moved) || gesture?.type === 'pinch') && 'panning',
     tilt && 'tilted',
+    // In 3D the wires are 3D: the flat ones go, or, traced, show faintly under them.
+    tilt && (trace ? 'traced-3d' : 'wires-3d'),
     spaceHeld && 'space',
     gesture?.type === 'move' && gesture.moved && 'moving',
     spinning && 'spinning',
     raising && 'raising',
+    gesture?.type === 'bend' && 'bending',
     gesture?.type === 'lead' && 'dragging',
     wiring && 'wiring',
     boxing && 'boxing',
@@ -1133,6 +1300,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
               key={part.id}
               part={part}
               sim={sim}
+              drawn={drawnAs(part.id)}
               selected={selection.parts.includes(part.id)}
               onSelect={(additive) => {
                 props.onSelect(additive ? toggle(selection, 'part', part.id) : only('part', part.id));
@@ -1147,7 +1315,9 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
             const isEnd = (landing: Landing | undefined) => landing !== undefined && 'pin' in landing && samePin(landing.pin, ref);
             const lit = wiring && (isEnd(wiring.from) || isEnd(wiring.target));
             const junction = parts.get(ref.part)?.kind === 'junction';
-            const className = ['pin-group', junction ? 'junction-pin' : connected.has(key) ? 'connected' : 'open', lit && 'lit']
+            // In 3D, a model's pins are its own: its wires meet them there, not on the table.
+            const hidden = drawnAs(ref.part) === 'modelled';
+            const className = ['pin-group', junction ? 'junction-pin' : connected.has(key) ? 'connected' : 'open', lit && 'lit', hidden && 'unshown']
               .filter(Boolean)
               .join(' ');
             return (
@@ -1168,10 +1338,13 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
             );
           })}
 
+          {bendable && bendRoute && <BendHandles wire={bendable} route={bendRoute} />}
+
           {/* Over everything on the board, to be seen; a press on a part beside it still takes that part. */}
           {ringFor && <TurnRing part={ringFor} toward={tilt?.towards() ?? { x: 0, y: 1 }} spin={spinning} />}
 
-          {wiring && <WireInProgress parts={parts} wiring={wiring} />}
+          {/* In 3D the wire being drawn is in the 3D layer, from pin to pin: not on the table. */}
+          {wiring && !tilt && <WireInProgress board={shown} parts={parts} wiring={wiring} />}
 
           {boxing && <rect className="marquee" {...boxBetween(boxing.start, boxing.at)} />}
 
@@ -1188,7 +1361,20 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
         </svg>
       </div>
 
-      {props.over?.({ parts: shown.parts, hovered: hoverModel?.part, held: lifted, lifter: spinning ? undefined : ringFor?.id })}
+      {props.over?.({
+        parts: shown.parts,
+        wires: shown.wires,
+        selectedWires: selection.wires,
+        hovered: hoverModel?.wire === undefined ? hoverModel?.part : undefined,
+        held: lifted,
+        lifter: spinning ? undefined : ringFor?.id,
+        trace,
+        // A part's pins show where wires join it while it's pointed at or selected; every part's, while a wire's drawn.
+        pads: wiring ? 'all' : [...selection.parts, ...(hoverModel && hoverModel.wire === undefined ? [hoverModel.part] : [])],
+        draft: wiring && 'pin' in wiring.from ? { from: wiring.from.pin, to: wiring.target && 'pin' in wiring.target ? wiring.target.pin : undefined, at: wiring.at } : undefined,
+      })}
+
+      {padNamed && padPart && <PadTip sim={sim} part={padPart} pin={padNamed.pin.pin} at={padNamed.at} />}
 
       {raising && (
         <div className="raise-label" style={{ left: raising.at.x + 18, top: raising.at.y - 12 }} role="status">
@@ -1299,6 +1485,8 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
 function PartView(props: {
   readonly part: PlacedPart;
   readonly sim: BoardSim;
+  /** In 3D, whether its symbol is drawn: not when its model stands for it, faintly when the 2D drawing is traced. */
+  readonly drawn: Drawn;
   readonly selected: boolean;
   /** Enter selects just this part; Shift+Enter adds it to (or takes it from) the selection. */
   readonly onSelect: (additive: boolean) => void;
@@ -1321,7 +1509,7 @@ function PartView(props: {
 
   return (
     <g
-      className={`part ${part.kind} ${status}${selected ? ' selected' : ''}`}
+      className={`part ${part.kind} ${status}${selected ? ' selected' : ''}${props.drawn === 'plain' ? '' : ` ${props.drawn}`}`}
       data-part={part.id}
       role="button"
       tabIndex={0}
@@ -1450,6 +1638,20 @@ function LiveOver(props: {
   );
 }
 
+/** In 3D, beside the pointer: the name of the pin a wire would start from or land on, and the voltage on it. */
+function PadTip(props: { readonly sim: BoardSim; readonly part: PlacedPart; readonly pin: string; readonly at: Point }) {
+  const { sim, part, pin, at } = props;
+  const snapshot = useSyncExternalStore(sim.subscribe, sim.getSnapshot);
+  const name = CATALOG[part.kind].pins.find((p) => p.id === pin)?.name ?? pin;
+  const volts = snapshot.pins[`${part.id}.${pin}`];
+  return (
+    <div className="pad-tip" style={{ left: at.x + 14, top: at.y - 28 }} role="status" data-pad={`${part.id}.${pin}`}>
+      <span>{`${part.label} ${name}`}</span>
+      {snapshot.grounded && volts !== undefined && <span className="pad-volts">{formatSI(volts, 'V', { floor: 1e-6 })}</span>}
+    </div>
+  );
+}
+
 function PinTip(props: { readonly part: PlacedPart; readonly pin: string; readonly snapshot: BoardSnapshot }) {
   const { part, pin, snapshot } = props;
   const at = pinAt(part, pin);
@@ -1480,6 +1682,7 @@ function landingPlace(parts: ReadonlyMap<string, PlacedPart>, landing: Landing):
 }
 
 function WireInProgress(props: {
+  readonly board: Board;
   readonly parts: ReadonlyMap<string, PlacedPart>;
   readonly wiring: Extract<Gesture, { type: 'wire' }>;
 }) {
@@ -1487,9 +1690,15 @@ function WireInProgress(props: {
   const from = landingPlace(parts, wiring.from);
   if (!from) return null;
   const to = wiring.target && landingPlace(parts, wiring.target);
-  const d = to
-    ? roundedPath(routeBetween(from.at, from.facing, to.at, to.facing, { a: from.facing ? GRID : 0, b: to.facing ? GRID : 0 }))
-    : `M${String(from.at.x)},${String(from.at.y)} L${String(wiring.at.x)},${String(wiring.at.y)}`;
+  // Drawn the way it will run once it's let go: round the parts in its way, like every wire on the board, and free to
+  // run along the wires it's about to be joined to.
+  const net = netsOf(props.board);
+  const netOf = (landing: Landing) => {
+    const tapped = 'tap' in landing ? props.board.wires.find((w) => w.id === landing.tap.wire) : undefined;
+    return 'pin' in landing ? [net(landing.pin)] : tapped ? [net(tapped.a)] : [];
+  };
+  const joining = [...netOf(wiring.from), ...(wiring.target ? netOf(wiring.target) : [])];
+  const d = to ? roundedPath(draftRoute(props.board, from, to, joining)) : `M${String(from.at.x)},${String(from.at.y)} L${String(wiring.at.x)},${String(wiring.at.y)}`;
   // Junctions about to be made show where they'll go.
   const taps = [wiring.from, wiring.target].flatMap((landing) => (landing && 'tap' in landing ? [landing.tap.at] : []));
   return (
@@ -1499,6 +1708,39 @@ function WireInProgress(props: {
         <circle key={`${String(at.x)},${String(at.y)}`} className="junction-dot preview" cx={at.x} cy={at.y} r="4.5" />
       ))}
     </>
+  );
+}
+
+/** What a bend handle is: a wire's bend (its index among them), or the middle of one of its runs (a bend to make). */
+function bendHandle(key: string): { readonly wire: string; readonly kind: 'corner' | 'mid'; readonly index: number } | undefined {
+  const [wire, kind, index] = key.split('|');
+  return kind === 'corner' || kind === 'mid' ? { wire, kind, index: Number(index) } : undefined;
+}
+
+/** Runs shorter than this get no handle in their middle, drawing units: there's no room to take hold of it. */
+const SHORTEST_RUN = 16;
+
+/**
+ * A selected wire's handles: a dot on each bend, to drag it anywhere (double-click: take it out), and a ring in the
+ * middle of each run, to pull a new bend out of it.
+ */
+function BendHandles({ wire, route }: { readonly wire: string; readonly route: readonly Point[] }) {
+  const runs = route.slice(1).map((end, i) => ({ from: route[i], to: end, i }));
+  return (
+    <g className="bend-handles">
+      {runs
+        .filter(({ from, to }) => Math.hypot(to.x - from.x, to.y - from.y) >= SHORTEST_RUN)
+        .map(({ from, to, i }) => (
+          <circle key={`mid${String(i)}`} className="bend-mid" cx={(from.x + to.x) / 2} cy={(from.y + to.y) / 2} r="4.5" data-bend={`${wire}|mid|${String(i)}`}>
+            <title>Drag to bend the wire here</title>
+          </circle>
+        ))}
+      {route.slice(1, -1).map((at, i) => (
+        <circle key={`corner${String(i)}`} className="bend-corner" cx={at.x} cy={at.y} r="6" data-bend={`${wire}|corner|${String(i)}`}>
+          <title>Drag to move this bend (Alt: off the grid) · double-click to take it out</title>
+        </circle>
+      ))}
+    </g>
   );
 }
 

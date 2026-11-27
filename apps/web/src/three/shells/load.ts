@@ -19,6 +19,7 @@ export async function parseShell(bytes: ArrayBuffer): Promise<Shell> {
 }
 
 const loading = new Map<string, Promise<Shell>>();
+const loaded = new Map<string, Shell>();
 
 /** Fetches a shell once, however many parts are built from it. */
 export function loadShell(url: string): Promise<Shell> {
@@ -29,11 +30,20 @@ export function loadShell(url: string): Promise<Shell> {
         if (!response.ok) throw new Error(`Couldn’t load a 3D model (${url}): ${response.statusText}`);
         return response.arrayBuffer();
       })
-      .then(parseShell);
+      .then(parseShell)
+      .then((parsed) => {
+        loaded.set(url, parsed);
+        return parsed;
+      });
+    // A failed load can be tried again later.
+    shell.catch(() => loading.delete(url));
     loading.set(url, shell);
   }
   return shell;
 }
+
+/** A shell already loaded, to build from at once: undefined until `loadShell` has it. */
+export const loadedShell = (url: string): Shell | undefined => loaded.get(url);
 
 /** The box round some of a shell's pieces (all of them, unless named), in millimetres. */
 export function shellBox(shell: Shell, pieces: readonly string[] = Object.keys(shell)): THREE.Box3 {

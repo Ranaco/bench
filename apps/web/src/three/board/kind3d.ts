@@ -26,9 +26,9 @@ export interface Stance {
 export interface Kind3d<M extends Model3d = Model3d> {
   /** Settings that change the model: a different key means build it again (a capacitor's size, a motor's type). */
   key(props: Props): string;
-  /** Loads anything the model is built from (a reused outside): awaited once before `build`. */
+  /** Loads anything the model is built from (a reused outside). Until it has, `build` gives undefined. */
   preload?(props: Props): Promise<unknown>;
-  /** Undefined: these settings have no model yet (a battery pack still to come). */
+  /** Undefined: these settings have no model yet (a battery pack still to come), or what it's built from is still loading. */
   build(props: Props): M | undefined;
   stance(props: Props, model: M): Stance;
   /** Each of the part's pins on the board, by id, as the model's own pin id. */

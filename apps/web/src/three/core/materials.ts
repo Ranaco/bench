@@ -46,6 +46,8 @@ export const FINISHES = {
   carbon: { color: [0.02, 0.02, 0.02], metalness: 0, roughness: 1, standIn: true, source: `${DB} "Charcoal", for carbon` },
   paper: { color: '#cdbf9f', metalness: 0, roughness: 0.85, standIn: true, source: 'an illustration: no paper is measured' },
   phenolic: { color: '#6e4b2c', metalness: 0, roughness: 0.75, standIn: true, source: 'an illustration: no board material is measured' },
+  greenMask: { color: '#003700', metalness: 0, roughness: 0.45, standIn: true, source: 'Pololu’s 3D model of its TB6612FNG carrier, the board’s colour' },
+  ceramic: { color: '#ff9d36', metalness: 0, roughness: 0.6, standIn: true, source: 'Pololu’s 3D model of its TB6612FNG carrier, its capacitors’ colour' },
   // N and P silicon look alike: these only tell a transistor's layers apart.
   nSilicon: { color: '#5d7fa3', metalness: 0, roughness: 0.6, standIn: true, source: 'an illustration: N-type silicon, coloured to tell it from P' },
   pSilicon: { color: '#b08a5e', metalness: 0, roughness: 0.6, standIn: true, source: 'an illustration: P-type silicon, coloured to tell it from N' },

@@ -1,10 +1,20 @@
 /** Models standing on the board: every pin joined, every model on the table and over its own symbol. */
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PartKind, PlacedPart, Rotation } from '../../builder/board';
 import { CATALOG, GRID, rotate } from '../../builder/catalog';
 import { pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf } from './place';
+import header from '../shells/kicad/pinheader-1x08.glb?inline';
 import { KIND3D, NO_MODEL_NEEDED } from './registry';
+
+// What reused outsides the models are built from, loaded first: here every model file is fetched from its bytes.
+beforeAll(async () => {
+  const binary = atob(header.slice(header.indexOf(',') + 1));
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0)).buffer;
+  vi.stubGlobal('fetch', () => Promise.resolve(new Response(bytes)));
+  for (const kind of Object.values(KIND3D)) await kind.preload?.({});
+  vi.unstubAllGlobals();
+});
 
 const ROTATIONS: readonly Rotation[] = [0, 90, 180, 270];
 const modelled = Object.keys(KIND3D) as PartKind[];
@@ -70,7 +80,7 @@ describe('a model moved with its part', () => {
 describe('models on the board', () => {
   it('covers every kind but ground and wire taps, by a model or by a "no model yet" marker', () => {
     expect(modelled.filter((kind) => NO_MODEL_NEEDED.has(kind))).toEqual([]);
-    expect(modelled.sort()).toEqual(['battery', 'capacitor', 'esp32', 'knob', 'motor', 'transistor']);
+    expect(modelled.sort()).toEqual(['battery', 'capacitor', 'driver', 'esp32', 'knob', 'motor', 'transistor']);
   });
 
   for (const kind of modelled) {

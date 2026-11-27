@@ -15,6 +15,15 @@ type Loose = Record<string, unknown>;
 const isObject = (value: unknown): value is Loose => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isKind = (value: unknown): value is PartKind => typeof value === 'string' && Object.hasOwn(CATALOG, value);
 
+/** The most bends a wire keeps. */
+const MOST_BENDS = 64;
+
+/** A wire's bends, if every one is a finite board point: otherwise none, and it takes its clean route. */
+function readPath(values: readonly unknown[]): { x: number; y: number }[] | undefined {
+  const points = values.slice(0, MOST_BENDS).map((v) => (isObject(v) && typeof v.x === 'number' && typeof v.y === 'number' && Number.isFinite(v.x) && Number.isFinite(v.y) ? { x: v.x, y: v.y } : undefined));
+  return points.every((p) => p !== undefined) ? points : undefined;
+}
+
 function readPart(value: unknown): PlacedPart | undefined {
   if (!isObject(value) || !isKind(value.kind)) return undefined;
   const { id, label, x, y, rotation, props } = value;
@@ -70,7 +79,13 @@ export function parseBoard(text: string | null): Board | undefined {
     const b = readPin(raw.b, parts);
     // Boards saved before wires had a length were all whole jumpers.
     const metres = typeof raw.metres === 'number' && raw.metres > 0 && Number.isFinite(raw.metres) ? raw.metres : JUMPER.lengthMetres;
-    if (a && b && !wires.some((w) => w.id === raw.id)) wires.push({ id: raw.id, label: raw.label, a, b, metres });
+    const bends = Array.isArray(raw.bends) ? readPath(raw.bends) : undefined;
+    // `path` is what the first build with bendable wires saved. It was made in 3D, so it belongs to the 3D drawing.
+    const saved3d: unknown = raw.bends3d ?? raw.path;
+    const bends3d = Array.isArray(saved3d) ? readPath(saved3d) : undefined;
+    if (a && b && !wires.some((w) => w.id === raw.id)) {
+      wires.push({ id: raw.id, label: raw.label, a, b, metres, ...(bends ? { bends } : {}), ...(bends3d ? { bends3d } : {}) });
+    }
   }
 
   // Ids must never repeat, whatever the saved counter says.

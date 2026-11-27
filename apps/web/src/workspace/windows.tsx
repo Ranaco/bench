@@ -1,7 +1,7 @@
 import { MODULES, type ModuleId } from '@bench/engine';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { BoardCanvas, type MenuTarget } from '../builder/BoardCanvas';
-import type { PlacedPart } from '../builder/board';
+import type { BendView, PlacedPart } from '../builder/board';
 import { CATALOG } from '../builder/catalog';
 import { CAPACITOR_VALUES, capacitorSpec } from '../kinds/capacitor/model';
 import { turnOf } from '../kinds/knob/model';
@@ -40,6 +40,8 @@ export function BoardWindow() {
   const { canvas, board, sim, selection, select, moveParts, connect, replace, ghost, meter, placeLead, guessFirst, guesses } = session;
   const [menu, setMenu] = useState<{ x: number; y: number; at: Point; target: MenuTarget } | undefined>(undefined);
   const view = useBoardView(canvas);
+  /** In 3D, the parts whose models stand on the table: their 2D symbols make way. */
+  const [standing, setStanding] = useState<ReadonlySet<string>>(() => new Set());
   const show = useShowWindow();
   const hasCode = useCode() !== undefined;
   const showCode = (what: CodeView) => {
@@ -68,6 +70,7 @@ export function BoardWindow() {
         }}
         onRotate={session.turnTo}
         onRaise={session.raise}
+        onBend={session.bendWire}
         onMenu={(target, x, y, at) => {
           setMenu({ target, x, y, at });
         }}
@@ -76,7 +79,8 @@ export function BoardWindow() {
         onLead={placeLead}
         hideReading={(key) => guessFirst && !guesses[key]}
         tilt={view.tilt}
-        canWire={view.tilt === undefined}
+        standing={standing}
+        trace={view.trace}
         over={
           view.tilt &&
           ((shown) =>
@@ -90,6 +94,15 @@ export function BoardWindow() {
                   hovered={shown.hovered}
                   held={shown.held}
                   lifter={shown.lifter}
+                  wires={shown.wires}
+                  selectedWires={shown.selectedWires}
+                  trace={shown.trace}
+                  light={view.light}
+                  pads={shown.pads}
+                  draft={shown.draft}
+                  onStanding={(ids) => {
+                    setStanding(new Set(ids));
+                  }}
                 />
               </Suspense>
             ))
@@ -109,7 +122,7 @@ export function BoardWindow() {
           x={menu.x}
           y={menu.y}
           label={menu.target.kind === 'board' ? 'Board' : 'Selection'}
-          entries={menuEntries(session, menu.target, menu.at, hasCode ? showCode : undefined)}
+          entries={menuEntries(session, menu.target, menu.at, hasCode ? showCode : undefined, view.tilt ? '3d' : '2d')}
           onClose={closeMenu}
         />
       )}
@@ -121,7 +134,14 @@ export function BoardWindow() {
  * What a right-click offers: on empty board, parts to add there; on parts and wires, what to do with the selection.
  * `showCode` opens the Code window, where there's code to edit.
  */
-function menuEntries(session: Session, target: MenuTarget, at: Point, showCode: ((what: CodeView) => void) | undefined): MenuEntry[] {
+function menuEntries(
+  session: Session,
+  target: MenuTarget,
+  at: Point,
+  showCode: ((what: CodeView) => void) | undefined,
+  /** Which drawing of the board the menu was opened on: a wire's bends are its own in each. */
+  seen: BendView,
+): MenuEntry[] {
   const { board, selection } = session;
   if (target.kind === 'board') {
     return [
@@ -170,6 +190,19 @@ function menuEntries(session: Session, target: MenuTarget, at: Point, showCode: 
         ? `${single.label} · ${CATALOG[single.kind].name}`
         : `${single?.label ?? ''} · Jumper wire`;
   const entries: MenuEntry[] = [{ heading }];
+  // A wire you've bent in this view: back to the clean route Bench finds for it here.
+  const bent = target.kind === 'wire' ? board.wires.find((w) => w.id === target.id && (seen === '3d' ? w.bends3d : w.bends) !== undefined) : undefined;
+  if (bent) {
+    entries.push(
+      {
+        label: 'Tidy route',
+        onSelect: () => {
+          session.bendWire(bent.id, undefined, seen);
+        },
+      },
+      'separator',
+    );
+  }
   const only = parts.length === 1 && selection.wires.length === 0 ? parts[0] : undefined;
   if (only?.kind === 'switch') {
     entries.push({
