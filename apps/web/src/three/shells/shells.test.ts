@@ -5,16 +5,11 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import motor from './adafruit/motor-tt.glb?inline';
-import header from './kicad/pinheader-1x08.glb?inline';
-import resistor from './kicad/resistor-axial.glb?inline';
+import manifest from './manifest.json';
+import { bytesOf, SHELL_FILES } from './forTests';
 import { parseShell, shellBox } from './load';
 
-/** A file imported `?inline` is a data: address; these are its bytes. */
-function bytesOf(inline: string): ArrayBuffer {
-  const binary = atob(inline.slice(inline.indexOf(',') + 1));
-  return Uint8Array.from(binary, (c) => c.charCodeAt(0)).buffer;
-}
+const { 'button-6mm': button, 'led-5mm': led, 'motor-tt': motor, 'pinheader-1x08': header, 'resistor-axial': resistor } = SHELL_FILES;
 
 const sizeOf = (box: THREE.Box3) => box.getSize(new THREE.Vector3());
 
@@ -63,8 +58,41 @@ describe('Reused outsides', () => {
     expect(pins.max.z).toBeCloseTo(7 * 2.54 + 0.32, 2);
   });
 
+  it('KiCad’s 5 mm LED: the lens and each lead a piece of its own, the cathode at the origin, standing 3 mm up', async () => {
+    const shell = await parseShell(bytesOf(led));
+    expect(Object.keys(shell).sort()).toEqual(['anode', 'cathode', 'lens']);
+    const lens = shellBox(shell, ['lens']);
+    expect(lens.min.y).toBeCloseTo(3, 2);
+    expect(lens.max.y).toBeCloseTo(11.6, 2);
+    const cathode = shellBox(shell, ['cathode']);
+    const anode = shellBox(shell, ['anode']);
+    expect(cathode.min.x).toBeCloseTo(-0.2, 2);
+    expect(cathode.max.x).toBeCloseTo(0.2, 2);
+    expect(anode.min.x).toBeCloseTo(2.54 - 0.2, 2);
+    expect(anode.max.x).toBeCloseTo(2.54 + 0.2, 2);
+    expect(cathode.min.y).toBeCloseTo(-2.5, 2);
+  });
+
+  it('KiCad’s 6 mm push button: body, cover and cap each a piece of its own, and none of its legs', async () => {
+    const shell = await parseShell(bytesOf(button));
+    expect(Object.keys(shell).sort()).toEqual(['body', 'cap', 'cover']);
+    const cap = shellBox(shell, ['cap']);
+    expect(sizeOf(cap).x).toBeCloseTo(3.5, 2);
+    expect(cap.max.y).toBeCloseTo(4.3, 2);
+    // Nothing of it goes below the board, or past the body's sides: the legs were left out.
+    const all = shellBox(shell);
+    expect(all.min.y).toBeCloseTo(0, 2);
+    expect(sizeOf(all).x).toBeCloseTo(6, 2);
+    expect(sizeOf(all).z).toBeCloseTo(6, 2);
+    expect(manifest.find((one) => one.id === 'button-6mm')?.changes).toContain('Left out: its four legs');
+  });
+
+  it('are all here: every shell in the manifest is one of these, and the other way round', () => {
+    expect(Object.keys(SHELL_FILES).sort()).toEqual(manifest.map((shell) => shell.id).sort());
+  });
+
   it('every piece has normals and whole triangles', async () => {
-    for (const file of [resistor, motor, header]) {
+    for (const file of Object.values(SHELL_FILES)) {
       for (const geometry of Object.values(await parseShell(bytesOf(file)))) {
         expect(geometry.getAttribute('normal').count).toBe(geometry.getAttribute('position').count);
         expect((geometry.getIndex()?.count ?? 1) % 3).toBe(0);

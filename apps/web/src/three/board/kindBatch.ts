@@ -13,8 +13,12 @@ import * as THREE from 'three';
  *
  * A copy can only be of the same shape. A part one of whose pieces has a shape of its own just now (a knob's model
  * redraws two arcs inside it as it turns) isn't drawn here while that piece shows: `show` says so, and the part is
- * drawn from its own model instead. A *finish* that differed from part to part couldn't be told apart this way: no
- * model has one yet (see docs/3d.md §9).
+ * drawn from its own model instead.
+ *
+ * A copy does take its own part's *colour*: each piece's copies are drawn in the colour that part's model has that
+ * piece in just now, so an LED that's lit (its light is a piece, coloured by how bright it is) rests with the dark
+ * ones. Nothing else of a finish is followed: a model that changed how rough or see-through a piece was would have
+ * to be drawn on its own.
  */
 
 /** How many parts a batch has room for to begin with; it doubles when it's full. */
@@ -55,6 +59,24 @@ function shapeOf(geometry: THREE.BufferGeometry): Shape {
 
 const sameShape = (a: Shape, b: Shape) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) < 1e-4);
 
+/** The colour of a piece that has one finish with a colour of its own (every piece but one with a finish per face). */
+function colourOf(mesh: THREE.Mesh): THREE.Color | undefined {
+  const finish = mesh.material;
+  if (Array.isArray(finish)) return undefined;
+  const colour: unknown = (finish as { color?: unknown }).color;
+  return colour instanceof THREE.Color ? colour : undefined;
+}
+
+const WHITE = new THREE.Color(1, 1, 1);
+
+/**
+ * Whether a piece is light, not a thing: its finish adds its colour to what's behind it (an LED's glow). Light casts
+ * no shadow, and none falls on it.
+ */
+export function isLight(material: THREE.Material | THREE.Material[]): boolean {
+  return !Array.isArray(material) && material.blending === THREE.AdditiveBlending;
+}
+
 /** Whether an object is drawn: neither it nor anything it's inside is hidden. */
 function shown(object: THREE.Object3D): boolean {
   for (let at: THREE.Object3D | null = object; at !== null; at = at.parent) if (!at.visible) return false;
@@ -68,6 +90,8 @@ export class KindBatch {
   private copies: THREE.InstancedMesh[];
   /** The shape of each piece, as copied. */
   private readonly shapes: Shape[];
+  /** Whether each piece's copies take their own part's colour. */
+  private readonly coloured: boolean[];
   private room = ROOM;
   /** Places handed out so far, and those handed back since. */
   private places = 0;
@@ -83,30 +107,39 @@ export class KindBatch {
     model: readonly THREE.Mesh[],
   ) {
     this.pieces = model.length;
-    const finishes = new Map<THREE.Material, THREE.Material>();
-    const finish = (material: THREE.Material) => {
+    // A finish is copied once however many pieces share it: once as it is, and once white, for the pieces whose
+    // copies are each drawn in their own part's colour (the colour a copy is given multiplies its finish's).
+    const asTheyAre = new Map<THREE.Material, THREE.Material>();
+    const white = new Map<THREE.Material, THREE.Material>();
+    const finish = (material: THREE.Material, coloured: boolean) => {
+      const finishes = coloured ? white : asTheyAre;
       let copy = finishes.get(material);
       if (!copy) {
         copy = material.clone();
         if (copy instanceof THREE.MeshStandardMaterial) copy.emissiveIntensity = 0;
+        if (coloured) (copy as THREE.Material & { color: THREE.Color }).color.copy(WHITE);
         finishes.set(material, copy);
         this.owned.push(copy);
       }
       return copy;
     };
     this.shapes = model.map((mesh) => shapeOf(mesh.geometry));
-    this.copies = model.map((mesh) => {
+    this.coloured = model.map((mesh) => colourOf(mesh) !== undefined);
+    this.copies = model.map((mesh, i) => {
       const geometry = mesh.geometry.clone();
       this.owned.push(geometry);
-      return this.mesh(geometry, Array.isArray(mesh.material) ? mesh.material.map(finish) : finish(mesh.material), this.room);
+      const material = Array.isArray(mesh.material) ? mesh.material.map((one) => finish(one, false)) : finish(mesh.material, this.coloured[i]);
+      return this.mesh(geometry, material, this.room, this.coloured[i]);
     });
   }
 
-  private mesh(geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[], room: number): THREE.InstancedMesh {
+  private mesh(geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[], room: number, coloured: boolean): THREE.InstancedMesh {
     const copies = new THREE.InstancedMesh(geometry, material, room);
     copies.count = 0;
-    copies.castShadow = true;
-    copies.receiveShadow = true;
+    // A colour for each copy, from the start: three makes the list on the first colour set.
+    if (coloured) copies.setColorAt(0, WHITE);
+    copies.castShadow = !isLight(material);
+    copies.receiveShadow = !isLight(material);
     // Its copies are all over the board: there's no one place to judge it out of sight from.
     copies.frustumCulled = false;
     this.layer.add(copies);
@@ -139,8 +172,9 @@ export class KindBatch {
   }
 
   /**
-   * Draws a part in its place: each piece where its own model has it now (a hidden piece, nowhere). False, and nothing
-   * drawn there, if a piece of it that shows isn't the shape the copies are of: the part has to be drawn on its own.
+   * Draws a part in its place: each piece where its own model has it now (a hidden piece, nowhere), in the colour its
+   * own model has it in. False, and nothing drawn there, if a piece of it that shows isn't the shape the copies are
+   * of: the part has to be drawn on its own.
    */
   show(place: number, model: readonly THREE.Mesh[]): boolean {
     const showing = model.map(shown);
@@ -151,6 +185,11 @@ export class KindBatch {
     for (const [i, copies] of this.copies.entries()) {
       copies.setMatrixAt(place, showing[i] ? model[i].matrixWorld : NOTHING);
       copies.instanceMatrix.needsUpdate = true;
+      const colour = this.coloured[i] ? colourOf(model[i]) : undefined;
+      if (colour && copies.instanceColor) {
+        copies.setColorAt(place, colour);
+        copies.instanceColor.needsUpdate = true;
+      }
     }
     return true;
   }
@@ -165,11 +204,15 @@ export class KindBatch {
 
   private grow(): void {
     this.room *= 2;
-    this.copies = this.copies.map((old) => {
-      const bigger = this.mesh(old.geometry, old.material, this.room);
+    this.copies = this.copies.map((old, i) => {
+      const bigger = this.mesh(old.geometry, old.material, this.room, this.coloured[i]);
       bigger.instanceMatrix.array.set(old.instanceMatrix.array);
       bigger.count = old.count;
       bigger.instanceMatrix.needsUpdate = true;
+      if (old.instanceColor && bigger.instanceColor) {
+        bigger.instanceColor.array.set(old.instanceColor.array);
+        bigger.instanceColor.needsUpdate = true;
+      }
       this.layer.remove(old);
       old.dispose();
       return bigger;

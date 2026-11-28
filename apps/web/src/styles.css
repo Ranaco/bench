@@ -391,6 +391,19 @@ input {
   opacity: 0.4;
 }
 
+/* The light that fills an LED's symbol goes with the symbol: in 3D its model lights up instead. */
+.board .symbol-light {
+  transition: opacity 300ms ease;
+}
+
+.board .symbol-light.modelled {
+  opacity: 0;
+}
+
+.board .symbol-light.traced {
+  opacity: 0.4;
+}
+
 /* In 3D the wires are 3D jumpers: the flat ones on the table go, or show faintly with the 2D trace on. */
 .board.wires-3d .wire-line,
 .board.wires-3d .flow {

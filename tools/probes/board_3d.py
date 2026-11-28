@@ -28,6 +28,15 @@ from common import inspector_text, open_project, read_project
 sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 URL = sys.argv[1]
 BOARD, PROGRAMS = read_project(sys.argv[2])
+# A ground symbol beside the board's parts, in the probe's own copy: the one kind of part that never gets a model, so
+# its pin is always on the table, whatever else has one by now.
+FLAT = "probe_ground"
+BOARD["parts"].append({
+    "id": FLAT, "kind": "ground", "label": "GND9",
+    "x": round((min(p["x"] for p in BOARD["parts"]) - 120) / 20) * 20,
+    "y": round(sum(p["y"] for p in BOARD["parts"]) / len(BOARD["parts"]) / 20) * 20,
+    "rotation": 0, "props": {},
+})
 SHOTS = pathlib.Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
 FIREFOX = "firefox" in sys.argv[3:]
 if SHOTS:
@@ -400,7 +409,7 @@ with sync_playwright() as pw:
 
     chip = next((h["id"] for h in hits if part_now(h["id"])["kind"] == "esp32"), None)
     driver = next((h["id"] for h in hits if part_now(h["id"])["kind"] == "driver"), None)
-    pack = next((h["id"] for h in hits if part_now(h["id"])["kind"] == "battery" and part_now(h["id"])["props"].get("supply") != "9v"), None)
+    pack = FLAT if any(h["id"] == FLAT for h in hits) else None
     if chip and driver:
         chip_pads = pads_round(chip, 120, 3)
         driver_pads = pads_round(driver, 36, 2)
@@ -455,7 +464,7 @@ with sync_playwright() as pw:
 
         # To and from a part with no model: its pins are still on the table.
         if pack:
-            spots = page.evaluate("""(id) => Object.fromEntries(['plus', 'minus'].map((pin) => {
+            spots = page.evaluate("""(id) => Object.fromEntries(['pin'].map((pin) => {
               const r = document.querySelector(`.pin-group[data-pin="${id}.${pin}"] .pin`).getBoundingClientRect();
               return [pin, [r.x + r.width / 2, r.y + r.height / 2]];
             }))""", pack)
@@ -465,22 +474,22 @@ with sync_playwright() as pw:
                 page.mouse.move(*chip_pads[e])
                 page.mouse.down()
                 page.mouse.move(chip_pads[e][0] - 15, chip_pads[e][1] + 15)
-                page.mouse.move(*spots["plus"])
+                page.mouse.move(*spots["pin"])
                 page.wait_for_timeout(120)
                 page.mouse.up()
                 page.wait_for_timeout(500)
-                check("a model's pin wires to a pin on the table of a part with no model", len(wires_now()) == total + 1 and joins(wires_now()[-1], e, f"{pack}.plus"))
-            # From the pack's + pin, where a wire already ends: the pin comes before the wire lying on it.
+                check("a model's pin wires to a pin on the table of a part with no model", len(wires_now()) == total + 1 and joins(wires_now()[-1], e, f"{pack}.pin"))
+            # From the ground's pin, where a wire already ends: the pin comes before the wire lying on it.
             f = f"{chip}.gpio33"
             if f in chip_pads:
-                page.mouse.move(*spots["plus"])
+                page.mouse.move(*spots["pin"])
                 page.mouse.down()
-                page.mouse.move(spots["plus"][0] + 15, spots["plus"][1] - 15)
+                page.mouse.move(spots["pin"][0] + 15, spots["pin"][1] - 15)
                 page.mouse.move(*chip_pads[f])
                 page.wait_for_timeout(120)
                 page.mouse.up()
                 page.wait_for_timeout(500)
-                check("…and the other way, from the table to a model's pin", joins(wires_now()[-1], f, f"{pack}.plus"), json.dumps(wires_now()[-1]))
+                check("…and the other way, from the table to a model's pin", joins(wires_now()[-1], f, f"{pack}.pin"), json.dumps(wires_now()[-1]))
         shot(page, "9e-wired")
 
     # The light: L opens its dial; dragging the sun moves it, and the shadows with it.

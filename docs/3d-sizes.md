@@ -88,7 +88,8 @@ Drawing P040040 rev C, 10/30/07, https://configured-product-images.s3.amazonaws.
 | Terminals: pitch / below the body / wide / thick | 2.50 / 4.70 / 0.60 / 0.50 |
 
 General tolerance X.X = ±0.4, X.XX = ±0.25. "CONTACT MATERIAL: Copper Alloy W/Silver Plating", "CIRCUIT: SPDT",
-"TIMING: NON SHORTING", pin 2 is common. Housing and actuator materials: not published.
+"TIMING: NON SHORTING", pin 2 is common ("2 Com"). The drawing shows the actuator over terminal 1's side, and its
+circuit diagram with 2 joined to 1. Housing material: not published; the actuator is "BLACK ACTUATOR".
 
 ## Push button: E-Switch TL1105
 Series datasheet (2.28.2018), https://configured-product-images.s3.amazonaws.com/Datasheets/TL1105.pdf, and
@@ -101,9 +102,13 @@ drawing P010003 rev E (TL1105BF160Q).
 | Actuator, across | ø3.50 |
 | Actuator top above the seating plane | 4.3 (plain), 5.0 (A), 9.5 (B), 7.0 (F)… |
 | Terminals: below the seating plane / wide / thick | 3.50 / 0.70 / 0.30 |
-| Terminal span / board layout | 6.50 / 6.50 × 4.50, ø1.00 holes |
+| Terminal span / board layout | 6.50 ± 0.2 TYP. at the feet / 6.50 × 4.50, ø1.00 holes |
+| Across the legs where they bow out | 7.90 ± 0.3 (below the body; “1.80 TYP.” beside it, read as how far below) |
 | Travel | 0.25 +0.20/−0.10 |
 
+Actuator ("L" dimension): "(None) = 4.3mm", A = 5.0 mm, B = 9.5 mm… (How to order). Its schematic joins terminals
+1 and 2 (6.50 apart) and terminals 3 and 4; the switch is between the two pairs. KiCad's SW_PUSH_6mm_H4.3mm fits the
+body, cover and cap; its legs bow out to 7.17 mm, above the board, so Bench builds the legs.
 "Housing: Nylon or PBT", "Actuator: Nylon, Acetal or PBT", "Cover: Polyester", "Contacts: Gold or silver plated",
 "Terminals: Silver plated brass", "Reliable dome contact technology" (the dome's metal: not published). The pins
 6.50 apart are joined inside.
@@ -170,7 +175,14 @@ BO1, VMOT, GND.
 ## USB Micro-B plug
 "Universal Serial Bus Micro-USB Cables and Connectors Specification, Revision 1.01" (usb.org): plug shell 6.85 wide
 × 1.8 high (figure 4-7); plug tip at least 5.4 beyond the overmould (figure 4-8); overmould at most 10.6 wide ×
-8.5 thick (figure 4-5).
+8.5 thick (figure 4-5). A USB cable's power wires are red (VBUS) and black (ground): USB 2.0 specification, table 6-1.
+Adafruit's model of a Micro-B cable (CAD Parts 592) is one solid 10.8 wide at its overmould: not reused.
+
+## Reused models that were measured and turned down
+Recorded with their reasons in `tools/models/sources.json` (`rejected`). Adafruit 1321 (9 V battery): terminals 14.4
+apart. Adafruit 770 (2 × AA holder): a closed box with a switch, 68 × 49 × 19. Adafruit 830 (4 × AA holder): the
+same, 64.6 × 70 × 22.3. Adafruit 1143 (micro servo): body 22.6 × 12.0, but 31.3 across its tabs (the SG90: 32.3 and
+32.2). Adafruit 592 (Micro-B cable): above.
 
 ## The heat map's colours: "inferno"
 By Nathaniel J. Smith and Stéfan van der Walt (https://bids.github.io/colormap/). `colormaps.py` in BIDS/colormap:

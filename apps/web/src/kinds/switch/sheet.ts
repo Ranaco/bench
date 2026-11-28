@@ -1,12 +1,13 @@
 import { SLIDE_SWITCH, type SwitchSpec } from '@bench/engine';
 import { field, type SpecSheet } from '../sheet';
 
-function switchSheet(spec: SwitchSpec, model: string, description: string, document: string): SpecSheet {
+function switchSheet(spec: SwitchSpec, model: string, description: string, document: string, in3d?: string): SpecSheet {
   return {
     maker: 'E-Switch',
     model,
     description,
     document,
+    ...(in3d === undefined ? {} : { in3d }),
     sections: [
       {
         title: 'Contacts',
@@ -28,4 +29,10 @@ function switchSheet(spec: SwitchSpec, model: string, description: string, docum
 
 export { switchSheet };
 
-export const SLIDE_SWITCH_SHEET = switchSheet(SLIDE_SWITCH, 'EG1218', 'SPDT slide switch, non-shorting', 'Drawing P040040 rev C, 10/30/07');
+export const SLIDE_SWITCH_SHEET = switchSheet(
+  SLIDE_SWITCH,
+  'EG1218',
+  'SPDT slide switch, non-shorting',
+  'Drawing P040040 rev C, 10/30/07',
+  'In 3D it’s built by Bench from this drawing’s own sizes: 11.6 × 4.0 × 5.4 mm, three terminals 2.5 mm apart, a slider that travels 2.5 mm. Its colours are stand-ins: the drawing names only a black slider.',
+);

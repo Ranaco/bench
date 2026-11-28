@@ -179,6 +179,241 @@
           ]
         }
       ]
+    },
+    {
+      "id": "led-5mm",
+      "library": "kicad",
+      "path": "LED_THT.3dshapes/LED_D5.0mm.step",
+      "file": "sources/kicad/LED_D5.0mm.step",
+      "sha256": "7cc5086e6ee1fb4853d1fb74675a61a436c8811204094823b31f04ce788e5d40",
+      "tessellation": {
+        "linear": 0.03,
+        "angular": 0.35
+      },
+      "up": "z",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "pieces": [
+        {
+          "id": "lens",
+          "select": [
+            {
+              "faceColour": [
+                0.448,
+                0.01,
+                0.004
+              ]
+            }
+          ]
+        },
+        {
+          "id": "cathode",
+          "select": [
+            {
+              "faceColour": [
+                0.645,
+                0.638,
+                0.572
+              ],
+              "inside": {
+                "min": [
+                  -0.3,
+                  -0.3,
+                  -3
+                ],
+                "max": [
+                  0.3,
+                  0.3,
+                  3
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "anode",
+          "select": [
+            {
+              "faceColour": [
+                0.645,
+                0.638,
+                0.572
+              ],
+              "inside": {
+                "min": [
+                  2.24,
+                  -0.3,
+                  -3
+                ],
+                "max": [
+                  2.84,
+                  0.3,
+                  3
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "button-6mm",
+      "library": "kicad",
+      "path": "Button_Switch_THT.3dshapes/SW_PUSH_6mm_H4.3mm.step",
+      "file": "sources/kicad/SW_PUSH_6mm_H4.3mm.step",
+      "sha256": "c3579f109e5a65792c6accbe6d17dab1bf0a32c1c6612aed55ab5a0706cca130",
+      "tessellation": {
+        "linear": 0.03,
+        "angular": 0.35
+      },
+      "up": "z",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "pieces": [
+        {
+          "id": "cap",
+          "select": [
+            {
+              "faceColour": [
+                0.019,
+                0.018,
+                0.018
+              ],
+              "inside": {
+                "min": [
+                  1.3,
+                  -4.1,
+                  3.55
+                ],
+                "max": [
+                  5.0,
+                  -0.4,
+                  4.35
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "body",
+          "select": [
+            {
+              "faceColour": [
+                0.019,
+                0.018,
+                0.018
+              ]
+            }
+          ]
+        },
+        {
+          "id": "cover",
+          "select": [
+            {
+              "faceColour": [
+                0.645,
+                0.638,
+                0.572
+              ],
+              "inside": {
+                "min": [
+                  0,
+                  -5.4,
+                  3.4
+                ],
+                "max": [
+                  6.3,
+                  0.9,
+                  3.7
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "leaveOut": [
+        {
+          "faceColour": [
+            0.645,
+            0.638,
+            0.572
+          ],
+          "inside": {
+            "min": [
+              -0.6,
+              -5.0,
+              -3.6
+            ],
+            "max": [
+              6.9,
+              0.5,
+              1.6
+            ]
+          }
+        }
+      ],
+      "leftOut": "its four legs, which bow out to 7.17 mm across above the board; E-Switch's TL1105 drawing prints 7.90 ± 0.3 mm, below it. Bench builds the legs to the drawing"
+    },
+    {
+      "id": "diode-do41",
+      "library": "kicad",
+      "path": "Diode_THT.3dshapes/D_DO-41_SOD81_P10.16mm_Horizontal.step",
+      "file": "sources/kicad/D_DO-41_SOD81_P10.16mm_Horizontal.step",
+      "sha256": "c3e23d4b276811b74eecb329bd4480209ad3dbc8cf6e6e3f2a5b542c5ca343c1",
+      "tessellation": {
+        "linear": 0.03,
+        "angular": 0.35
+      },
+      "up": "z",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "pieces": [
+        {
+          "id": "band",
+          "select": [
+            {
+              "faceColour": [
+                0.778,
+                0.77,
+                0.626
+              ]
+            }
+          ]
+        },
+        {
+          "id": "body",
+          "select": [
+            {
+              "faceColour": [
+                0.019,
+                0.018,
+                0.018
+              ]
+            }
+          ]
+        },
+        {
+          "id": "leads",
+          "select": [
+            {
+              "faceColour": [
+                0.645,
+                0.638,
+                0.572
+              ]
+            }
+          ]
+        }
+      ]
     }
   ],
   "rejected": [
@@ -186,6 +421,26 @@
       "library": "adafruit",
       "path": "1321 Battery 9V/1321 Battery 9V.step",
       "why": "Its terminals are 14.4 mm apart, centre to centre; Energizer's 522 datasheet prints 12.45 to 12.95 mm. A reused outside has to fit the datasheet (docs/3d.md), so Bench builds the 9 V battery itself."
+    },
+    {
+      "library": "adafruit",
+      "path": "770 2xAA battery holder/770 2xAA battery holder.step",
+      "why": "A closed box with an on/off switch, 68 x 49 x 19 mm. Lying flat it is 49 mm across, and the battery's symbol has room for 47.7 mm at Bench's scale (its 66-unit box and a grid square each side, at 0.45 mm a unit); Bench's packs have no switch, and a closed box shows none of the cells. Bench draws the cells itself, to Energizer's E91 datasheet, in a plain open holder."
+    },
+    {
+      "library": "adafruit",
+      "path": "830 Battery Holder/830 Battery Holder 4xAA.step",
+      "why": "A closed box with an on/off switch, 64.6 x 70 x 22.3 mm: 64.6 mm across where there is room for 47.7 mm, for the same reasons as the 2 x AA one. Bench draws four E91 cells two on two."
+    },
+    {
+      "library": "adafruit",
+      "path": "1143 Micro Servo - High Torque Metal Gear/1143 Micro Servo High Torque Metal Gear.step",
+      "why": "A different servo from Bench's (a metal-gear one): 31.3 mm across its mounting tabs, where the SG90's two sheets print 32.3 and 32.2 mm. Its body (22.6 x 12.0 mm) would have fitted. Bench builds the SG90 itself, to the sizes on TowerPro's page."
+    },
+    {
+      "library": "adafruit",
+      "path": "592 microUSB B Connector Cable/592 microUSB B Connector Cable.step",
+      "why": "One solid, 10.8 mm wide at its moulding, where the Micro-USB specification (figure 4-5) allows 10.6 mm at most. Bench builds the plug itself, to the specification."
     }
   ]
 }

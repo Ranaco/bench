@@ -11,7 +11,7 @@ import type { Model3d } from '../core/model';
 import { reducedMotion } from '../stage/tween';
 import { studioEnvironment } from '../stage/studio';
 import type { Kind3d } from './kind3d';
-import { KindBatch, piecesOf } from './kindBatch';
+import { isLight, KindBatch, piecesOf } from './kindBatch';
 import { pinDirectionsInWorld, pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, type Pose3d, type Stem } from './place';
 import { KIND3D, NO_MODEL_NEEDED } from './registry';
 import { UNITS_PER_MM } from './scale';
@@ -85,7 +85,7 @@ interface Entry {
    * Where it's drawn while it's just standing there: with every other resting part of its kind, in one go
    * (kindBatch.ts). Undefined for a marker, or a model that can't be drawn that way.
    */
-  readonly batch?: { readonly of: KindBatch; readonly place: number; readonly pieces: readonly THREE.Mesh[] };
+  readonly batch?: { readonly of: KindBatch; readonly key: string; readonly place: number; readonly pieces: readonly THREE.Mesh[] };
   /** True while it's drawn there, and its own model isn't in the scene. */
   resting: boolean;
 }
@@ -436,12 +436,16 @@ export class BoardScene {
   live(snapshot: BoardSnapshot): boolean {
     this.readings = snapshot;
     let changed = false;
+    let moved = false;
     for (const entry of this.entries.values()) {
-      if (!entry.model || !entry.kind?.update?.(entry.model, entry.part, snapshot.parts[entry.part.id])) continue;
+      const change = entry.model ? entry.kind?.update?.(entry.model, entry.part, snapshot.parts[entry.part.id]) : false;
+      if (!change) continue;
       changed = true;
+      // A change of light alone moves no shadow.
+      if (change !== 'look') moved = true;
       this.redrawResting(entry);
     }
-    if (changed) this.shadowsStale = true;
+    if (moved) this.shadowsStale = true;
     return this.flow() || changed;
   }
 
@@ -692,8 +696,9 @@ export class BoardScene {
     const top = new THREE.Box3().setFromObject(placement.group).max.y;
     placement.group.traverse((object) => {
       if (object instanceof THREE.Mesh) {
-        object.castShadow = true;
-        object.receiveShadow = true;
+        const solid = !isLight((object as THREE.Mesh).material);
+        object.castShadow = solid;
+        object.receiveShadow = solid;
       }
     });
     const pose = { ...poseOf(part), lift: raisedBy(part) };
@@ -734,7 +739,7 @@ export class BoardScene {
       of = new KindBatch(this.batchLayer, pieces);
       this.batches.set(key, of);
     }
-    return of.pieces === pieces.length ? { of, place: of.take(), pieces } : undefined;
+    return of.pieces === pieces.length ? { of, key, place: of.take(), pieces } : undefined;
   }
 
   /** A resting part's pieces have moved (its shaft turned, it was put somewhere else): drawn again where they are now. */
@@ -870,7 +875,14 @@ export class BoardScene {
 
   private drop(entry: Entry): void {
     this.scene.remove(entry.group);
-    entry.batch?.of.give(entry.batch.place);
+    if (entry.batch) {
+      entry.batch.of.give(entry.batch.place);
+      // The last of its kind to go (the only 330 Ω resistor, set to another value): nothing's left to draw together.
+      if (entry.batch.of.parts === 0) {
+        entry.batch.of.dispose();
+        this.batches.delete(entry.batch.key);
+      }
+    }
     this.shadowsStale = true;
     this.wiresStale = true;
     if (entry.model) {

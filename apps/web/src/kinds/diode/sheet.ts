@@ -10,6 +10,7 @@ export const DIODE_SHEET: SpecSheet = {
   model: '1N4007',
   description: 'General purpose plastic rectifier, 1 A, DO-41. Its datasheet lists freewheeling diodes among its uses.',
   document: 'Datasheet 88503, revision 29-Apr-2020; SPICE model www.vishay.com/docs/89789/1n4007.txt',
+  in3d: 'In 3D it’s KiCad’s model of a DO-41 diode (D_DO-41_SOD81; CC-BY-SA 4.0, Credits in Settings), which is the most this datasheet allows: 5.2 mm long, 2.7 mm across. Its leads are bent and cut as fitted to a board; the band marks the cathode.',
   sections: [
     {
       title: 'Model',

@@ -11,6 +11,7 @@ export const SERVO_SHEET: SpecSheet = {
   description: 'The blue 9 g micro servo: a small motor, gears and a position sensor, turning its arm to where its pulses say.',
   document:
     'towerpro.com.tw/product/sg90-7; the one-page “SG90 9 g Micro Servo” sheet (pulse widths, travel, dead band); FEETECH FS90 datasheet (current)',
+  in3d: 'In 3D it’s built by Bench to the six sizes on TowerPro’s page: 22.7 × 12.2 mm, 32.3 mm across its tabs, 27 mm to the top of the case and 30.3 mm to the top of the shaft. The shape of its top, its arm and its blue aren’t published: drawn.',
   sections: [
     {
       title: 'Pulses',

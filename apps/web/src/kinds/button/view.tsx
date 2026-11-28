@@ -4,7 +4,13 @@ import { switchSheet } from '../switch/sheet';
 import { Cap } from './controls';
 import { amps, nameOnly, rating, volts, type KindView } from '../view';
 
-const SHEET = switchSheet(TACT_SWITCH, 'TL1105', '6 mm tact switch: the push button', 'Datasheet dated 2.28.2018');
+const SHEET = switchSheet(
+  TACT_SWITCH,
+  'TL1105',
+  '6 mm tact switch: the push button',
+  'Datasheet dated 2.28.2018',
+  'In 3D its body, cover and cap are KiCad’s model of a 6 mm tact switch 4.3 mm tall (SW_PUSH_6mm_H4.3mm; CC-BY-SA 4.0, Credits in Settings), which is the sizes this datasheet prints for the plain cap. Its legs are Bench’s own, to this datasheet’s drawing: KiCad’s bow out less than it prints. Its cap goes down the 0.25 mm the datasheet gives.',
+);
 
 export const buttonView: KindView = {
   Controls: ({ part, reading, holds, onHold }) => (

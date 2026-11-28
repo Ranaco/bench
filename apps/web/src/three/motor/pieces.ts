@@ -38,3 +38,44 @@ export const FAULHABER_INFO: Readonly<Record<FaulhaberPiece, PieceInfo>> = {
     source: `${SHEET}: as the + terminal.`,
   },
 };
+
+
+/** The TT gear motor's pieces: its gearbox and output shaft, the motor on the end of it, and its terminals. */
+export const TT_PIECES = ['gearbox', 'outputShaft', 'can', 'cap', 'tail', 'terminals'] as const;
+export type TtPiece = (typeof TT_PIECES)[number];
+
+const PAGE = 'Adafruit’s page for product 3777';
+const ADAFRUIT = 'Adafruit’s own model of it (Adafruit CAD Parts, “3777 TT Motor”), reused (MIT; see Credits in Settings)';
+
+export const TT_INFO: Readonly<Record<TtPiece, PieceInfo>> = {
+  gearbox: {
+    name: 'Gearbox',
+    does: 'A plastic case of gears between the motor and the output shaft. The motor turns 48 times for each turn of the shaft: 48 times slower, and that much stronger.',
+    source: `${ADAFRUIT}. ${PAGE}: “Gear Ratio: 1:48”, “plastic gearbox motors”, “Body Dimensions: 70 x 22 x 18mm”; its drawing prints 70.00 long, 22.44 high, 18.60 thick. The model is 70.6 mm long. Its yellow is the model’s. The gears inside aren’t drawn yet.`,
+  },
+  outputShaft: {
+    name: 'Output shaft',
+    does: 'What turns, slowly and strongly: it comes out of both sides of the gearbox, and a wheel pushes onto either end. Here it turns as fast as it really would: about four turns a second on 6 V with nothing on it.',
+    source: `${ADAFRUIT}: 36.6 mm from end to end, as the drawing on ${PAGE} prints (8.70 + 18.60 + 9.30). “160mA @ 250 RPM no-load” at 6 V. Its colour is a stand-in.`,
+  },
+  can: {
+    name: 'Motor',
+    does: 'A small DC motor on the end of the gearbox: the part that actually spins, fast and weakly, when current goes through it.',
+    source: `${ADAFRUIT}. Nothing on ${PAGE} says what’s inside it; drawn in Bench’s steel finish.`,
+  },
+  cap: {
+    name: 'End cap',
+    does: 'Closes the back of the motor, and holds its two terminals and the brushes behind them.',
+    source: `${ADAFRUIT}. Its colour is a stand-in.`,
+  },
+  tail: {
+    name: 'Motor shaft, back end',
+    does: 'The end of the motor’s own shaft, sticking out of its back: it spins 48 times as fast as the output shaft.',
+    source: `${ADAFRUIT}.`,
+  },
+  terminals: {
+    name: 'Terminals',
+    does: 'The two tabs the motor is wired by. Current one way through them turns the shaft one way; swap the wires and it turns the other.',
+    source: `${ADAFRUIT}: 10 mm apart, middle to middle, on the end cap. A TT motor doesn’t mark which is which: Bench calls the upper one +.`,
+  },
+};

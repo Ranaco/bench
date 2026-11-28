@@ -28,8 +28,11 @@ const LIBRARIES: Readonly<Partial<Record<string, { readonly name: string; readon
 
 const ABOUT: Readonly<Partial<Record<string, { readonly name: string; readonly usedFor: string }>>> = {
   'pinheader-1x08': { name: '1 × 8 pin header, 2.54 mm', usedFor: 'The motor driver’s two strips of pins.' },
-  'resistor-axial': { name: 'Axial resistor (DIN0207)', usedFor: 'Not on the board yet: for the resistor’s model, to come.' },
-  'motor-tt': { name: 'TT gear motor', usedFor: 'Not on the board yet: for the TT motor’s model, to come.' },
+  'resistor-axial': { name: 'Axial resistor (DIN0207)', usedFor: 'The resistor’s body and leads. Its colour bands are Bench’s own.' },
+  'led-5mm': { name: '5 mm LED', usedFor: 'The LED’s lens and leads. Its light is Bench’s own.' },
+  'diode-do41': { name: 'DO-41 diode', usedFor: 'The diode, whole.' },
+  'button-6mm': { name: '6 mm push button', usedFor: 'The push button’s body, cover and cap. Its legs are Bench’s own, to E-Switch’s drawing.' },
+  'motor-tt': { name: 'TT gear motor', usedFor: 'The TT gear motor, whole: Adafruit’s own model of its product 3777.' },
 };
 
 export const CREDITS: readonly Credit[] = manifest.map((shell) => ({

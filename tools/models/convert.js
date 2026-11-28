@@ -7,8 +7,10 @@
  *   node convert.js battery-9v just that one
  *
  * For each shell: check the source file is the pinned one (sha256), turn it into triangles (occt-import-js), give
- * every triangle to one named piece (by which solid it's in and the colour of its face), turn it y-up, move its
- * origin, and write one mesh per piece. No colours or materials are written: Bench gives each piece one of its own
+ * every triangle to one named piece (by which solid it's in, the colour of its face, and where the face is), turn it
+ * y-up, move its origin, and write one mesh per piece. A shell may leave part of its file out (`leaveOut`, with
+ * `leftOut` saying what and why): a piece that doesn't fit the part's datasheet is built by Bench instead, and the
+ * credit says so. No colours or materials are written: Bench gives each piece one of its own
  * finishes. Sizes stay in millimetres, as every Bench model is built; the file's root is scaled to metres, so other
  * viewers show it the right size.
  */
@@ -28,10 +30,39 @@ const only = process.argv[2];
 const COLOUR_TOLERANCE = 0.01;
 const sameColour = (a, b) => (a === null || b === null ? a === b : a.every((v, i) => Math.abs(v - b[i]) <= COLOUR_TOLERANCE));
 
-/** Whether a face (of solid `solid`, coloured `colour` or null) is picked by a selector. */
-function picks(selector, solid, colour) {
+/** How far outside a selector's box a face may reach and still count as inside it, mm. */
+const BOX_TOLERANCE = 1e-3;
+
+/** The box round a face's triangles, in the file's own frame. */
+function boxOfFace(mesh, face) {
+  const position = mesh.attributes.position.array;
+  const index = mesh.index.array;
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (let t = face.first; t <= face.last; t++) {
+    for (let corner = 0; corner < 3; corner++) {
+      const v = index[t * 3 + corner] * 3;
+      for (let axis = 0; axis < 3; axis++) {
+        min[axis] = Math.min(min[axis], position[v + axis]);
+        max[axis] = Math.max(max[axis], position[v + axis]);
+      }
+    }
+  }
+  return { min, max };
+}
+
+/**
+ * Whether a face (of solid `solid`, coloured `colour` or null, with `box` round it) is picked by a selector: by its
+ * solid, by its colour, and by lying wholly inside a box given in the file's own frame (`inside`, millimetres), which
+ * tells apart two pieces of one colour in one solid (an LED's two leads).
+ */
+function picks(selector, solid, colour, box) {
   if (selector.solid !== undefined && selector.solid !== solid) return false;
   if ('faceColour' in selector && !sameColour(selector.faceColour, colour)) return false;
+  if (selector.inside) {
+    const { min, max } = selector.inside;
+    if (box.min.some((v, axis) => v < min[axis] - BOX_TOLERANCE) || box.max.some((v, axis) => v > max[axis] + BOX_TOLERANCE)) return false;
+  }
   return true;
 }
 
@@ -42,6 +73,10 @@ const TURN = {
 };
 
 const round = (n) => Math.round(n * 1000) / 1000;
+
+/** What Bench did to a file, for its credit. */
+const changesTo = (shell) =>
+  `Turned into triangles, turned y-up, origin moved, split into named pieces, colours dropped.${shell.leftOut ? ` Left out: ${shell.leftOut}.` : ''}`;
 
 function convert(shell, occt) {
   const bytes = readFileSync(join(HERE, shell.file));
@@ -68,7 +103,9 @@ function convert(shell, occt) {
     const normal = mesh.attributes.normal.array;
     const index = mesh.index.array;
     for (const face of mesh.brep_faces) {
-      const piece = shell.pieces.find((p) => p.select.some((selector) => picks(selector, solid, face.color)));
+      const box = boxOfFace(mesh, face);
+      if (shell.leaveOut?.some((selector) => picks(selector, solid, face.color, box))) continue;
+      const piece = shell.pieces.find((p) => p.select.some((selector) => picks(selector, solid, face.color, box)));
       if (!piece) {
         unclaimed += face.last - face.first + 1;
         continue;
@@ -104,7 +141,7 @@ function convert(shell, occt) {
     source: `${library.url}/blob/${library.commit}/${shell.path}`,
     licence: library.licence,
     units: 'millimetres in the vertex data; the root node scales to metres',
-    changes: 'Turned into triangles, turned y-up, origin moved, split into named pieces, colours dropped.',
+    changes: changesTo(shell),
   });
 
   const report = [];
@@ -164,7 +201,7 @@ for (const shell of shells) {
     sha256,
     licence: library.licence,
     copyright: library.copyright,
-    changes: 'Turned into triangles, turned y-up, origin moved, split into named pieces, colours dropped.',
+    changes: changesTo(shell),
     pieces: report.map((piece) => piece.id),
     size,
     triangles,

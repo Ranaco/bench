@@ -1365,7 +1365,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
             />
           ))}
 
-          <LiveOver sim={sim} parts={parts} hoverPin={wiring ? undefined : hoverPin} onReplace={props.onReplace} />
+          <LiveOver sim={sim} parts={parts} drawnAs={drawnAs} hoverPin={wiring ? undefined : hoverPin} onReplace={props.onReplace} />
 
           {pinsOf(parts.values()).map(({ ref, at }) => {
             const key = pinKey(ref);
@@ -1649,6 +1649,8 @@ function LiveUnder(props: { readonly sim: BoardSim; readonly parts: ReadonlyMap<
 function LiveOver(props: {
   readonly sim: BoardSim;
   readonly parts: ReadonlyMap<string, PlacedPart>;
+  /** How each part's symbol is drawn: the light filling an LED's symbol goes when its model stands for it. */
+  readonly drawnAs: (id: string) => Drawn;
   readonly hoverPin: PinRef | undefined;
   readonly onReplace: (id: string) => void;
 }) {
@@ -1668,7 +1670,7 @@ function LiveOver(props: {
         return (
           <g key={part.id}>
             {part.kind === 'led' && reading.written && !reading.burnt && (
-              <g transform={placeAt(part)} aria-hidden="true">
+              <g className={`symbol-light ${props.drawnAs(part.id)}`} transform={placeAt(part)} aria-hidden="true">
                 <LedLight brightness={ledGlow(reading.glowAmps ?? reading.amps)} />
               </g>
             )}

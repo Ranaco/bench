@@ -28,3 +28,38 @@ export const E522_INFO: Readonly<Record<E522Piece, PieceInfo>> = {
     source: `${SHEET}: "(−) the larger, petal-shaped snap". Its size isn’t printed: drawn, as a plain ring without the petals.`,
   },
 };
+
+/** An AA pack's pieces: the cells, the holder they lie in, the strips that join them, and its two terminals. */
+export const AA_PIECES = ['cells', 'holder', 'links', 'plusTerminal', 'minusTerminal'] as const;
+export type AaPiece = (typeof AA_PIECES)[number];
+
+const E91_SHEET = 'Energizer E91 datasheet (Form No. E91NA0426)';
+const DRAWN = 'Drawn: Bench’s packs name no holder, so this is a plain one and no maker’s.';
+
+export const AA_INFO: Readonly<Record<AaPiece, PieceInfo>> = {
+  cells: {
+    name: 'AA cells',
+    does: 'Each cell pushes 1.5 V when it’s new, out of the nub on one end (+) and back in at its flat end (−). They lie head to tail and are joined in a chain, so their pushes add up: two make 3 V, four make 6 V. A worn cell pushes less, and resists more inside.',
+    source: `${E91_SHEET}: 14.1 mm across (14.50 / 13.70) and 50 mm long with its nub (50.50 / 49.50); the nub at most 5.5 mm across and at least 1 mm high, and drawn as exactly that. Its other sheet says “Jacket: Plastic Label” and “Terminal: Flat Contact”. How far the label stops short of each end, and every colour, aren’t printed: drawn. What’s inside a cell isn’t drawn yet.`,
+  },
+  holder: {
+    name: 'Holder',
+    does: 'A tray that keeps the cells in line, each with its two ends pressed on the metal that joins it to the next.',
+    source: `${DRAWN} The two holders in Adafruit’s library are closed boxes with a switch, wider than there’s room for, so neither is reused.`,
+  },
+  links: {
+    name: 'Strips and springs',
+    does: 'Metal strips in the two end walls: each joins one cell’s flat end to the next cell’s nub, so the same current goes through every cell in turn. A spring at each flat end keeps its cell pressed home.',
+    source: DRAWN,
+  },
+  plusTerminal: {
+    name: 'Terminal +',
+    does: 'Joined to the nub of the first cell in the chain. Current leaves the pack here, and goes round the circuit back to the − terminal.',
+    source: DRAWN,
+  },
+  minusTerminal: {
+    name: 'Terminal −',
+    does: 'Joined, through a spring, to the flat end of the last cell in the chain: the current’s way back in.',
+    source: DRAWN,
+  },
+};

@@ -42,6 +42,14 @@ export const FINISHES = {
   lightPlastic: { color: '#b0a998', metalness: 0, roughness: 0.5, standIn: true, source: 'KiCad 3D colours, "light brown label"' },
   // The TT gear motor's case: the colour Adafruit's own model of it gives, kept inside the 30–240 range.
   yellowBody: { color: '#f0e23c', metalness: 0, roughness: 0.55, standIn: true, source: 'Adafruit’s model of its TT motor, the case’s colour' },
+  // An AA cell's label: no maker's colours, a plain grey light enough to tell the cells from their black holder.
+  greyLabel: { color: '#8a8d91', metalness: 0, roughness: 0.45, standIn: true, source: 'an illustration: a cell’s label, in no maker’s colours' },
+  // The SG90's case: it's "the blue servo", and no more is published of its colour than its picture.
+  blueBody: { color: '#2f62b0', metalness: 0, roughness: 0.4, standIn: true, source: 'an illustration: the SG90’s blue case, by eye from TowerPro’s picture' },
+  // A carbon film resistor's coat: the datasheet only says "tan color lacquer".
+  tanLacquer: { color: '#e1b57e', metalness: 0, roughness: 0.5, standIn: true, source: 'KiCad 3D colours, "light brown body"' },
+  // A red LED's tinted epoxy, unlit. KiCad's red is 179, 25, 13: its green and blue are raised to stay inside 30–240.
+  redEpoxy: { color: '#b31e1e', metalness: 0, roughness: 0.35, standIn: true, source: 'KiCad’s model of a 5 mm red LED, its colour' },
   rubber: { color: [0.023, 0.023, 0.023], metalness: 0, roughness: 0.7, standIn: true, source: `${DB} "Tire", for rubber` },
   carbon: { color: [0.02, 0.02, 0.02], metalness: 0, roughness: 1, standIn: true, source: `${DB} "Charcoal", for carbon` },
   paper: { color: '#cdbf9f', metalness: 0, roughness: 0.85, standIn: true, source: 'an illustration: no paper is measured' },

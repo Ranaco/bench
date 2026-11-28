@@ -3,7 +3,9 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CATALOG } from '../../builder/catalog';
 import type { KnobModel } from '../knob/buildKnob';
-import { KindBatch, piecesOf } from './kindBatch';
+import { buildLed } from '../led/buildLed';
+import { shellOf } from '../shells/forTests';
+import { isLight, KindBatch, piecesOf } from './kindBatch';
 import { KIND3D } from './registry';
 
 /** A model of two pieces, stood somewhere: a box, and a ball on a stalk that can be hidden. */
@@ -21,6 +23,11 @@ function toy(x: number) {
 }
 
 const copiesIn = (layer: THREE.Object3D) => layer.children.filter((child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh);
+const colourAt = (copies: THREE.InstancedMesh, place: number) => {
+  const colour = new THREE.Color();
+  copies.getColorAt(place, colour);
+  return colour.getHexString();
+};
 const placeOf = (copies: THREE.InstancedMesh, place: number) => {
   const matrix = new THREE.Matrix4();
   copies.getMatrixAt(place, matrix);
@@ -82,13 +89,18 @@ describe('the resting parts of one kind', () => {
     const layer = new THREE.Group();
     const a = toy(0);
     const batch = new KindBatch(layer, piecesOf(a.root) ?? []);
+    batch.show(batch.take(), piecesOf(a.root) ?? []);
     const [bodies] = copiesIn(layer);
     expect(bodies.geometry).not.toBe(a.body.geometry);
     expect(bodies.material).not.toBe(a.body.material);
-    expect((bodies.material as THREE.MeshStandardMaterial).color.getHexString()).toBe('335577');
+    // Its colour is the copy's own (the finish they share is white); everything else of the finish is copied.
+    expect(colourAt(bodies, 0)).toBe('335577');
+    expect((bodies.material as THREE.MeshStandardMaterial).color.getHexString()).toBe('ffffff');
+    expect((bodies.material as THREE.MeshStandardMaterial).roughness).toBe(a.body.material.roughness);
     expect((bodies.material as THREE.MeshStandardMaterial).emissiveIntensity).toBe(0);
-    // The model's own still glows as it did.
+    // The model's own still glows as it did, in the colour it had.
     expect(a.body.material.emissiveIntensity).toBe(0.14);
+    expect(a.body.material.color.getHexString()).toBe('335577');
     batch.dispose();
   });
 
@@ -148,6 +160,85 @@ describe('the resting parts of one kind', () => {
     batch.dispose();
     one.dispose();
     other.dispose();
+  });
+
+  it('are each drawn in their own part’s colour, which a copy follows when shown again', () => {
+    const layer = new THREE.Group();
+    const [a, b] = [toy(0), toy(10)];
+    b.ball.material.color.set('#22aa33');
+    const batch = new KindBatch(layer, piecesOf(a.root) ?? []);
+    const [first, second] = [batch.take(), batch.take()];
+    batch.show(first, piecesOf(a.root) ?? []);
+    batch.show(second, piecesOf(b.root) ?? []);
+    const [, balls] = copiesIn(layer);
+    expect(colourAt(balls, first)).toBe('aa3322');
+    expect(colourAt(balls, second)).toBe('22aa33');
+    // The copies' own finish is white: the colour each is given is all the colour it has.
+    expect((balls.material as THREE.MeshStandardMaterial).color.getHexString()).toBe('ffffff');
+    a.ball.material.color.set('#445566');
+    batch.show(first, piecesOf(a.root) ?? []);
+    expect(colourAt(balls, first)).toBe('445566');
+    expect(colourAt(balls, second)).toBe('22aa33');
+    batch.dispose();
+  });
+
+  it('keep their colours when the batch grows to make room', () => {
+    const layer = new THREE.Group();
+    const toys = Array.from({ length: 20 }, (_, i) => toy(i * 3));
+    toys.forEach((one, i) => one.ball.material.color.setRGB(i / 20, 0.5, 0.25));
+    const batch = new KindBatch(layer, piecesOf(toys[0].root) ?? []);
+    const places = toys.map((one) => {
+      const place = batch.take();
+      batch.show(place, piecesOf(one.root) ?? []);
+      return place;
+    });
+    const [, balls] = copiesIn(layer);
+    const colour = new THREE.Color();
+    places.forEach((place, i) => {
+      balls.getColorAt(place, colour);
+      expect(colour.r, `toy ${String(i)}`).toBeCloseTo(i / 20, 5);
+    });
+    batch.dispose();
+  });
+
+  it('keep LEDs together lit or dark: a dark one’s light is nowhere, a lit one’s is as bright as its own', async () => {
+    const shell = await shellOf('led-5mm');
+    const layer = new THREE.Group();
+    const [dark, lit] = [buildLed(shell), buildLed(shell)];
+    lit.root.position.x = 20;
+    // The first of its kind may already be lit when the batch copies its finishes.
+    lit.setLight(0.75);
+    for (const model of [dark, lit]) model.root.updateMatrixWorld(true);
+    const batch = new KindBatch(layer, piecesOf(lit.root) ?? []);
+    const [first, second] = [batch.take(), batch.take()];
+    expect(batch.show(first, piecesOf(dark.root) ?? [])).toBe(true);
+    expect(batch.show(second, piecesOf(lit.root) ?? [])).toBe(true);
+    const lights = copiesIn(layer).find((copies) => isLight(copies.material));
+    if (!lights) throw new Error('no light among the copies');
+    expect(placeOf(lights, first).determinant()).toBe(0);
+    expect(placeOf(lights, second).equals(lit.light.matrixWorld)).toBe(true);
+    const colour = new THREE.Color();
+    const own = (model: typeof lit) => (model.light.material as THREE.MeshBasicMaterial).color;
+    lights.getColorAt(second, colour);
+    expect(colour.getHexString()).toBe(own(lit).getHexString());
+    expect(colour.r).toBeGreaterThan(0.2);
+    // Light casts no shadow and takes none; the lens does both.
+    expect(lights.castShadow).toBe(false);
+    expect(lights.receiveShadow).toBe(false);
+    expect(copiesIn(layer).filter((copies) => copies.castShadow)).toHaveLength(3);
+    // The dark one comes on, the lit one goes out: each follows its own.
+    dark.setLight(0.25);
+    lit.setLight(0);
+    batch.show(first, piecesOf(dark.root) ?? []);
+    batch.show(second, piecesOf(lit.root) ?? []);
+    lights.getColorAt(first, colour);
+    expect(colour.getHexString()).toBe(own(dark).getHexString());
+    expect(colour.r).toBeGreaterThan(0);
+    expect(colour.r).toBeLessThan(0.2);
+    expect(placeOf(lights, second).determinant()).toBe(0);
+    batch.dispose();
+    dark.dispose();
+    lit.dispose();
   });
 
   it('follow a piece that has moved, when shown again', () => {

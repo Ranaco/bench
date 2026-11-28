@@ -37,8 +37,12 @@ export interface Kind3d<M extends Model3d = Model3d> {
   readonly info: Readonly<Record<string, PieceInfo>>;
   /** Pieces that work the part when pressed or dragged: a knob's shaft, a button's cap. */
   readonly actuators?: ReadonlySet<string>;
-  /** Brings the model in line with the board and the live circuit. True if anything you can see changed. */
-  update?(model: M, part: PlacedPart, reading: PartReading | undefined): boolean;
+  /**
+   * Brings the model in line with the board and the live circuit, and says what changed that you can see: nothing
+   * (false), something that moved (true: a shaft turned, so its shadow did), or only how it's lit or coloured
+   * ('look': an LED came on, and no shadow is any different).
+   */
+  update?(model: M, part: PlacedPart, reading: PartReading | undefined): boolean | 'look';
 }
 
 /** A model standing on the board for one part. */

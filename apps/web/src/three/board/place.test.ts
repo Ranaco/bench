@@ -1,20 +1,22 @@
 /** Models standing on the board: every pin joined, every model on the table and over its own symbol. */
 import * as THREE from 'three';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { PartKind, PlacedPart, Rotation } from '../../builder/board';
 import { CATALOG, GRID, rotate } from '../../builder/catalog';
 import { pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf } from './place';
-import header from '../shells/kicad/pinheader-1x08.glb?inline';
+import { MOTOR_MODELS } from '../../kinds/motor/model';
+import { SUPPLIES } from '../../kit';
+import { withShellsServed } from '../shells/forTests';
 import { KIND3D, NO_MODEL_NEEDED } from './registry';
 
-// What reused outsides the models are built from, loaded first: here every model file is fetched from its bytes.
-beforeAll(async () => {
-  const binary = atob(header.slice(header.indexOf(',') + 1));
-  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0)).buffer;
-  vi.stubGlobal('fetch', () => Promise.resolve(new Response(bytes)));
-  for (const kind of Object.values(KIND3D)) await kind.preload?.({});
-  vi.unstubAllGlobals();
-});
+// What reused outsides the models are built from, loaded first: each from its own file, by the address it's asked for.
+beforeAll(() =>
+  withShellsServed(async () => {
+    for (const kind of Object.values(KIND3D)) await kind.preload?.({});
+    // And what a kind's other settings are built from.
+    await KIND3D.motor?.preload?.({ model: 'tt' });
+  }),
+);
 
 const ROTATIONS: readonly Rotation[] = [0, 90, 180, 270];
 const modelled = Object.keys(KIND3D) as PartKind[];
@@ -80,26 +82,55 @@ describe('a model moved with its part', () => {
 describe('models on the board', () => {
   it('covers every kind but ground and wire taps, by a model or by a "no model yet" marker', () => {
     expect(modelled.filter((kind) => NO_MODEL_NEEDED.has(kind))).toEqual([]);
-    expect(modelled.sort()).toEqual(['battery', 'capacitor', 'driver', 'esp32', 'knob', 'motor', 'transistor']);
+    expect(modelled.sort()).toEqual(['battery', 'button', 'capacitor', 'diode', 'driver', 'esp32', 'knob', 'led', 'motor', 'resistor', 'servo', 'switch', 'transistor']);
   });
 
-  for (const kind of modelled) {
+  // Every kind as it's first put down, and the settings that give a kind another model.
+  const STANDING: readonly (readonly [name: string, kind: PartKind, props: PlacedPart['props']])[] = [
+    ...modelled.map((kind) => [kind, kind, CATALOG[kind].defaults] as const),
+    ['battery, 2 × AA', 'battery', { supply: 'aa' }],
+    ['battery, 4 × AA', 'battery', { supply: '4aa' }],
+    ['battery, 4 × AA worn', 'battery', { supply: '4aa-worn' }],
+    ['battery, USB', 'battery', { supply: 'usb' }],
+    ['motor, TT', 'motor', { model: 'tt' }],
+  ];
+  for (const [name, kind, props] of STANDING) {
     const kind3d = KIND3D[kind];
     if (!kind3d) continue;
-    describe(kind, () => {
+    describe(name, () => {
       it('joins every one of the part’s pins to a pin of its model', () => {
-        const model = kind3d.build(CATALOG[kind].defaults);
+        const model = kind3d.build(props);
         if (!model) throw new Error(`${kind} builds nothing by default`);
-        const map = kind3d.pins(CATALOG[kind].defaults);
+        const map = kind3d.pins(props);
         expect(Object.keys(map).sort()).toEqual(CATALOG[kind].pins.map((pin) => pin.id).sort());
         const ids = new Set(model.pins.map((pin) => pin.id));
         for (const [partPin, modelPin] of Object.entries(map)) expect(ids.has(modelPin), `${partPin} → ${modelPin}`).toBe(true);
         model.dispose();
       });
 
+      // Which way round it is: a model turned end for end would still stand over its symbol, with its + over the −.
+      // (A 9 V battery can't be told this way: both its snaps are at one end, as far from one pad as from the other.)
+      it('is the right way round: no two of its pins would be nearer their places on the board if they swapped', () => {
+        for (const rotation of ROTATIONS) {
+          const part = partOf(kind, rotation, props);
+          const model = kind3d.build(part.props);
+          if (!model) throw new Error(`${kind} builds nothing by default`);
+          const stems = stemsOf(part, place(part, kind3d, model));
+          const along = (stem: (typeof stems)[number], pad: { x: number; y: number }) => Math.hypot(stem.from.x - pad.x, stem.from.z - pad.y);
+          for (const [i, one] of stems.entries()) {
+            for (const other of stems.slice(i + 1)) {
+              const asItIs = along(one, one.pad) + along(other, other.pad);
+              const swapped = along(one, other.pad) + along(other, one.pad);
+              expect(asItIs, `${one.pin} and ${other.pin}, turned ${String(rotation)}°`).toBeLessThanOrEqual(swapped + 1e-6);
+            }
+          }
+          model.dispose();
+        }
+      });
+
       for (const rotation of ROTATIONS) {
         it(`stands on the table, over its own symbol, turned ${String(rotation)}°`, () => {
-          const part = partOf(kind, rotation);
+          const part = partOf(kind, rotation, props);
           const model = kind3d.build(part.props);
           if (!model) throw new Error(`${kind} builds nothing by default`);
           const placement = place(part, kind3d, model);
@@ -142,9 +173,11 @@ describe('models on the board', () => {
     expect(plus(turned).x).toBeGreaterThan(100);
   });
 
-  it('builds nothing for settings with no model yet, so they show a marker instead', () => {
-    expect(KIND3D.battery?.build({ supply: '4aa' })).toBeUndefined();
-    expect(KIND3D.motor?.build({ model: 'tt' })).toBeUndefined();
+  it('has a model for every supply and every motor in the kit: none shows a marker', () => {
+    for (const supply of SUPPLIES) expect(KIND3D.battery?.build({ supply: supply.id }), supply.id).toBeDefined();
+    for (const motor of MOTOR_MODELS) expect(KIND3D.motor?.build({ model: motor.id }), motor.id).toBeDefined();
+    // And every kind of part there is, but the two that are only wiring.
+    expect([...modelled, ...NO_MODEL_NEEDED].sort()).toEqual((Object.keys(CATALOG) as PartKind[]).sort());
   });
 });
 

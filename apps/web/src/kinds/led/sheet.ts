@@ -6,6 +6,7 @@ const LED_SHEET: SpecSheet = {
   model: 'WP7113ID',
   description: '5 mm high-efficiency red LED',
   document: 'Datasheet V.14A, January 2026',
+  in3d: 'In 3D its lens and leads are KiCad’s model of a 5 mm LED (LED_D5.0mm; CC-BY-SA 4.0, Credits in Settings), which fits the sizes this datasheet prints. Standing 3 mm off the board on leads cut level is KiCad’s; the light is Bench’s own.',
   sections: [
     {
       title: 'Electrical',
