@@ -11,12 +11,13 @@ import type { Model3d } from '../core/model';
 import { reducedMotion } from '../stage/tween';
 import { studioEnvironment } from '../stage/studio';
 import type { Kind3d } from './kind3d';
+import { KindBatch, piecesOf } from './kindBatch';
 import { pinDirectionsInWorld, pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, type Pose3d, type Stem } from './place';
 import { KIND3D, NO_MODEL_NEEDED } from './registry';
 import { UNITS_PER_MM } from './scale';
-import { crossing, tableRoute, type TableEnd } from '../../builder/tableRoute';
+import { tableRoute, type TableEnd } from '../../builder/tableRoute';
 import type { Point } from '../../geometry';
-import { dotsAlong, HOLE, LYING, roundedCurve, WIRE_COLOURS, WIRE_RADIUS, wireColours, wirePoints } from './wires3d';
+import { dotsAlong, HOLE, LaidRuns, LYING, roundedCurve, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, wirePoints, type Tube } from './wires3d';
 
 /** The arc-reactor blue every glow in the 3D view is drawn in. */
 export const GLOW = '#64d2ff';
@@ -50,6 +51,14 @@ const PAD_RADIUS = WIRE_RADIUS * 0.9;
 const PAD_REACH = 9;
 /** …and how near when it's over a model: right on the point, so the model round it can still be taken hold of. */
 const PAD_ON_MODEL = 5;
+/**
+ * How near the pointer must come to a wire to point at it, in pixels: on the wire as it's drawn, or within this of its
+ * middle where it's drawn thinner than that (far off, a wire is under a pixel across). No wider: a drag that starts
+ * beside a wire is meant for the table, and turns the view.
+ */
+const WIRE_REACH = 3;
+/** How strongly a selected wire glows. */
+const WIRE_GLOW = 0.55;
 /** How dark the shadows on the table are: enough to show where a part stands, not so dark they hide the board. */
 const SHADOW_OPACITY = 0.32;
 
@@ -72,14 +81,48 @@ interface Entry {
   pins: ReadonlyMap<string, THREE.Vector3>;
   dirs: ReadonlyMap<string, THREE.Vector3>;
   box: THREE.Box3;
+  /**
+   * Where it's drawn while it's just standing there: with every other resting part of its kind, in one go
+   * (kindBatch.ts). Undefined for a marker, or a model that can't be drawn that way.
+   */
+  readonly batch?: { readonly of: KindBatch; readonly place: number; readonly pieces: readonly THREE.Mesh[] };
+  /** True while it's drawn there, and its own model isn't in the scene. */
+  resting: boolean;
 }
 
-/** One wire in 3D: its mesh, the path it's drawn along, and what that was worked out from. */
+/**
+ * One wire in 3D: the path it's drawn along, the tube round it, and what both were worked out from. A board's wires
+ * are drawn as one mesh between them (thousands of separate ones are what slows a big board down), all but the few
+ * that are changing from frame to frame.
+ */
 interface Wire3d {
-  key: string;
-  readonly mesh: THREE.Mesh<THREE.TubeGeometry, THREE.MeshStandardMaterial>;
+  /**
+   * What its ends and route were worked out from: each end's part as it stood, and its model's pins where they were
+   * (a new list each time the model moves), and its bends. While none of those has changed, neither have they.
+   */
+  from: readonly unknown[];
+  a: WireEndHere;
+  b: WireEndHere;
+  route: readonly Point[];
+  /** How far along each run of its route it hops over a wire laid before it. */
+  hops: readonly (readonly number[])[];
   curve: THREE.Curve<THREE.Vector3>;
   length: number;
+  /** The points its tube passes through: for pointing at it. */
+  points: THREE.Vector3[];
+  tube: Tube;
+  box: THREE.Box3;
+  /** True from when its path changes until it's been drawn again. */
+  changed: boolean;
+  /** Where its triangles are in the settled wires' mesh, while it's one of them: from which corner, and how many. */
+  settled?: { readonly from: number; readonly corners: number };
+  /**
+   * Its own mesh, while it's changing (an end of it is on a part being moved): undefined once it's settled, and drawn
+   * in the one mesh with every other settled wire.
+   */
+  own: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | undefined;
+  /** Drawn once more, glowing, while it's selected. */
+  glow: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | undefined;
 }
 
 /** Where a wire meets one of its ends: along the table, and the lead up from the table to the pin (from the pin out). */
@@ -150,6 +193,16 @@ export class BoardScene {
   private rising = 0;
   private gliding = 0;
   private drawn = 0;
+  private calls = 0;
+  private triangles = 0;
+  /**
+   * Whether anything that casts a shadow has moved, come or gone since the shadows were last drawn. They're drawn
+   * again only then: turning the view, current's dots and a glow change none of them, and drawing them is half
+   * of every frame.
+   */
+  private shadowsStale = true;
+  /** Whether a wire's ends or route may have changed since the wires were last laid out (see `rewire`). */
+  private wiresStale = true;
   private readonly handle = raiseHandle();
   private handleFor: string | undefined;
   private handleScale = 1;
@@ -176,7 +229,10 @@ export class BoardScene {
   private readonly wire3d = new Map<string, Wire3d>();
   /** Each wire's route along the table, end to end: for its bend handles. */
   private readonly routes = new Map<string, readonly Point[]>();
-  private readonly wireOf = new Map<THREE.Object3D, string>();
+  /** Every settled wire, as one mesh, each in its own colour. */
+  private readonly settled: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  /** Whether a wire has joined or left the settled ones, or changed colour, since their mesh was last made. */
+  private settledStale = false;
   /** A breadboard's contact under each pin a wire meets beside its part: a faint line from the pin to the wire's end. */
   private readonly contacts: THREE.LineSegments;
   private readonly blobs: THREE.InstancedMesh;
@@ -185,6 +241,9 @@ export class BoardScene {
   /** Takes only shadows, so the board shows through it everywhere else. */
   private readonly catcher: THREE.Mesh<THREE.PlaneGeometry, THREE.ShadowMaterial>;
   private light: Light = DEFAULT_LIGHT;
+  /** The resting parts of each kind, drawn together, by kind and settings. */
+  private readonly batches = new Map<string, KindBatch>();
+  private readonly batchLayer = new THREE.Group();
   /** Reused outsides being fetched, by kind and settings, or that couldn't be: those parts show a marker instead. */
   private readonly fetching = new Map<string, 'loading' | 'failed'>();
   private disposed = false;
@@ -198,12 +257,14 @@ export class BoardScene {
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.info.autoReset = false;
     this.renderer.clippingPlanes = [this.table];
     this.environment = studioEnvironment(this.renderer);
     this.scene.environment = this.environment.texture;
     // The sun, where the light dial puts it, casting shadows onto the table.
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.sun = new THREE.DirectionalLight('#ffffff', DEFAULT_LIGHT.intensity);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -224,8 +285,14 @@ export class BoardScene {
     this.draftLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: GLOW, depthTest: false }));
     this.draftLine.renderOrder = 9;
     this.draftLine.frustumCulled = false;
-    this.wireLayer.add(this.contacts, this.blobs, this.dots, this.padDots, this.draftLine);
-    this.scene.add(this.wireLayer);
+    this.settled = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, roughness: 0.45 }));
+    this.settled.castShadow = true;
+    this.settled.receiveShadow = true;
+    this.settled.visible = false;
+    // Wires are all over the board: there's no one place to judge them out of sight from (and no need to work one out).
+    this.settled.frustumCulled = false;
+    this.wireLayer.add(this.settled, this.contacts, this.blobs, this.dots, this.padDots, this.draftLine);
+    this.scene.add(this.wireLayer, this.batchLayer);
 
     this.stems = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: STEM, transparent: true, opacity: 0.85 }));
     this.lit = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: GLOW }));
@@ -261,7 +328,11 @@ export class BoardScene {
   setParts(parts: readonly PlacedPart[], wires: readonly WireDoc[], handling: Handling): void {
     const wiresChanged = wires !== this.wires || parts.length !== this.partsById.size || parts.some((p) => this.partsById.get(p.id) !== p);
     this.partsById = new Map(parts.map((p) => [p.id, p]));
-    if (wiresChanged) this.colours = wireColours({ parts, wires });
+    if (wiresChanged) {
+      this.colours = wireColours({ parts, wires });
+      this.wiresStale = true;
+      this.settledStale = true;
+    }
     this.wires = wires;
     const seen = new Set<string>();
     for (const part of parts) {
@@ -309,8 +380,39 @@ export class BoardScene {
     this.handleFor = handling.lifter;
     this.glide();
     this.restem();
-    this.rewire();
+    // The wires are laid out again only if a part or a wire has changed: pointing at something, or picking it,
+    // changes which wires glow and which pins show their points, and nothing else.
+    if (this.wiresStale) this.rewire();
+    else {
+      this.glowWires();
+      this.showPads();
+    }
+    this.restParts();
     this.placeHandle();
+  }
+
+  /**
+   * Draws each part the cheaper way it can be: a model that's just standing there with the others of its kind, one
+   * that's pointed at, picked, held or still gliding to its place from its own model (which can glow, and move).
+   */
+  private restParts(): void {
+    const { selected, hovered, held } = this.handling;
+    for (const entry of this.entries.values()) {
+      const batch = entry.batch;
+      if (!batch) continue;
+      const id = entry.part.id;
+      const rest = entry.shown === entry.target && !selected.has(id) && hovered !== id && !held.has(id);
+      if (rest === entry.resting) continue;
+      if (rest) {
+        // Unless a piece of it has a shape of its own just now: then it stays as it is, drawn from its own model.
+        if (!batch.of.show(batch.place, batch.pieces)) continue;
+        this.scene.remove(entry.group);
+      } else {
+        batch.of.hide(batch.place);
+        this.scene.add(entry.group);
+      }
+      entry.resting = rest;
+    }
   }
 
   /** Stands the raise handle just above its part's model, or hides it. */
@@ -335,8 +437,11 @@ export class BoardScene {
     this.readings = snapshot;
     let changed = false;
     for (const entry of this.entries.values()) {
-      if (entry.model && entry.kind?.update?.(entry.model, entry.part, snapshot.parts[entry.part.id])) changed = true;
+      if (!entry.model || !entry.kind?.update?.(entry.model, entry.part, snapshot.parts[entry.part.id])) continue;
+      changed = true;
+      this.redrawResting(entry);
     }
+    if (changed) this.shadowsStale = true;
     return this.flow() || changed;
   }
 
@@ -381,11 +486,12 @@ export class BoardScene {
       const grip = ray.intersectObject(this.handle.grip, false).at(0);
       if (grip) return { part: this.handleFor, actuator: false, handle: 'lift', height: grip.point.y };
     }
-    const meshes = [...this.entries.values()].flatMap((entry) => entry.model?.pickables ?? []);
-    const wires = [...this.wire3d.values()].map((wire) => wire.mesh);
+    // Only the models whose box the pointer's ray goes through: on a big board, nearly all of them are elsewhere.
+    const meshes: THREE.Mesh[] = [];
+    for (const entry of this.entries.values()) if (entry.model && ray.ray.intersectsBox(entry.box)) meshes.push(...entry.model.pickables);
     // Below the table nothing is drawn (the ends of leads that go into it).
     const at = { x: clientX - rect.left, y: clientY - rect.top };
-    const hits = ray.intersectObjects([...meshes, ...wires], false).filter((h) => h.point.y >= -1e-3);
+    const hits = ray.intersectObjects(meshes, false).filter((h) => h.point.y >= -1e-3);
     const hit = hits.find((h) => this.owner.get(h.object)?.model);
     const entry = hit && this.owner.get(hit.object);
     // In order: a working piece (a shaft), a pin's point, the model itself, a wire. A press on a pin's point starts a
@@ -399,10 +505,47 @@ export class BoardScene {
       const piece = entry.model.pieceOf(hit.object);
       return { part: entry.part.id, actuator: piece !== undefined && (entry.kind?.actuators?.has(piece) ?? false), piece, height: Math.max(hit.point.y, 0) };
     }
-    const wireHit = hits.find((h) => this.wireOf.has(h.object));
-    const wire = wireHit && this.wireOf.get(wireHit.object);
-    return wireHit && wire !== undefined ? { part: '', wire, actuator: false, height: Math.max(wireHit.point.y, 0) } : undefined;
+    const wire = this.wireNear(at);
+    return wire ? { part: '', wire: wire.id, actuator: false, height: Math.max(wire.height, 0) } : undefined;
   };
+
+  /**
+   * The wire that passes nearest a point of the canvas, if one comes within reach of it there, and how high up it is
+   * at that place. Worked out on the screen, from the points each wire's tube runs through: a wire is too thin to hit
+   * with a ray, and there can be thousands of them.
+   */
+  private wireNear(at: { x: number; y: number }): { id: string; height: number } | undefined {
+    const m = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse).elements;
+    const { width, height } = this.size;
+    // How many pixels a drawing unit is at a point, times how far off it is: a wire's own width there, in pixels.
+    const widthAt = 0.5 * height * this.camera.projectionMatrix.elements[5] * WIRE_RADIUS;
+    let best: { id: string; height: number; distance: number } | undefined;
+    for (const [id, wire] of this.wire3d) {
+      // Each point where it's drawn (nowhere, behind the camera), then how far the pointer is from each run between two.
+      let fromX = 0;
+      let fromY = 0;
+      let fromHeight = 0;
+      let fromSeen = false;
+      for (const point of wire.points) {
+        const w = m[3] * point.x + m[7] * point.y + m[11] * point.z + m[15];
+        const seen = w > 1e-6;
+        const x = seen ? ((m[0] * point.x + m[4] * point.y + m[8] * point.z + m[12]) / w + 1) * 0.5 * width : 0;
+        const y = seen ? (1 - (m[1] * point.x + m[5] * point.y + m[9] * point.z + m[13]) / w) * 0.5 * height : 0;
+        if (seen && fromSeen) {
+          const [dx, dy] = [x - fromX, y - fromY];
+          const span = dx * dx + dy * dy;
+          const t = span > 1e-9 ? Math.min(1, Math.max(0, ((at.x - fromX) * dx + (at.y - fromY) * dy) / span)) : 0;
+          const distance = Math.hypot(at.x - (fromX + t * dx), at.y - (fromY + t * dy));
+          if (distance <= Math.max(WIRE_REACH, widthAt / w) && (!best || distance < best.distance)) best = { id, height: fromHeight + t * (point.y - fromHeight), distance };
+        }
+        fromX = x;
+        fromY = y;
+        fromHeight = point.y;
+        fromSeen = seen;
+      }
+    }
+    return best;
+  }
 
   /** The pin's point nearest a point of the canvas, if one is within reach of it there. */
   private padNear(at: { x: number; y: number }, reach: number): Pad | undefined {
@@ -450,13 +593,24 @@ export class BoardScene {
 
   /** Draws a frame. */
   render(): void {
+    // Counted over the whole frame, the shadows' pass and the picture's together.
+    this.renderer.info.reset();
+    this.renderer.shadowMap.needsUpdate = this.shadowsStale;
+    this.shadowsStale = false;
     this.renderer.render(this.scene, this.camera);
+    this.calls = this.renderer.info.render.calls;
+    this.triangles = this.renderer.info.render.triangles;
     this.drawn += 1;
   }
 
   /** How many frames it has drawn: for checks. */
   frames(): number {
     return this.drawn;
+  }
+
+  /** What the last frame cost the graphics card, shadows and all: draw calls, and triangles. For checks. */
+  cost(): { readonly calls: number; readonly triangles: number } {
+    return { calls: this.calls, triangles: this.triangles };
   }
 
   /** The parts rise out of the table through a scan line; `draw` is called each frame. A cut with "reduce motion". */
@@ -472,6 +626,7 @@ export class BoardScene {
       const t = Math.min(1, (now - began) / RISE_MS);
       this.rise.constant = RISE_TOP * (1 - (1 - t) ** 2);
       if (t === 1) this.renderer.clippingPlanes = [this.table];
+      this.shadowsStale = true;
       draw();
       if (t < 1) this.rising = requestAnimationFrame(step);
     };
@@ -486,10 +641,10 @@ export class BoardScene {
     cancelAnimationFrame(this.gliding);
     this.handle.dispose();
     for (const entry of [...this.entries.values()]) this.drop(entry);
-    for (const wire of this.wire3d.values()) {
-      wire.mesh.geometry.dispose();
-      wire.mesh.material.dispose();
-    }
+    for (const batch of this.batches.values()) batch.dispose();
+    for (const wire of this.wire3d.values()) this.undraw(wire);
+    this.settled.geometry.dispose();
+    this.settled.material.dispose();
     for (const mesh of [this.blobs, this.dots]) {
       mesh.geometry.dispose();
       (mesh.material as THREE.Material).dispose();
@@ -556,10 +711,40 @@ export class BoardScene {
       pins: new Map(),
       dirs: new Map(),
       box: new THREE.Box3(),
+      batch: this.batchFor(part, kind, placement.group),
+      resting: false,
     };
     this.setShown(entry, pose);
     for (const mesh of model.pickables) this.owner.set(mesh, entry);
     return entry;
+  }
+
+  /**
+   * A place for a model among the resting parts of its kind, if it can be drawn that way: a model of plain meshes,
+   * none of them mirrored (a copy can't be turned inside out), with as many pieces as the others of its kind.
+   */
+  private batchFor(part: PlacedPart, kind: Kind3d, group: THREE.Group): Entry['batch'] {
+    const pieces = piecesOf(group);
+    if (!pieces) return undefined;
+    group.updateWorldMatrix(true, true);
+    if (pieces.some((mesh) => mesh.matrixWorld.determinant() <= 0)) return undefined;
+    const key = `${part.kind}:${kind.key(part.props)}`;
+    let of = this.batches.get(key);
+    if (!of) {
+      of = new KindBatch(this.batchLayer, pieces);
+      this.batches.set(key, of);
+    }
+    return of.pieces === pieces.length ? { of, place: of.take(), pieces } : undefined;
+  }
+
+  /** A resting part's pieces have moved (its shaft turned, it was put somewhere else): drawn again where they are now. */
+  private redrawResting(entry: Entry): void {
+    if (!entry.resting || !entry.batch) return;
+    entry.group.updateMatrixWorld(true);
+    if (entry.batch.of.show(entry.batch.place, entry.batch.pieces)) return;
+    // One of its pieces has taken a shape of its own: from its own model, then.
+    entry.resting = false;
+    this.scene.add(entry.group);
   }
 
   /** Fetches what a kind's models are built from, then stands up every part of that kind still waiting for it. */
@@ -593,7 +778,7 @@ export class BoardScene {
     group.name = part.id;
     this.scene.add(group);
     const pose = poseOf(part);
-    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], shown: pose, target: pose, top: 0, ...NO_PINS() };
+    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], shown: pose, target: pose, top: 0, resting: false, ...NO_PINS() };
   }
 
   /** The same model, for a part that moved, turned, or changed in a way that doesn't change its shape (a knob turned). */
@@ -609,11 +794,14 @@ export class BoardScene {
   private setShown(entry: Entry, pose: Pose3d): void {
     entry.shown = pose;
     if (!entry.model || !entry.kind) return;
+    this.shadowsStale = true;
+    this.wiresStale = true;
     setPose(entry.group, pose);
     entry.pins = pinsInWorld(entry.part, entry.kind, entry.model);
     entry.dirs = pinDirectionsInWorld(entry.part, entry.kind, entry.model);
     entry.box = new THREE.Box3().setFromObject(entry.group);
     entry.stems = stemsOf(entry.part, { pins: entry.pins });
+    this.redrawResting(entry);
   }
 
   /** Moves every model that isn't where it's going a step closer each frame, until all are there. A cut with "reduce motion". */
@@ -643,6 +831,7 @@ export class BoardScene {
       }
       this.restem();
       this.rewire();
+      this.restParts();
       this.placeHandle();
       this.redraw();
       this.gliding = moving ? requestAnimationFrame(step) : 0;
@@ -676,11 +865,14 @@ export class BoardScene {
     group.add(outline, label);
     this.scene.add(group);
     const pose = poseOf(part);
-    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], shown: pose, target: pose, top: 0, ...NO_PINS() };
+    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], shown: pose, target: pose, top: 0, resting: false, ...NO_PINS() };
   }
 
   private drop(entry: Entry): void {
     this.scene.remove(entry.group);
+    entry.batch?.of.give(entry.batch.place);
+    this.shadowsStale = true;
+    this.wiresStale = true;
     if (entry.model) {
       for (const mesh of entry.model.pickables) this.owner.delete(mesh);
       entry.model.dispose();
@@ -751,56 +943,72 @@ export class BoardScene {
    * before it where it crosses them; rebuilt only where that changed. Taps get a blob of solder.
    */
   private rewire(): void {
+    this.wiresStale = false;
     const seen = new Set<string>();
     const contacts: number[] = [];
     /** The straight runs of the wires laid so far: a wire crossing one hops over it. */
-    const laid: (readonly [Point, Point])[] = [];
+    const laid = new LaidRuns();
     for (const wire of this.wires) {
-      const a = this.endOf(wire.a);
-      const b = this.endOf(wire.b);
+      const drawn = this.wire3d.get(wire.id);
+      // Its ends and its route along the table: as they were, unless a part it ends on has moved, or its bends have.
+      const from = [this.partsById.get(wire.a.part), this.entries.get(wire.a.part)?.pins, this.partsById.get(wire.b.part), this.entries.get(wire.b.part)?.pins, wire.bends3d];
+      const same = drawn?.from.every((was, i) => was === from[i]) ?? false;
+      const a = same && drawn ? drawn.a : this.endOf(wire.a);
+      const b = same && drawn ? drawn.b : this.endOf(wire.b);
       if (!a || !b) continue;
       seen.add(wire.id);
       for (const contact of [a.contact, b.contact]) if (contact) contacts.push(...contact[0].toArray(), ...contact[1].toArray());
-      const route = tableRoute(a.table, b.table, wire.bends3d);
+      const route = same && drawn ? drawn.route : tableRoute(a.table, b.table, wire.bends3d);
       this.routes.set(wire.id, route);
-      const runs = route.slice(1).map((end, i) => [route[i], end] as const);
-      const hops = runs.map(([from, to]) => laid.flatMap(([p, q]) => crossing(from, to, p, q)?.t ?? []));
-      laid.push(...runs);
-      const key = JSON.stringify([a.lead, route, b.lead, hops], (_, v: unknown) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v));
-      let drawn = this.wire3d.get(wire.id);
-      if (drawn?.key !== key) {
-        const curve = roundedCurve(wirePoints(a.lead, route, b.lead, hops));
-        const length = curve.getLength();
-        const geometry = new THREE.TubeGeometry(curve, Math.round(THREE.MathUtils.clamp(length / 2.5, 16, 400)), WIRE_RADIUS, 10, false);
-        if (drawn) {
-          drawn.mesh.geometry.dispose();
-          drawn.mesh.geometry = geometry;
-          Object.assign(drawn, { key, curve, length });
-        } else {
-          const mesh = new THREE.Mesh(geometry, materialOf(WIRE_COLOURS.signals[0], 0, 0.45));
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-          mesh.name = wire.id;
-          this.wireLayer.add(mesh);
-          this.wireOf.set(mesh, wire.id);
-          drawn = { key, mesh, curve, length };
-          this.wire3d.set(wire.id, drawn);
-        }
-      }
-      const material = drawn.mesh.material;
-      material.color.set(this.colours.get(wire.id) ?? WIRE_COLOURS.signals[0]);
-      material.emissive.set(GLOW);
-      material.emissiveIntensity = this.handling.selectedWires.has(wire.id) ? 0.55 : 0;
+      // Where it hops over the wires laid before it: those can have moved under it though it hasn't moved itself.
+      const hops: number[][] = [];
+      for (let i = 1; i < route.length; i++) hops.push(laid.crossings(route[i - 1], route[i]));
+      for (let i = 1; i < route.length; i++) laid.add(route[i - 1], route[i]);
+      if (same && drawn && sameHops(drawn.hops, hops)) continue;
+      const curve = roundedCurve(wirePoints(a.lead, route, b.lead, hops));
+      const points = tubePoints(curve);
+      const box = new THREE.Box3().setFromPoints(points).expandByScalar(WIRE_RADIUS);
+      const laidOut = { from, a, b, route, hops, curve, length: curve.getLength(), points, tube: tubeThrough(points, WIRE_RADIUS), box, changed: true };
+      if (drawn) Object.assign(drawn, laidOut);
+      else this.wire3d.set(wire.id, { ...laidOut, own: undefined, glow: undefined });
     }
     for (const [id, drawn] of [...this.wire3d]) {
       if (seen.has(id)) continue;
+      this.shadowsStale = true;
       this.routes.delete(id);
-      this.wireLayer.remove(drawn.mesh);
-      this.wireOf.delete(drawn.mesh);
-      drawn.mesh.geometry.dispose();
-      drawn.mesh.material.dispose();
+      this.unsettle(drawn);
+      this.undraw(drawn);
       this.wire3d.delete(id);
     }
+    // A wire that has changed is drawn on its own for as long as it may change again next frame: while anything is
+    // still gliding to its place, or a part is being held (its own wires move with it, and the wires they sweep
+    // across hop in new places). After that it joins the settled ones.
+    let loose = this.handling.held.size > 0;
+    for (const entry of this.entries.values()) if (entry.shown !== entry.target) loose = true;
+    for (const wire of this.wires) {
+      const drawn = this.wire3d.get(wire.id);
+      if (!drawn || (!drawn.changed && !drawn.own)) continue;
+      if (drawn.changed) {
+        // Its tube is a new one: the old one comes out of the settled mesh, if it was in it.
+        this.shadowsStale = true;
+        this.unsettle(drawn);
+        this.undraw(drawn);
+        drawn.changed = false;
+      }
+      if (loose && !drawn.own) {
+        drawn.own = new THREE.Mesh(tubeGeometry(drawn.tube), materialOf(WIRE_COLOURS.signals[0], 0, 0.45));
+        drawn.own.castShadow = true;
+        drawn.own.receiveShadow = true;
+        drawn.own.frustumCulled = false;
+        drawn.own.name = wire.id;
+        this.wireLayer.add(drawn.own);
+      } else if (!loose) {
+        // Joining the settled ones (again, or for the first time): their mesh is made anew.
+        this.undraw(drawn);
+        this.settledStale = true;
+      }
+    }
+    if (this.settledStale) this.settle();
     this.contacts.geometry.setAttribute('position', new THREE.Float32BufferAttribute(contacts, 3));
     // Solder where wires join at a tap.
     const taps = [...this.partsById.values()].filter((p) => p.kind === 'junction' && this.wires.some((w) => w.a.part === p.id || w.b.part === p.id));
@@ -811,16 +1019,9 @@ export class BoardScene {
     });
     this.blobs.count = Math.min(taps.length, this.blobs.instanceMatrix.count);
     this.blobs.instanceMatrix.needsUpdate = true;
+    this.glowWires();
     this.flow();
-    this.repad();
-  }
-
-  /**
-   * Every model pin's point, where a wire joins it (in the hole beside its part, or on the pin itself), and the ones to
-   * draw: those of the parts being pointed at or selected, or all of them while a wire is being drawn. Then the wire
-   * being drawn, from its first pin to the pointer, or to the pin it would land on.
-   */
-  private repad(): void {
+    // Every model pin's point, where a wire joins it: in the hole beside its part, or on the pin itself.
     this.pads = [];
     for (const entry of this.entries.values()) {
       if (!entry.model || !entry.kind) continue;
@@ -829,6 +1030,117 @@ export class BoardScene {
         if (end) this.pads.push({ part: entry.part.id, pin, at: end.lead[0].clone().setY(Math.max(end.lead[0].y, PAD_RADIUS * 0.6)) });
       }
     }
+    this.showPads();
+  }
+
+  /**
+   * The wires drawn on their own, each in its signal's colour, and the selected ones glowing: a selected wire is drawn
+   * once more, lit up, a hair in front of itself.
+   */
+  private glowWires(): void {
+    for (const [id, drawn] of this.wire3d) {
+      const colour = this.colours.get(id) ?? WIRE_COLOURS.signals[0];
+      drawn.own?.material.color.set(colour);
+      const selected = this.handling.selectedWires.has(id);
+      if (selected && !drawn.glow) {
+        const material = materialOf(colour, 0, 0.45);
+        material.emissive.set(GLOW);
+        material.emissiveIntensity = WIRE_GLOW;
+        material.polygonOffset = true;
+        material.polygonOffsetFactor = -2;
+        material.polygonOffsetUnits = -2;
+        drawn.glow = new THREE.Mesh(tubeGeometry(drawn.tube), material);
+        drawn.glow.frustumCulled = false;
+        drawn.glow.name = `${id} selected`;
+        this.wireLayer.add(drawn.glow);
+      } else if (!selected && drawn.glow) {
+        this.wireLayer.remove(drawn.glow);
+        drawn.glow.geometry.dispose();
+        drawn.glow.material.dispose();
+        drawn.glow = undefined;
+      }
+      drawn.glow?.material.color.set(colour);
+    }
+  }
+
+  /** Takes a wire's own meshes away: the one it's drawn in while it's changing, and its glow. (It's still a wire.) */
+  private undraw(drawn: Wire3d): void {
+    for (const mesh of [drawn.own, drawn.glow]) {
+      if (!mesh) continue;
+      this.wireLayer.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+    drawn.own = undefined;
+    drawn.glow = undefined;
+  }
+
+  /**
+   * Takes a wire out of the settled wires' mesh without making the mesh again: its triangles there are squashed to
+   * nothing. (The mesh is made anew once the wires stop changing; making it for every wire a dragged part's wires
+   * sweep across would be most of a frame, every frame.)
+   */
+  private unsettle(drawn: Wire3d): void {
+    const span = drawn.settled;
+    const index = this.settled.geometry.getIndex();
+    drawn.settled = undefined;
+    if (!span || !index) return;
+    (index.array as Uint32Array).fill(0, span.from, span.from + span.corners);
+    index.addUpdateRange(span.from, span.corners);
+    index.needsUpdate = true;
+    this.shadowsStale = true;
+  }
+
+  /** Makes the one mesh of every settled wire again: their tubes end to end, each corner in its wire's colour. */
+  private settle(): void {
+    this.settledStale = false;
+    this.shadowsStale = true;
+    let numbers = 0;
+    let corners = 0;
+    for (const drawn of this.wire3d.values()) {
+      if (drawn.own) continue;
+      numbers += drawn.tube.positions.length;
+      corners += drawn.tube.indices.length;
+    }
+    const positions = new Float32Array(numbers);
+    const normals = new Float32Array(numbers);
+    const colours = new Float32Array(numbers);
+    const indices = new Uint32Array(corners);
+    const colour = new THREE.Color();
+    let at = 0;
+    let k = 0;
+    for (const [id, drawn] of this.wire3d) {
+      drawn.settled = undefined;
+      if (drawn.own) continue;
+      const tube = drawn.tube;
+      drawn.settled = { from: k, corners: tube.indices.length };
+      positions.set(tube.positions, at);
+      normals.set(tube.normals, at);
+      colour.set(this.colours.get(id) ?? WIRE_COLOURS.signals[0]);
+      for (let i = at; i < at + tube.positions.length; i += 3) {
+        colours[i] = colour.r;
+        colours[i + 1] = colour.g;
+        colours[i + 2] = colour.b;
+      }
+      const first = at / 3;
+      for (const corner of tube.indices) indices[k++] = corner + first;
+      at += tube.positions.length;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    this.settled.geometry.dispose();
+    this.settled.geometry = geometry;
+    this.settled.visible = corners > 0;
+  }
+
+  /**
+   * The pins' points to draw: those of the parts being pointed at or selected, or all of them while a wire is being
+   * drawn. Then the wire being drawn, from its first pin to the pointer, or to the pin it would land on.
+   */
+  private showPads(): void {
     const { pads, draft } = this.handling;
     const shown = this.pads.filter((pad) => pads === 'all' || pads.has(pad.part));
     if (shown.length > this.padDots.instanceMatrix.count) {
@@ -861,10 +1173,7 @@ export class BoardScene {
   private fitShadow(): void {
     const box = new THREE.Box3();
     for (const entry of this.entries.values()) if (entry.model) box.union(entry.box);
-    for (const wire of this.wire3d.values()) {
-      wire.mesh.geometry.computeBoundingBox();
-      if (wire.mesh.geometry.boundingBox) box.union(wire.mesh.geometry.boundingBox);
-    }
+    for (const wire of this.wire3d.values()) box.union(wire.box);
     for (const part of this.partsById.values()) box.expandByPoint(new THREE.Vector3(part.x, 0, part.y));
     if (box.isEmpty()) box.set(new THREE.Vector3(-200, 0, -200), new THREE.Vector3(200, 50, 200));
     const middle = box.getCenter(new THREE.Vector3());
@@ -875,6 +1184,7 @@ export class BoardScene {
     const towards = new THREE.Vector3(...towardsSun(this.light));
     this.sun.target.position.copy(middle);
     this.sun.position.copy(middle).addScaledVector(towards, reach * 2);
+    this.shadowsStale = true;
     const camera = this.sun.shadow.camera;
     camera.left = -reach;
     camera.right = reach;
@@ -928,6 +1238,20 @@ function exitDistance(box: THREE.Box3, from: THREE.Vector3, along: THREE.Vector3
   const reach = (low: number, high: number, at: number, step: number) => (step > 1e-6 ? (high - at) / step : step < -1e-6 ? (low - at) / step : Infinity);
   const distance = Math.min(reach(box.min.x, box.max.x, from.x, along.x), reach(box.min.z, box.max.z, from.z, along.z));
   return Number.isFinite(distance) ? Math.max(distance, 0) : 0;
+}
+
+/** Whether two wires' hops are in the same places, to a hundredth of a run. */
+function sameHops(a: readonly (readonly number[])[], b: readonly (readonly number[])[]): boolean {
+  return a.length === b.length && a.every((run, i) => run.length === b[i].length && run.every((t, k) => Math.abs(t - b[i][k]) < 0.005));
+}
+
+/** A tube as a mesh's geometry. */
+function tubeGeometry(tube: Tube): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(tube.positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(tube.normals, 3));
+  geometry.setIndex(new THREE.BufferAttribute(tube.indices, 1));
+  return geometry;
 }
 
 /** A plain material: a wire's insulation (plastic), or solder (metal). */

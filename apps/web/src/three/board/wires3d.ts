@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { netsOf, type Board, type PlacedPart } from '../../builder/board';
 import type { Point } from '../../geometry';
 import { CATALOG } from '../../builder/catalog';
+import { crossing } from '../../builder/tableRoute';
 import { UNITS_PER_MM } from './scale';
 
 /**
@@ -21,6 +22,8 @@ export const LYING = WIRE_RADIUS;
 export const HOP = { high: WIRE_RADIUS * 2.2, half: WIRE_RADIUS * 3 };
 /** How round a wire's corners are, drawing units. */
 export const CORNER = WIRE_RADIUS * 2;
+/** How many pieces a corner is measured in, for placing current's dots along it. */
+const CORNER_LENGTH_PIECES = 12;
 
 /**
  * A wire in 3D, as points: from its end at A (`leadA`, from the pin or breadboard hole outward) down to the table,
@@ -72,10 +75,175 @@ export function roundedCurve(points: readonly THREE.Vector3[], radius = CORNER):
     const enter = here.clone().addScaledVector(into.normalize(), -r);
     const leave = here.clone().addScaledVector(out.normalize(), r);
     if (from.distanceTo(enter) > 1e-6) path.add(new THREE.LineCurve3(from, enter));
-    path.add(new THREE.QuadraticBezierCurve3(enter, here.clone(), leave));
+    const corner = new THREE.QuadraticBezierCurve3(enter, here.clone(), leave);
+    // A corner is a couple of units long: its length is measured in a few pieces, not three.js's usual two hundred.
+    corner.arcLengthDivisions = CORNER_LENGTH_PIECES;
+    path.add(corner);
     from = leave;
   }
   return path;
+}
+
+/** The side of the squares laid runs are sorted into, drawing units: a few grid steps. */
+const RUN_SQUARE = 120;
+
+/**
+ * The straight runs of the wires laid so far, sorted into squares of the table, so a new run is checked only against
+ * the ones near it: on a big board nearly every run is nowhere near. It gives exactly the crossings checking every
+ * run would, in the order the runs were laid.
+ */
+export class LaidRuns {
+  private readonly runs: (readonly [Point, Point])[] = [];
+  private readonly squares = new Map<number, number[]>();
+  /** The last new run each laid run was offered to: one in several squares is looked at once. */
+  private readonly offered: number[] = [];
+  private asking = 0;
+
+  private squaresOf(from: Point, to: Point, visit: (key: number) => void): void {
+    const [left, right] = [Math.floor(Math.min(from.x, to.x) / RUN_SQUARE), Math.floor(Math.max(from.x, to.x) / RUN_SQUARE)];
+    const [top, bottom] = [Math.floor(Math.min(from.y, to.y) / RUN_SQUARE), Math.floor(Math.max(from.y, to.y) / RUN_SQUARE)];
+    for (let x = left; x <= right; x++) for (let y = top; y <= bottom; y++) visit((x + 2 ** 20) * 2 ** 21 + (y + 2 ** 20));
+  }
+
+  add(from: Point, to: Point): void {
+    const index = this.runs.push([from, to]) - 1;
+    this.offered.push(0);
+    this.squaresOf(from, to, (key) => {
+      const there = this.squares.get(key);
+      if (there) there.push(index);
+      else this.squares.set(key, [index]);
+    });
+  }
+
+  /** How far along the run from `from` to `to` each laid run crosses it. */
+  crossings(from: Point, to: Point): number[] {
+    this.asking += 1;
+    const near: number[] = [];
+    this.squaresOf(from, to, (key) => {
+      for (const index of this.squares.get(key) ?? []) {
+        if (this.offered[index] === this.asking) continue;
+        this.offered[index] = this.asking;
+        near.push(index);
+      }
+    });
+    near.sort((a, b) => a - b);
+    return near.flatMap((index) => crossing(from, to, this.runs[index][0], this.runs[index][1])?.t ?? []);
+  }
+}
+
+/** How many flat sides a wire's tube has, and how many pieces each rounded corner is cut into: drawn. */
+export const TUBE_SIDES = 8;
+const CORNER_PIECES = 6;
+
+/**
+ * The points a tube along a rounded path has to pass through: the ends of every straight run (a straight run needs
+ * nothing in between), and a few along each rounded corner.
+ */
+export function tubePoints(path: THREE.CurvePath<THREE.Vector3>): THREE.Vector3[] {
+  const points: THREE.Vector3[] = [];
+  const add = (point: THREE.Vector3) => {
+    const last = points.at(-1);
+    if (!last || last.distanceToSquared(point) > 1e-10) points.push(point);
+  };
+  for (const curve of path.curves) {
+    if (curve instanceof THREE.LineCurve3) {
+      add(curve.v1.clone());
+      add(curve.v2.clone());
+    } else {
+      for (let i = 0; i <= CORNER_PIECES; i++) add(curve.getPoint(i / CORNER_PIECES));
+    }
+  }
+  return points;
+}
+
+/** Round a ring of so many sides: each corner's cosine and sine, worked out once. */
+const rounds = new Map<number, Float64Array>();
+function roundOf(sides: number): Float64Array {
+  let round = rounds.get(sides);
+  if (!round) {
+    round = new Float64Array(2 * sides);
+    for (let j = 0; j < sides; j++) {
+      round[2 * j] = Math.cos((j / sides) * 2 * Math.PI);
+      round[2 * j + 1] = Math.sin((j / sides) * 2 * Math.PI);
+    }
+    rounds.set(sides, round);
+  }
+  return round;
+}
+
+/** A tube's surface, as plain numbers: three to a corner for where and which way out, and three corners to a triangle. */
+export interface Tube {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint32Array;
+}
+
+/**
+ * A round tube through `points`, `radius` thick, open at both ends (a wire's ends are in a pin or the table): a ring
+ * of `sides` corners at each point, joined to the next. The rings are carried along without twisting, so the sides
+ * line up from one to the next.
+ */
+export function tubeThrough(points: readonly THREE.Vector3[], radius: number, sides = TUBE_SIDES): Tube {
+  const rings = points.length;
+  const round = roundOf(sides);
+  const positions = new Float32Array(rings * sides * 3);
+  const normals = new Float32Array(rings * sides * 3);
+  const indices = new Uint32Array(Math.max(rings - 1, 0) * sides * 6);
+  const along = new THREE.Vector3();
+  const before = new THREE.Vector3();
+  const out = new THREE.Vector3();
+  const across = new THREE.Vector3();
+  const axis = new THREE.Vector3();
+  for (let i = 0; i < rings; i++) {
+    // Which way the tube runs here: from the point before to the point after.
+    along.subVectors(points[Math.min(i + 1, rings - 1)], points[Math.max(i - 1, 0)]);
+    if (along.lengthSq() < 1e-12) along.set(1, 0, 0);
+    along.normalize();
+    if (i === 0) {
+      // Any way out square to the first run: square to it and to whichever axis it runs least along.
+      const [x, y, z] = [Math.abs(along.x), Math.abs(along.y), Math.abs(along.z)];
+      out.set(x <= y && x <= z ? 1 : 0, y < x && y <= z ? 1 : 0, z < x && z < y ? 1 : 0);
+      out.crossVectors(along, out).normalize();
+    } else {
+      // Turned as little as the tube itself turns between the two rings.
+      axis.crossVectors(before, along);
+      const turn = axis.length();
+      if (turn > 1e-9) out.applyAxisAngle(axis.divideScalar(turn), Math.atan2(turn, before.dot(along)));
+      // Rounding creeps in over many rings: kept square to the run.
+      out.addScaledVector(along, -out.dot(along)).normalize();
+    }
+    before.copy(along);
+    across.crossVectors(along, out);
+    for (let j = 0; j < sides; j++) {
+      const c = round[2 * j];
+      const s = round[2 * j + 1];
+      const at = (i * sides + j) * 3;
+      const nx = c * out.x + s * across.x;
+      const ny = c * out.y + s * across.y;
+      const nz = c * out.z + s * across.z;
+      normals[at] = nx;
+      normals[at + 1] = ny;
+      normals[at + 2] = nz;
+      positions[at] = points[i].x + radius * nx;
+      positions[at + 1] = points[i].y + radius * ny;
+      positions[at + 2] = points[i].z + radius * nz;
+    }
+  }
+  let k = 0;
+  for (let i = 0; i + 1 < rings; i++) {
+    for (let j = 0; j < sides; j++) {
+      const [a, b] = [i * sides + j, i * sides + ((j + 1) % sides)];
+      const [c, d] = [a + sides, b + sides];
+      // Two triangles to each flat side, wound so their faces look outwards.
+      indices[k++] = a;
+      indices[k++] = b;
+      indices[k++] = c;
+      indices[k++] = b;
+      indices[k++] = d;
+      indices[k++] = c;
+    }
+  }
+  return { positions, normals, indices };
 }
 
 /** What a net carries, by what's on it: ground, a supply, or a signal. */

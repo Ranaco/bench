@@ -1,0 +1,186 @@
+import * as THREE from 'three';
+
+/**
+ * Parts at rest, drawn together (docs/3d.md). A model is dozens of small meshes, and a graphics card is told about
+ * each one separately: a board of a hundred parts is thousands of those, and telling it is what takes the time, far
+ * more than the drawing. But a board is mostly many of the same few parts. So every part of one kind that's just
+ * standing there is drawn in one go with the others of its kind: each piece's shape once, with a list of where every
+ * part's copy of it goes ("instancing").
+ *
+ * It's only a way of drawing. Each part still has its own model, which is what's pointed at, and what says where its
+ * pieces are; a part being pointed at, picked, held or moved is drawn from that model itself, as ever, so it can glow
+ * and move on its own.
+ *
+ * A copy can only be of the same shape. A part one of whose pieces has a shape of its own just now (a knob's model
+ * redraws two arcs inside it as it turns) isn't drawn here while that piece shows: `show` says so, and the part is
+ * drawn from its own model instead. A *finish* that differed from part to part couldn't be told apart this way: no
+ * model has one yet (see docs/3d.md §9).
+ */
+
+/** How many parts a batch has room for to begin with; it doubles when it's full. */
+const ROOM = 8;
+
+/** Nowhere and no size: where a piece goes that isn't to be drawn. */
+const NOTHING = new THREE.Matrix4().makeScale(0, 0, 0);
+
+/**
+ * A model's meshes, in the order they're found in it (the same for every model built the same way), or undefined if
+ * it holds anything that can't be drawn as copies of one shape: lines, points, sprites, a mesh that bends or already
+ * holds copies. Such a model is always drawn on its own.
+ */
+export function piecesOf(root: THREE.Object3D): THREE.Mesh[] | undefined {
+  const meshes: THREE.Mesh[] = [];
+  /** How many things it holds that can't be drawn as copies. */
+  let others = 0;
+  root.traverse((object) => {
+    if (object instanceof THREE.InstancedMesh || object instanceof THREE.SkinnedMesh || object instanceof THREE.BatchedMesh) others += 1;
+    else if (object instanceof THREE.Mesh) {
+      if ((object.morphTargetInfluences?.length ?? 0) > 0) others += 1;
+      meshes.push(object as THREE.Mesh);
+    } else if (object instanceof THREE.Line || object instanceof THREE.Points || object instanceof THREE.Sprite) others += 1;
+  });
+  return others === 0 && meshes.length > 0 ? meshes : undefined;
+}
+
+/** A shape, to tell it from another: how many corners and triangle corners it has, and the box round it. */
+type Shape = readonly number[];
+
+function shapeOf(geometry: THREE.BufferGeometry): Shape {
+  const corners = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!corners || corners.count === 0) return [0, geometry.getIndex()?.count ?? 0];
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const box = geometry.boundingBox ?? new THREE.Box3();
+  return [corners.count, geometry.getIndex()?.count ?? 0, ...box.min.toArray(), ...box.max.toArray()];
+}
+
+const sameShape = (a: Shape, b: Shape) => a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) < 1e-4);
+
+/** Whether an object is drawn: neither it nor anything it's inside is hidden. */
+function shown(object: THREE.Object3D): boolean {
+  for (let at: THREE.Object3D | null = object; at !== null; at = at.parent) if (!at.visible) return false;
+  return true;
+}
+
+/** Every resting part of one kind: one mesh of copies for each piece of its model. */
+export class KindBatch {
+  /** How many meshes a model of this kind has: a part whose model has another number isn't one of these. */
+  readonly pieces: number;
+  private copies: THREE.InstancedMesh[];
+  /** The shape of each piece, as copied. */
+  private readonly shapes: Shape[];
+  private room = ROOM;
+  /** Places handed out so far, and those handed back since. */
+  private places = 0;
+  private readonly free: number[] = [];
+  private readonly owned: { dispose(): void }[] = [];
+
+  /**
+   * `model` is any one part's meshes: the batch takes copies of their shapes and finishes for itself, so it outlives
+   * that part, and so its finishes never glow.
+   */
+  constructor(
+    private readonly layer: THREE.Object3D,
+    model: readonly THREE.Mesh[],
+  ) {
+    this.pieces = model.length;
+    const finishes = new Map<THREE.Material, THREE.Material>();
+    const finish = (material: THREE.Material) => {
+      let copy = finishes.get(material);
+      if (!copy) {
+        copy = material.clone();
+        if (copy instanceof THREE.MeshStandardMaterial) copy.emissiveIntensity = 0;
+        finishes.set(material, copy);
+        this.owned.push(copy);
+      }
+      return copy;
+    };
+    this.shapes = model.map((mesh) => shapeOf(mesh.geometry));
+    this.copies = model.map((mesh) => {
+      const geometry = mesh.geometry.clone();
+      this.owned.push(geometry);
+      return this.mesh(geometry, Array.isArray(mesh.material) ? mesh.material.map(finish) : finish(mesh.material), this.room);
+    });
+  }
+
+  private mesh(geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[], room: number): THREE.InstancedMesh {
+    const copies = new THREE.InstancedMesh(geometry, material, room);
+    copies.count = 0;
+    copies.castShadow = true;
+    copies.receiveShadow = true;
+    // Its copies are all over the board: there's no one place to judge it out of sight from.
+    copies.frustumCulled = false;
+    this.layer.add(copies);
+    return copies;
+  }
+
+  /** A place in the batch for one more part: nothing is drawn there until it's shown. */
+  take(): number {
+    const again = this.free.pop();
+    if (again !== undefined) return again;
+    if (this.places === this.room) this.grow();
+    const place = this.places++;
+    for (const copies of this.copies) {
+      copies.count = this.places;
+      copies.setMatrixAt(place, NOTHING);
+      copies.instanceMatrix.needsUpdate = true;
+    }
+    return place;
+  }
+
+  /** Hands a place back: nothing is drawn there, and the next part to come can have it. */
+  give(place: number): void {
+    this.hide(place);
+    this.free.push(place);
+  }
+
+  /** How many parts hold a place. */
+  get parts(): number {
+    return this.places - this.free.length;
+  }
+
+  /**
+   * Draws a part in its place: each piece where its own model has it now (a hidden piece, nowhere). False, and nothing
+   * drawn there, if a piece of it that shows isn't the shape the copies are of: the part has to be drawn on its own.
+   */
+  show(place: number, model: readonly THREE.Mesh[]): boolean {
+    const showing = model.map(shown);
+    if (model.some((mesh, i) => showing[i] && !sameShape(shapeOf(mesh.geometry), this.shapes[i]))) {
+      this.hide(place);
+      return false;
+    }
+    for (const [i, copies] of this.copies.entries()) {
+      copies.setMatrixAt(place, showing[i] ? model[i].matrixWorld : NOTHING);
+      copies.instanceMatrix.needsUpdate = true;
+    }
+    return true;
+  }
+
+  /** Stops drawing a part in its place (it's being drawn from its own model). */
+  hide(place: number): void {
+    for (const copies of this.copies) {
+      copies.setMatrixAt(place, NOTHING);
+      copies.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private grow(): void {
+    this.room *= 2;
+    this.copies = this.copies.map((old) => {
+      const bigger = this.mesh(old.geometry, old.material, this.room);
+      bigger.instanceMatrix.array.set(old.instanceMatrix.array);
+      bigger.count = old.count;
+      bigger.instanceMatrix.needsUpdate = true;
+      this.layer.remove(old);
+      old.dispose();
+      return bigger;
+    });
+  }
+
+  dispose(): void {
+    for (const copies of this.copies) {
+      this.layer.remove(copies);
+      copies.dispose();
+    }
+    for (const thing of this.owned) thing.dispose();
+  }
+}

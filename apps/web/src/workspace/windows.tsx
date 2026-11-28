@@ -116,6 +116,7 @@ export function BoardWindow() {
           </div>
         )}
         <StatusCard sim={sim} />
+        <PaceNote sim={sim} />
       </BoardCanvas>
       {menu && (
         <ContextMenu
@@ -566,6 +567,22 @@ export function LessonWindow() {
     <div className="pane pane-scroll">
       <LessonPanel />
     </div>
+  );
+}
+
+/**
+ * A line at the top of the board while the circuit's time is passing slower than the clock's: there's more on the
+ * board than can be worked out as fast as it happens, so it runs in slow motion rather than making the page wait.
+ */
+function PaceNote({ sim }: { readonly sim: BoardSim }) {
+  const pace = useSyncExternalStore(sim.subscribe, () => sim.getSnapshot().pace);
+  // Said in tenths, so it isn't rewritten at every flicker; nothing is said within a tenth of full speed.
+  const tenths = Math.max(1, Math.round(pace * 10));
+  if (tenths >= 9) return null;
+  return (
+    <p className="view-note pace-note" role="status">
+      {`Running at about ${String(tenths * 10)}% of full speed: there’s more on the board than can be worked out as fast as it happens. It’s the same circuit, in slow motion.`}
+    </p>
   );
 }
 

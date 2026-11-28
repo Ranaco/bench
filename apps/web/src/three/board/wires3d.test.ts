@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { addPart, addWire, EMPTY_BOARD, type Board, type PartKind } from '../../builder/board';
 import { CATALOG } from '../../builder/catalog';
 import { crossing, tableRoute } from '../../builder/tableRoute';
-import { dotsAlong, HOP, LYING, roundedCurve, WIRE_COLOURS, wireColours, wirePoints } from './wires3d';
+import { dotsAlong, HOP, LaidRuns, LYING, roundedCurve, TUBE_SIDES, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, wirePoints } from './wires3d';
 
 describe('a wire’s route along the table', () => {
   it('is clean and square by default: every run straight across or straight along', () => {
@@ -58,6 +58,86 @@ describe('a wire in 3D', () => {
     const xs = dotsAlong(curve, 100, 5, 18).map((p) => Math.round(p.x));
     expect(xs).toEqual([5, 23, 41, 59, 77, 95]);
     expect(dotsAlong(curve, 100, -13, 18)[0].x).toBeCloseTo(5, 6);
+  });
+});
+
+describe('a wire’s tube', () => {
+  const route = [new THREE.Vector3(0, LYING, 0), new THREE.Vector3(300, LYING, 0), new THREE.Vector3(300, LYING, 200), new THREE.Vector3(40, LYING, 200)];
+
+  it('has a ring only where the wire turns: a long straight run costs no more than a short one', () => {
+    const points = tubePoints(roundedCurve(route));
+    // Its two ends, and the two ends and five points between of each of its two rounded corners.
+    expect(points).toHaveLength(2 + 2 * 7);
+    expect(points[0].distanceTo(route[0])).toBeLessThan(1e-9);
+    expect(points.at(-1)?.distanceTo(route[3])).toBeLessThan(1e-9);
+    const longer = tubePoints(roundedCurve([route[0], new THREE.Vector3(3000, LYING, 0), new THREE.Vector3(3000, LYING, 200), new THREE.Vector3(40, LYING, 200)]));
+    expect(longer).toHaveLength(points.length);
+    // No two the same: a ring on top of another would have no way to face.
+    for (let i = 1; i < points.length; i++) expect(points[i].distanceTo(points[i - 1])).toBeGreaterThan(1e-6);
+  });
+
+  it('is the wire’s thickness all the way along, its sides lined up from ring to ring, facing outwards', () => {
+    const points = tubePoints(roundedCurve(route));
+    const tube = tubeThrough(points, WIRE_RADIUS);
+    expect(tube.positions).toHaveLength(points.length * TUBE_SIDES * 3);
+    expect(tube.indices).toHaveLength((points.length - 1) * TUBE_SIDES * 6);
+    const corner = (i: number) => new THREE.Vector3(tube.positions[3 * i], tube.positions[3 * i + 1], tube.positions[3 * i + 2]);
+    const outward = (i: number) => new THREE.Vector3(tube.normals[3 * i], tube.normals[3 * i + 1], tube.normals[3 * i + 2]);
+    for (let ring = 0; ring < points.length; ring++) {
+      for (let side = 0; side < TUBE_SIDES; side++) {
+        const i = ring * TUBE_SIDES + side;
+        // (To four places: the tube's numbers are kept at the precision a graphics card works in.)
+        expect(corner(i).distanceTo(points[ring])).toBeCloseTo(WIRE_RADIUS, 4);
+        expect(outward(i).length()).toBeCloseTo(1, 4);
+        expect(corner(i).sub(points[ring]).normalize().dot(outward(i))).toBeCloseTo(1, 4);
+        // The same side of the next ring is straight along from this one, not round the tube from it: no twist.
+        if (ring + 1 < points.length) expect(outward(i).dot(outward(i + TUBE_SIDES))).toBeGreaterThan(0.9);
+      }
+    }
+    // Every triangle faces out of the tube: the way its corners go round is the way its ring's own points out.
+    for (let t = 0; t < tube.indices.length; t += 3) {
+      const [a, b, c] = [corner(tube.indices[t]), corner(tube.indices[t + 1]), corner(tube.indices[t + 2])];
+      const facing = b.clone().sub(a).cross(c.clone().sub(a));
+      expect(facing.dot(outward(tube.indices[t]))).toBeGreaterThan(0);
+    }
+  });
+
+  it('is drawn with a fraction of the triangles a finely sliced one takes', () => {
+    const curve = roundedCurve(route);
+    const tube = tubeThrough(tubePoints(curve), WIRE_RADIUS);
+    // As it used to be made: a slice every 2.5 units, ten sides.
+    const sliced = new THREE.TubeGeometry(curve, Math.round(curve.getLength() / 2.5), WIRE_RADIUS, 10, false);
+    expect(tube.indices.length).toBeLessThan((sliced.index?.count ?? 0) / 20);
+  });
+});
+
+describe('the runs laid so far, sorted into squares', () => {
+  it('give exactly the crossings that checking a new run against every one of them would, in the order they were laid', () => {
+    let state = 12;
+    const roll = () => {
+      state = (Math.imul(state, 1664525) + 1013904223) | 0;
+      return (state >>> 0) / 2 ** 32;
+    };
+    const point = () => ({ x: Math.round(roll() * 3000 - 1500), y: Math.round(roll() * 2000 - 1000) });
+    // Mostly square to the grid, as wires run, with a few slanting ones (a wire bent by hand).
+    const run = () => {
+      const from = point();
+      const kind = roll();
+      const to = kind < 0.45 ? { x: from.x + Math.round(roll() * 900 - 450), y: from.y } : kind < 0.9 ? { x: from.x, y: from.y + Math.round(roll() * 900 - 450) } : point();
+      return [from, to] as const;
+    };
+    const laid = new LaidRuns();
+    const all: (readonly [{ x: number; y: number }, { x: number; y: number }])[] = [];
+    let crossings = 0;
+    for (let i = 0; i < 600; i++) {
+      const [from, to] = run();
+      const every = all.flatMap(([p, q]) => crossing(from, to, p, q)?.t ?? []);
+      expect(laid.crossings(from, to), `run ${String(i)}`).toEqual(every);
+      crossings += every.length;
+      laid.add(from, to);
+      all.push([from, to]);
+    }
+    expect(crossings).toBeGreaterThan(1000);
   });
 });
 

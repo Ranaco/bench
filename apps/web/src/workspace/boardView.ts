@@ -8,6 +8,12 @@ import { cantTilt, FrameMeter, onTouchOnly, SLOWEST_FPS } from '../builder/tiltC
 /** Flat, as a schematic, or tilted into a table with the real parts standing on it. */
 export type Space = '2d' | '3d';
 
+/** The sway the board is watched through a second time (see `choose`): how far round, and how long each way, ms. */
+const SWAY = (6 * Math.PI) / 180;
+const SWAY_MS = 450;
+/** How many looks the board gets, at most, before it's called too slow for 3D. */
+const LOOKS = 3;
+
 export interface BoardView {
   /** What's chosen: the board glides there. */
   readonly space: Space;
@@ -136,10 +142,7 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
     // The first time, watch how fast the browser draws the board leaning back: too slow, and it goes back to 2D. (With
     // "reduce motion" there's no leaning back to watch, only a cut.)
     const meter = timed.current || reducedMotion() ? undefined : new FrameMeter();
-    meter?.start();
-    camera.glideTo(OPENING, () => {
-      const fps = meter?.stop();
-      if (fps === undefined) return;
+    const settle = (fps: number) => {
       if (fps >= SLOWEST_FPS) {
         timed.current = true;
         return;
@@ -148,6 +151,37 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
       setBlocked(why);
       setNote(why);
       flatten(false);
+    };
+    // The first look is the board leaning back, which is also when the 3D parts are fetched, built and first drawn:
+    // on a big board that takes a moment, and says nothing about how fast the browser draws once they're there. So a
+    // look that came out slow, or saw too few frames to tell, is taken again, swaying a little to one side and back,
+    // up to LOOKS times in all: the best of them is what counts.
+    let best = 0;
+    const look = (taken: number, watched: FrameMeter) => {
+      best = Math.max(best, watched.stop());
+      if (best >= SLOWEST_FPS || taken >= LOOKS) {
+        settle(best);
+        return;
+      }
+      const again = new FrameMeter();
+      again.start();
+      camera.glideTo(
+        { azimuth: OPENING.azimuth - SWAY },
+        () => {
+          camera.glideTo(
+            OPENING,
+            () => {
+              look(taken + 1, again);
+            },
+            SWAY_MS,
+          );
+        },
+        SWAY_MS,
+      );
+    };
+    meter?.start();
+    camera.glideTo(OPENING, () => {
+      if (meter) look(1, meter);
     });
   };
 

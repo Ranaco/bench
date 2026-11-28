@@ -33,6 +33,9 @@ interface Board3dProps {
   readonly onStanding: (ids: readonly string[]) => void;
 }
 
+/** The ids in a list joined by spaces: none, from an empty one (splitting that gives one id of nothing). */
+const idsOf = (joined: string): Set<string> => new Set(joined === '' ? [] : joined.split(' '));
+
 /**
  * The 3D parts over the tilted board (docs/3d.md). Loaded on its own the first time the board goes 3D: three.js
  * comes with it. It draws only when the camera, the parts, the live circuit or the selection change, never in a loop.
@@ -72,6 +75,9 @@ export default function Board3d(props: Board3dProps) {
       made.render();
       canvas.dataset.frames = String(made.frames());
       canvas.dataset.wires = String(made.wireCount());
+      const cost = made.cost();
+      canvas.dataset.calls = String(cost.calls);
+      canvas.dataset.triangles = String(cost.triangles);
       // Which models stand, once it's drawn them: a model loaded a moment later is told then.
       const standing = made.standing();
       const key = standing.join(' ');
@@ -118,13 +124,13 @@ export default function Board3d(props: Board3dProps) {
   useEffect(() => {
     if (!scene) return;
     scene.setParts(parts, wires, {
-      selected: new Set(selectedKey.split(' ')),
+      selected: idsOf(selectedKey),
       hovered,
-      held: new Set(heldKey.split(' ')),
+      held: idsOf(heldKey),
       lifter,
-      selectedWires: new Set(selectedWiresKey.split(' ')),
+      selectedWires: idsOf(selectedWiresKey),
       stems: trace,
-      pads: padsKey === '*' ? 'all' : new Set(padsKey.split(' ')),
+      pads: padsKey === '*' ? 'all' : idsOf(padsKey),
       draft: draftKey === '' ? undefined : (JSON.parse(draftKey) as Board3dProps['draft']),
     });
     if (risen.current) {

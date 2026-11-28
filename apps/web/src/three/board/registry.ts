@@ -47,7 +47,13 @@ const SHAFT: ReadonlySet<string> = new Set(['shaft']);
 
 const knob: Kind3d<KnobModel> = {
   key: () => 'knob',
-  build: buildKnob,
+  // Closed up on the board, its inside can't be seen: the two tinted arcs over its track (a shape of their own for
+  // every turn of the knob) aren't drawn, which lets resting knobs be drawn together.
+  build: () => {
+    const model = buildKnob();
+    model.setTinted(false);
+    return model;
+  },
   stance: () => ({ euler: [0, 0, 0] }),
   pins: () => ({ a: 'pin1', wiper: 'pin2', b: 'pin3' }),
   info: KNOB_INFO,

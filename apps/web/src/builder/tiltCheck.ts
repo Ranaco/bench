@@ -5,6 +5,8 @@
 
 /** Below this many frames a second while the tilted board moves, 3D is too slow to use. */
 export const SLOWEST_FPS = 20;
+/** Fewer frames than this in a glide are too few to take a middle from. */
+const ENOUGH_FRAMES = 5;
 
 /** Why the board can't be shown in 3D here, or undefined if nothing rules it out before trying. */
 export function cantTilt(): string | undefined {
@@ -57,7 +59,7 @@ export class FrameMeter {
    */
   stop(): number {
     cancelAnimationFrame(this.running);
-    if (this.gaps.length < 5) return (1000 * this.gaps.length) / Math.max(performance.now() - this.began, 1);
+    if (this.gaps.length < ENOUGH_FRAMES) return (1000 * this.gaps.length) / Math.max(performance.now() - this.began, 1);
     const sorted = [...this.gaps].sort((a, b) => a - b);
     return 1000 / sorted[Math.floor(sorted.length / 2)];
   }

@@ -37,7 +37,7 @@ import {
 import { boardMayTake } from './keys';
 import { MM_PER_UNIT } from '../three/board/scale';
 import { CATALOG, GRID, pinAt, snap } from './catalog';
-import { boardRoutes, draftRoute } from './detour';
+import { boardRoutesWithin, draftRoute } from './detour';
 import { VIEWS } from '../kinds/views';
 import { turnOf } from '../kinds/knob/model';
 import { liveTarget, measure, type MeterState, type ProbeTarget, type Tool } from './meter';
@@ -373,10 +373,32 @@ type Drawn = 'plain' | 'traced' | 'modelled';
 /** Nothing to listen to: the board isn't tilted. */
 const NO_TILT = () => () => undefined;
 /**
+ * How long one drawing of the board gives to finding wires their ways round parts, ms. A frame is 16 ms, and has the
+ * circuit to move on and the board to draw as well.
+ */
+const ROUTING_MS = 5;
+/** While that's still going on, how often the board is drawn again with the ways found so far, ms. */
+const ROUTES_SHOWN_MS = 250;
+
+/**
  * The most the tilted board is laid out at, in pixels (width × height): enough to stay sharp up close, and what
  * tools/probes/tilt_perf.py measured as still drawing at full speed.
  */
 const TABLE_PIXELS = 12e6;
+/**
+ * The tilted board is laid out for a patch a little bigger than what's in view, its edges on round numbers (this many
+ * to its longer side, about), and at a round number of pixels to the unit (this many steps to a doubling). Laying
+ * out a big board takes the browser longer than a frame: on round numbers it does it now and then as the view
+ * turns, and in between only has to tilt what it has already drawn.
+ */
+const TABLE_STEPS = 6;
+const SCALE_STEPS = 4;
+
+/** What a press would do to what's under the pointer in 3D, and the pointer that says so. */
+type HoverWork = 'lift' | 'pad' | 'wire' | 'work' | 'grab';
+const HOVER_CURSOR: Readonly<Record<HoverWork, string>> = { lift: 'ns-resize', pad: 'crosshair', wire: 'pointer', work: 'pointer', grab: 'grab' };
+const hoverWorkOf = (picked: Picked | undefined): HoverWork | undefined =>
+  picked ? (picked.handle ? 'lift' : picked.pin !== undefined ? 'pad' : picked.wire !== undefined ? 'wire' : picked.actuator ? 'work' : 'grab') : undefined;
 
 export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const { board, sim, selection, ghost, tilt } = props;
@@ -388,6 +410,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   // Tilted, the board is drawn again whenever the 3D camera moves, as it is when the 2D view does.
   const pose = useSyncExternalStore(tilt?.subscribe ?? NO_TILT, () => tilt?.getPose());
   const [gesture, setGesture] = useState<Gesture | undefined>(undefined);
+  const [, drawAgain] = useState(0);
   const [hoverPin, setHoverPin] = useState<PinRef | undefined>(undefined);
   /** In 3D, the model under the pointer: it glows a little, and the pointer shows what a press would do. */
   const [hoverModel, setHoverModel] = useState<Picked | undefined>(undefined);
@@ -395,6 +418,22 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const [padAt, setPadAt] = useState<Point>({ x: 0, y: 0 });
   const [spaceHeld, setSpaceHeld] = useState(false);
   const hovering = useRef(false);
+  /** The element the 3D pointer was last shown on, and as what (see `pointAs`). */
+  const pointed = useRef<{ readonly element: HTMLElement | SVGElement; readonly cursor: string } | undefined>(undefined);
+  /**
+   * In 3D, shows what a press would do by the pointer's shape, on the one element under it. (A rule for everything
+   * on the board would have the browser work out every element's style again each time the pointer crossed a part:
+   * on a big board, longer than a frame.)
+   */
+  const pointAs = (target: EventTarget | null, work: HoverWork | undefined) => {
+    const element = target instanceof HTMLElement || target instanceof SVGElement ? target : undefined;
+    const cursor = work ? HOVER_CURSOR[work] : '';
+    const was = pointed.current;
+    if (was?.element === element && was?.cursor === cursor) return;
+    if (was) was.element.style.cursor = '';
+    if (element && cursor !== '') element.style.cursor = cursor;
+    pointed.current = element && cursor !== '' ? { element, cursor } : undefined;
+  };
   /** A right-button press: a drag pans, a click opens the menu. */
   const rightPress = useRef<{ x: number; y: number; moved: boolean } | undefined>(undefined);
   /** Push buttons held down, by the pointer holding each: two fingers can hold two buttons. */
@@ -411,10 +450,15 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     const size = camera.size;
     const m = boardToScreen(pose, size);
     const back = inverse(m);
-    const patch = boardInView(pose, size);
+    const seen = boardInView(pose, size);
+    const step = 2 ** Math.round(Math.log2(Math.max(seen.width, seen.height, 1) / TABLE_STEPS));
+    const [left, top] = [Math.floor(seen.x / step) * step, Math.floor(seen.y / step) * step];
+    const patch = { x: left, y: top, width: Math.ceil((seen.x + seen.width) / step) * step - left, height: Math.ceil((seen.y + seen.height) / step) * step - top };
     const nearest = scaleIn(m, apply(back, { x: size.width / 2, y: size.height }));
     const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio;
-    const k = Math.min(nearest, Math.sqrt(TABLE_PIXELS / (dpr * dpr) / Math.max(patch.width * patch.height, 1)));
+    // Up to the next round number where sharpness asks, down to the one below where the budget does.
+    const round = (value: number, way: (x: number) => number) => 2 ** (way(Math.log2(value) * SCALE_STEPS) / SCALE_STEPS);
+    const k = Math.min(round(nearest, Math.ceil), round(Math.sqrt(TABLE_PIXELS / (dpr * dpr) / Math.max(patch.width * patch.height, 1)), Math.floor));
     return { m, back, patch, k };
   })();
   const box = table?.patch ?? camera.viewBox;
@@ -433,7 +477,24 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   // Cheap to work out, and the canvas only re-renders on gestures: the live layers handle every frame.
   const parts = new Map(shown.parts.map((p) => [p.id, p]));
   // Each wire's route: its usual one where that's clear, else a way round the parts in its way (builder/detour.ts).
-  const routed = boardRoutes(shown);
+  // Finding those ways gets a few milliseconds of a frame, however big the board. A wire it didn't get to is drawn as
+  // it was for now; the looking carries on in the frames after, and the board is drawn again once every wire has
+  // had its turn (and now and then on the way, on a board so big that takes a while).
+  // In 3D the flat wires aren't drawn (unless they're traced under the models): their routes are still kept up, but
+  // a frame gives that no more than the one look it always gets.
+  const routingMs = tilt && !(props.trace ?? false) ? 0 : ROUTING_MS;
+  const { routes: routed, settled: routesSettled } = boardRoutesWithin(shown, routingMs);
+  useEffect(() => {
+    if (routesSettled) return;
+    const began = performance.now();
+    let frame = requestAnimationFrame(function carryOn() {
+      if (boardRoutesWithin(shown, routingMs).settled || performance.now() - began > ROUTES_SHOWN_MS) drawAgain((n) => n + 1);
+      else frame = requestAnimationFrame(carryOn);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  });
   const routes = shown.wires.flatMap((wire) => {
     const points = routed.get(wire.id);
     return points ? [{ wire, id: wire.id, points, d: roundedPath(points) }] : [];
@@ -1027,6 +1088,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     // In 3D, with nothing held: what's under the pointer, so it can show what a press would take hold of.
     if (tilt && !gesture && event.pointerType !== 'touch') {
       const picked = tilt.pick(event.clientX, event.clientY);
+      pointAs(event.target, hoverWorkOf(picked));
       const same = (['part', 'actuator', 'wire', 'handle', 'pin'] as const).every((key) => picked?.[key] === hoverModel?.[key]);
       if (!same) {
         setHoverModel(picked);
@@ -1189,17 +1251,12 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   })();
   const lifted = gesture?.type === 'move' && gesture.moved ? gesture.ids : spinning ? [spinning.part] : [];
   // What a press would do, shown by the pointer: take hold of a model, or work it (turn a knob, hold a shaft).
-  const hoverWork = hoverModel
-    ? hoverModel.handle
-      ? 'lift'
-      : hoverModel.pin !== undefined
-        ? 'pad'
-        : hoverModel.wire !== undefined
-          ? 'wire'
-          : hoverModel.actuator
-            ? 'work'
-            : 'grab'
-    : undefined;
+  const hoverWork = hoverWorkOf(hoverModel);
+  // Nothing under the pointer any more (it left, a press began, or the board went back to 2D): its shape goes back to
+  // the board's own.
+  useEffect(() => {
+    if (!hoverModel || !tilt) pointAs(null, undefined);
+  });
   // In 3D, the pin a wire would start from or land on, and where its name goes: beside the pointer.
   const padNamed = (() => {
     if (!tilt) return undefined;

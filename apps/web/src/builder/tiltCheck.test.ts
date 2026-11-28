@@ -54,4 +54,11 @@ describe('the frame meter', () => {
     now = 820;
     expect(meter.stop()).toBeLessThan(SLOWEST_FPS);
   });
+
+  it('gives the middle frame time once it has seen a handful of frames', () => {
+    const meter = new FrameMeter();
+    meter.start();
+    for (let i = 1; i <= 6; i++) frame(i * 100);
+    expect(meter.stop()).toBeCloseTo(10, 0);
+  });
 });

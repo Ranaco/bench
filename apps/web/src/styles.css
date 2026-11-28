@@ -351,6 +351,16 @@ input {
   line-height: 1.4;
 }
 
+/* At the top of the board, between the view switch and the zoom, while the circuit runs in slow motion (see PaceNote). */
+.pace-note {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  max-width: min(420px, calc(100% - 420px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
 /* The 3D parts, over the tilted board and under the meter: they take no pointer events (the board asks them). */
 .board-3d-layer,
 .board-3d {
@@ -396,35 +406,19 @@ input {
   pointer-events: none;
 }
 
-/* In 3D, what a press would do shows on the pointer: take hold of a model, or work it (turn a knob, hold a shaft). */
-.canvas[data-hover='grab'] .board,
-.canvas[data-hover='grab'] .board * {
-  cursor: grab;
-}
-
-.canvas[data-hover='work'] .board,
-.canvas[data-hover='work'] .board *,
-.canvas[data-hover='wire'] .board,
-.canvas[data-hover='wire'] .board * {
-  cursor: pointer;
-}
-
+/*
+ * In 3D, what a press would do shows on the pointer: take hold of a model, work it (turn a knob, hold a shaft), start
+ * a wire. BoardCanvas sets that on the one element under the pointer (see pointAs), not by a rule here: a rule for
+ * everything on the board has every element's style worked out again whenever the pointer crosses a part.
+ */
 .board.spinning,
 .board.spinning * {
   cursor: grabbing;
 }
 
-.canvas[data-hover='lift'] .board,
-.canvas[data-hover='lift'] .board *,
 .board.raising,
 .board.raising * {
   cursor: ns-resize;
-}
-
-/* In 3D, over a pin's point: a wire starts there. Its name and voltage go beside the pointer. */
-.canvas[data-hover='pad'] .board,
-.canvas[data-hover='pad'] .board * {
-  cursor: crosshair;
 }
 
 .pad-tip {

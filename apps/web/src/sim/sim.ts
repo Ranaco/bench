@@ -2,7 +2,7 @@
  * The board, simulated: the live circuit kept in step with the board, time moving on (with the ESP32's program, if
  * there is one), what happens over time recorded, and a fresh reading of everything for whoever's drawing it.
  */
-import { Circuit, DEFAULTS, type Esp32Model, type Part, type ServoModel } from '@bench/engine';
+import { Circuit, DEFAULTS, TICK, type Esp32Model, type Part, type ServoModel } from '@bench/engine';
 import { netsOf, type Board } from '../builder/board';
 import { ESP32_GPIOS } from '../kinds/esp32/board';
 import { flowSpeed } from '../flow';
@@ -23,6 +23,7 @@ const EMPTY: BoardSnapshot = {
   notWritten: [],
   error: undefined,
   unpowered: 0,
+  pace: 1,
   programs: {},
   program: undefined,
   readout: undefined,
@@ -34,6 +35,28 @@ function message(error: unknown): string {
 
 /** The most circuit time a slow program can leave owing: past this, the board just runs behind real time. */
 const MAX_BACKLOG = 0.25;
+/** How much asked-for time the pace is worked out over, s. */
+const PACE_SECONDS = 0.5;
+
+/** How often, at most, a board that's catching up tells its listeners where it's got to, ms: about once a frame. */
+const SHOWN_EVERY_MS = 12;
+
+/**
+ * Lets the page do whatever else is waiting (draw a frame that's due, take a click), then carries straight on: not
+ * a wait for the next frame, which would hold a board back that was only waiting on its program.
+ */
+function letThePageIn(): Promise<void> {
+  const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (scheduler?.yield) return scheduler.yield();
+  return new Promise<void>((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    channel.port2.postMessage(undefined);
+  });
+}
 
 export class BoardSim {
   readonly circuit = new Circuit();
@@ -41,6 +64,22 @@ export class BoardSim {
   private readonly programs: Programs;
   private backlog = 0;
   private draining: Promise<void> | undefined;
+  /**
+   * The longest the circuit is moved on for at a stretch before the page gets a turn, ms. On a board too big to work
+   * out as fast as it happens, the circuit's time then passes slower than the clock's (see `pace`) and the page
+   * stays as quick as ever, rather than each frame taking longer and longer. Infinity (as it starts, and for tests):
+   * every step moves on all the time it's asked to, however long that takes.
+   *
+   * With no program on the board, a frame moves the circuit on for this long and lets go of the rest of the time it
+   * was asked for. With one, time is owed (up to MAX_BACKLOG) and worked off in stretches of this much work on the
+   * circuit, the page let in between them: time spent waiting on the program isn't time the page was kept waiting,
+   * so it isn't counted.
+   */
+  frameBudget = Infinity;
+  /** Time asked for and time moved on since the pace was last worked out, s, and the pace then. */
+  private asked = 0;
+  private moved = 0;
+  private pace = 1;
   /** How far each wire's flow dots have travelled, by wire id. */
   private readonly flows = new Map<string, number>();
   /** Each part's average current over the last frame's ticks: what the flow dots show. */
@@ -164,6 +203,7 @@ export class BoardSim {
       this.step(dt);
       return Promise.resolve();
     }
+    this.asked += dt;
     this.backlog = Math.min(this.backlog + dt, MAX_BACKLOG);
     this.draining ??= this.drain().finally(() => {
       this.draining = undefined;
@@ -172,17 +212,32 @@ export class BoardSim {
   }
 
   private async drain(): Promise<void> {
+    let moved = 0;
+    let shown = performance.now();
     while (this.backlog > 0 && this.programs.active) {
-      const dt = this.backlog;
-      this.backlog = 0;
+      const until = this.circuit.worked + this.frameBudget;
       try {
-        await this.programs.step(dt);
+        // A tick at a time, for a stretch (always one: time has to pass).
+        do {
+          const dt = this.frameBudget === Infinity ? this.backlog : Math.min(this.backlog, TICK);
+          this.backlog = this.backlog - dt < 1e-12 ? 0 : this.backlog - dt;
+          await this.programs.step(dt);
+          moved += dt;
+        } while (this.backlog > 0 && this.circuit.worked < until);
         this.stepError = undefined;
       } catch (error) {
         this.stepError = message(error);
       }
-      this.afterStep(dt);
+      // Caught up, or a frame's worth of clock since the listeners last heard: tell them. Then, with time still
+      // owed, the page gets its turn before the next stretch.
+      if (this.backlog === 0 || performance.now() - shown >= SHOWN_EVERY_MS) {
+        this.afterStep(moved);
+        moved = 0;
+        shown = performance.now();
+      }
+      if (this.backlog > 0) await letThePageIn();
     }
+    if (moved > 0) this.afterStep(moved);
   }
 
   /**
@@ -214,17 +269,37 @@ export class BoardSim {
       void this.advance(dt);
       return;
     }
+    this.asked += dt;
+    let moved = 0;
     try {
-      this.circuit.step(dt);
+      if (dt <= 0 || this.frameBudget === Infinity) {
+        this.circuit.step(dt);
+        moved = dt;
+      } else {
+        // A tick at a time, for as long as the frame allows (always one: time has to pass). What's left of the time
+        // asked for is let go: the circuit runs slow, it doesn't fall behind and then race to catch up.
+        const until = performance.now() + this.frameBudget;
+        do {
+          const slice = Math.min(TICK, dt - moved);
+          this.circuit.step(slice);
+          moved += slice;
+        } while (dt - moved > 1e-12 && performance.now() < until);
+      }
       this.stepError = undefined;
     } catch (error) {
       this.stepError = message(error);
     }
-    this.afterStep(dt);
+    this.afterStep(moved);
   }
 
   /** After the circuit's moved on: the flow dots, the records over time, and a fresh snapshot for every listener. */
   private afterStep(dt: number): void {
+    this.moved += dt;
+    if (this.asked >= PACE_SECONDS) {
+      this.pace = Math.min(1, this.moved / this.asked);
+      this.asked = 0;
+      this.moved = 0;
+    }
     this.averages = this.circuit.averageCurrents();
     for (const [id, live] of this.live.wires) {
       const amps = this.stepError ? 0 : (this.averages.get(live.wire) ?? this.wireAmps(live));
@@ -333,6 +408,7 @@ export class BoardSim {
       notWritten,
       error: this.stepError ?? this.live.buildError,
       unpowered: this.quietSince === undefined ? 0 : c.time - this.quietSince,
+      pace: this.pace,
       programs,
       // The first chip's, for anything that only needs one.
       program: Object.values(programs).at(0),

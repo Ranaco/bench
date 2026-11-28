@@ -12,6 +12,10 @@ For each size (the board once, then a grid of copies of it) it reports, in Edge 
 A size of 3 is a 3 x 3 grid: nine copies. With --joined, every copy's ground is wired to the next one's, so the
 whole board is one circuit, as a real build is (separate circuits are an easier case). It reads the project
 folder and never writes to it.
+
+The part dragged is the first one in view and not under anything, and after each drag it says how far the part
+went: a drag that moved nothing measured nothing, and says so. (The chips' programs run only on the board by
+itself, size 1: the copies' chips sit idle. For boards whose chips are all switching pins, time the engine itself.)
 """
 import copy
 import json
@@ -93,6 +97,35 @@ def timed(page, what, act):
     return r
 
 
+# A part to drag: the first one whose middle is well inside the canvas and not under anything else.
+PICK = """() => {
+  const canvas = document.querySelector('.canvas').getBoundingClientRect();
+  for (const part of document.querySelectorAll('.part[data-part]')) {
+    const r = part.querySelector('.part-hit')?.getBoundingClientRect();
+    if (!r) continue;
+    const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+    if (x < canvas.left + 40 || x > canvas.right - 200 || y < canvas.top + 40 || y > canvas.bottom - 120) continue;
+    if (document.elementFromPoint(x, y)?.closest('[data-part]') !== part) continue;
+    return { id: part.dataset.part, x, y };
+  }
+  return null;
+}"""
+# In 3D, a part with a model: its symbol is hidden (so nothing of it is "under the pointer" on the page), and its
+# middle on the table is under its model.
+PICK_MODEL = """() => {
+  const canvas = document.querySelector('.canvas').getBoundingClientRect();
+  for (const part of document.querySelectorAll('.part.modelled[data-part]')) {
+    const r = part.querySelector('.part-hit')?.getBoundingClientRect();
+    if (!r) continue;
+    const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+    if (x < canvas.left + 80 || x > canvas.right - 260 || y < canvas.top + 80 || y > canvas.bottom - 160) continue;
+    return { id: part.dataset.part, x, y };
+  }
+  return null;
+}"""
+WHERE = """(id) => { const r = document.querySelector(`.part[data-part="${id}"] .part-hit`).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }"""
+
+
 def wiggle(page, box, steps=60):
     for i in range(steps):
         page.mouse.move(box["x"] + box["width"] * (0.2 + 0.6 * i / steps), box["y"] + box["height"] * (0.3 + 0.3 * ((i % 10) / 10)))
@@ -124,23 +157,36 @@ with sync_playwright() as pw:
         timed(page, "left alone, the circuit running", lambda: page.wait_for_timeout(2500))
         timed(page, "the pointer moving over the board", lambda: wiggle(page, box))
         # Drag the first part of the board a few grid steps and back.
-        first = page.evaluate("""() => { const r = document.querySelector('.part[data-part] .part-hit').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }""")
+        first = page.evaluate(PICK)
+        moved = {}
 
         def drag(at, on_model=False):
             page.mouse.move(at["x"], at["y"])
+            # In 3D the page has to see the pointer over the part before a press can take hold of it.
+            page.wait_for_timeout(120)
             page.mouse.down()
             for i in range(1, 31):
                 page.mouse.move(at["x"] + 4 * i, at["y"] + 2 * i)
                 page.wait_for_timeout(16)
+            # A drag that moves nothing measures nothing: how far the part has come is part of the result.
+            far = page.evaluate(WHERE, at["id"])
+            moved["px"] = round(((far["x"] - at["x"]) ** 2 + (far["y"] - at["y"]) ** 2) ** 0.5)
             for i in range(30, 0, -1):
                 page.mouse.move(at["x"] + 4 * i, at["y"] + 2 * i)
                 page.wait_for_timeout(16)
             page.mouse.move(at["x"], at["y"])
             page.mouse.up()
 
-        timed(page, "dragging one part across the board", lambda: drag(first))
+        if first:
+            timed(page, f"dragging {first['id']} across the board", lambda: drag(first))
+            print(f"      ({first['id']} moved {moved['px']} px)" if moved["px"] > 20 else f"      THE PART DID NOT MOVE ({moved['px']} px): this drag measured nothing")
+        else:
+            print("    no part in view to drag")
 
         print("  3D")
+        # A moment for the drop to be taken in: the page times its first tilted frames to decide whether it can
+        # show 3D at all, and shouldn't be caught in the middle of something else.
+        page.wait_for_timeout(1000)
         t0 = time.perf_counter()
         page.keyboard.press("3")
         page.wait_for_function("() => Number(document.querySelector('canvas.board-3d')?.dataset.frames ?? 0) > 0 || document.querySelector('.view-note')?.textContent?.includes('stays 2D')", timeout=120000)
@@ -153,6 +199,14 @@ with sync_playwright() as pw:
             timed(page, "left alone, the circuit running", lambda: page.wait_for_timeout(2500))
             timed(page, "the pointer moving over the board", lambda: wiggle(page, box))
 
+            # The drag before the view is turned: a part's middle on screen is where it is on the table only from here.
+            first = page.evaluate(PICK_MODEL)
+            if first:
+                timed(page, f"dragging {first['id']} across the table", lambda: drag(first))
+                print(f"      ({first['id']} moved {moved['px']} px)" if moved["px"] > 20 else f"      THE PART DID NOT MOVE ({moved['px']} px): this drag measured nothing")
+            else:
+                print("    no part in view to drag")
+
             def orbit():
                 x0, y0 = box["x"] + box["width"] * 0.9, box["y"] + box["height"] * 0.9
                 page.mouse.move(x0, y0)
@@ -163,8 +217,6 @@ with sync_playwright() as pw:
                 page.mouse.up()
 
             timed(page, "turning the view", orbit)
-            first = page.evaluate("""() => { const r = document.querySelector('.part[data-part] .part-hit').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }""")
-            timed(page, "dragging one part across the table", lambda: drag(first))
         print("    page errors:", errors[:2] or "none")
         page.close()
     browser.close()

@@ -88,6 +88,13 @@ with sync_playwright() as pw:
     # Into 3D, with the key.
     page.keyboard.press("3")
     page.wait_for_timeout(1800)
+    if FIREFOX:
+        # A browser that draws the tilted board slowly is given up to three looks before it's sent back to 2D (the
+        # first is also when the 3D parts load): a few seconds in all.
+        try:
+            page.wait_for_function("() => document.querySelector('.view-note')?.textContent?.includes('stays 2D')", timeout=8000)
+        except Exception:
+            pass
     s = page.evaluate(STATE)
     print("      3D:", json.dumps(s))
     if not s["tilted"]:

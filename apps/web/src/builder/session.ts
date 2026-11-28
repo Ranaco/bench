@@ -137,6 +137,11 @@ export function useSession(): Session {
 
 /** Longest step taken in one frame, so a backgrounded tab doesn't leap ahead. */
 const MAX_DT = 0.05;
+/**
+ * The most of a frame that goes on moving the circuit on, ms: about half of the 16 ms a frame has, the rest being
+ * for drawing it. A board that needs more runs in slow motion (see BoardSim.frameBudget) and says so.
+ */
+const SIM_MS = 8;
 /** How far a duplicate or a pasted copy lands from the last one: two grid squares down and right. */
 const COPY_OFFSET = 2 * GRID;
 
@@ -206,9 +211,11 @@ export function useSessionState(source: SessionSource, parts: readonly PartKind[
   useEffect(() => {
     latest.current = source;
   });
-  const [sim] = useState(
-    () => new BoardSim((_chip, _id, program) => new WorkerTransport(program), source.codeFor, source.programFor ?? (() => SHARED_PROGRAM)),
-  );
+  const [sim] = useState(() => {
+    const made = new BoardSim((_chip, _id, program) => new WorkerTransport(program), source.codeFor, source.programFor ?? (() => SHARED_PROGRAM));
+    made.frameBudget = SIM_MS;
+    return made;
+  });
 
   // New code for the parts: those whose code changed are rebuilt with it.
   const { codeFor, programFor } = source;

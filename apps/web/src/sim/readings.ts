@@ -292,6 +292,11 @@ export interface BoardSnapshot {
   readonly error: string | undefined;
   /** Seconds since every battery on the board stopped supplying current (unplugged, or switched off). */
   readonly unpowered: number;
+  /**
+   * How fast the circuit's time is passing against the clock's: 1 when it keeps up, less when there's more on the
+   * board than can be worked out in the time a frame allows (see BoardSim.frameBudget).
+   */
+  readonly pace: number;
   /** The program on each of the board's ESP32s, by the chip's part id. */
   readonly programs: Readonly<Record<string, ProgramReading>>;
   /** The first ESP32's program, if there is one: for anything that only needs one. */
