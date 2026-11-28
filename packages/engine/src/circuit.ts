@@ -1,5 +1,6 @@
 import { SingularMatrix, solveAllInPlace, solveInPlace } from './linear';
 import { FLICKER_FUSION_HZ, SeenAverage } from './seen';
+import { SparseSolver, type Elimination, type SolverTally } from './sparse';
 import {
   AMBIENT_CELSIUS,
   GROUND,
@@ -24,8 +25,8 @@ export const TICK = 0.001;
  */
 export const FIRST_STEP = 1e-8;
 
-/** A whisper of conductance from every node to ground, so no node floats. */
-const GMIN = 1e-12;
+/** A whisper of conductance from every node to ground, so no node floats, S. */
+export const GMIN = 1e-12;
 /** Newton guesses allowed per solve before giving up. */
 const MAX_ITERATIONS = 200;
 /** A junction has settled when its voltage moves less than this between guesses… */
@@ -106,7 +107,7 @@ interface Controlled extends Guessed {
  * Guesses are kept per part and per pair of nodes, so a junction and a current it controls (a transistor's
  * base-emitter junction, and the collector current it sets) always share one guess.
  */
-const guessKey = (a: Node, b: Node) => `${String(a)}>${String(b)}`;
+const guessKey = (a: Node, b: Node) => a * 2 ** 21 + b;
 
 /** A solved linear system, with the stamps that produced it. */
 /**
@@ -126,6 +127,38 @@ interface Solved {
   readonly assembly: Assembly;
   readonly solution: Float64Array;
   readonly nodeCount: number;
+  /** Each part's power in this solve, W, once anything has asked for one (see powerOf). */
+  watts?: Map<Part, number>;
+}
+
+/**
+ * Told of every answer the quick solver (sparse.ts) gives, with the equations it answers: `matrix()` is them in
+ * full, n × n. Tests set one to check each answer against the plain elimination's.
+ */
+export interface SolveWatcher {
+  /** `x` was given as the answer to `matrix · x = b`. */
+  solved(n: number, matrix: () => Float64Array, b: Float64Array, x: Float64Array): void;
+  /** `ohms` was given as x[a] − x[b] where `matrix · x` is 1 at a and −1 at b (either can be −1: ground). */
+  measured(n: number, matrix: () => Float64Array, a: number, b: number, ohms: number): void;
+}
+
+let watcher: SolveWatcher | undefined;
+
+/** Sets (or, with undefined, takes away) what's told of every answer the quick solver gives. For tests. */
+export function watchSolves(next: SolveWatcher | undefined): void {
+  watcher = next;
+}
+
+/** How big a circuit's equations are, and how its solver has been getting on with them. */
+export interface SolverReport extends SolverTally {
+  /** How many equations: one for each node, and one for each voltage source. */
+  readonly equations: number;
+  /** How many of the matrix's equations × equations places have a number in them… */
+  readonly entries: number;
+  /** …and how many numbers its elimination holds: those, and what it fills in. 0 when the last solve was the plain one's. */
+  readonly eliminated: number;
+  /** How many numbers the last elimination changed. */
+  readonly steps: number;
 }
 
 /**
@@ -140,11 +173,16 @@ export class Circuit {
   ambient = AMBIENT_CELSIUS;
   /** How the last step went. */
   lastStep: StepResult = { converged: true, iterations: 0, unsettled: [] };
+  /**
+   * Milliseconds spent in step() since the circuit was made, by the clock: what moving it on has cost whoever is
+   * waiting for it (a page with a frame to draw can give it only so much at a time).
+   */
+  worked = 0;
 
   private readonly nodeNames: string[] = ['ground'];
   private readonly parts: Part[] = [];
   private readonly missing = new Map<Part, Map<Method, NotWrittenYet>>();
-  private readonly junctionVolts = new Map<Part, Map<string, number>>();
+  private readonly junctionVolts = new Map<Part, Map<number, number>>();
   private readonly internals = new Map<Part, Map<string, Node>>();
   /**
    * Each part's current as the last solve left it, read before the parts
@@ -173,6 +211,8 @@ export class Circuit {
   firstStep = FIRST_STEP;
   /** Nodes given back by `release`, reused before new ones are made. */
   private readonly spare: Node[] = [];
+  /** Solves each guess's equations; it learns the circuit's shape, and starts again when a part is added or taken out. */
+  private readonly solver = new SparseSolver();
 
   /**
    * Adds a node and returns it. A node keeps its number for as long as it's in
@@ -211,6 +251,7 @@ export class Circuit {
     this.parts.push(part);
     this.measured.delete(part);
     this.sudden = true;
+    this.solver.forget();
     return part;
   }
 
@@ -224,6 +265,7 @@ export class Circuit {
     if (index === -1) return;
     this.parts.splice(index, 1);
     this.sudden = true;
+    this.solver.forget();
     this.missing.delete(part);
     this.measured.delete(part);
     this.sums.delete(part);
@@ -243,6 +285,8 @@ export class Circuit {
     if (index === -1) throw new Error(`${old.name} isn't in this circuit`);
     this.parts[index] = next;
     this.sudden = true;
+    // The solver keeps what it's learnt: a part swapped in where another was (a knob turned, a burnt LED replaced)
+    // nearly always stamps the same places, and if this one doesn't, the solver sees that for itself.
     this.missing.delete(old);
     this.measured.delete(old);
     this.sums.delete(old);
@@ -262,6 +306,15 @@ export class Circuit {
    * results don't depend on how time is chopped up. `step(0)` just solves.
    */
   step(dt: number): StepResult {
+    const began = performance.now();
+    try {
+      return this.moveOn(dt);
+    } finally {
+      this.worked += performance.now() - began;
+    }
+  }
+
+  private moveOn(dt: number): StepResult {
     this.pending += Math.max(dt, 0);
     const due = Math.floor(this.pending / TICK + 1e-9);
     if (due === 0) {
@@ -348,12 +401,29 @@ export class Circuit {
     }
   }
 
+  /** The size of the last solve's equations, and how the solver has got on since the circuit was made. */
+  solverReport(): SolverReport {
+    const last = this.last;
+    const equations = last ? last.nodeCount + last.assembly.voltageSources.length : 0;
+    const eliminated = last?.assembly.eliminated;
+    return { ...this.solver.tally, equations, entries: this.solver.entries, eliminated: eliminated?.slots ?? 0, steps: eliminated?.steps ?? 0 };
+  }
+
   /** Watts `part` is turning into heat (or light), or negative when it's supplying power. */
   powerOf(part: Part): number {
-    if (!this.last) return 0;
-    let watts = 0;
-    for (const flow of this.flows(this.last)) if (flow.owner === part) watts += flow.watts;
-    return watts;
+    const last = this.last;
+    if (!last) return 0;
+    // Every part's at once, the first time one is asked for: a board asks for them all, and going over every
+    // current for each would be the board's size squared.
+    let watts = last.watts;
+    if (!watts) {
+      const sums = new Map<Part, number>();
+      this.eachFlow(last, (a, b, amps, power, owner) => {
+        if (owner) sums.set(owner, (sums.get(owner) ?? 0) + power);
+      });
+      watts = last.watts = sums;
+    }
+    return watts.get(part) ?? 0;
   }
 
   /** Checks the last solve against Kirchhoff's current law and conservation of energy. */
@@ -364,12 +434,12 @@ export class Circuit {
     const leaving = new Float64Array(last.nodeCount + 1);
     let balance = 0;
     let delivered = 0;
-    for (const flow of this.flows(last)) {
-      leaving[flow.a] += flow.amps;
-      leaving[flow.b] -= flow.amps;
-      balance += flow.watts;
-      if (flow.watts < 0) delivered -= flow.watts;
-    }
+    this.eachFlow(last, (a, b, amps, watts) => {
+      leaving[a] += amps;
+      leaving[b] -= amps;
+      balance += watts;
+      if (watts < 0) delivered -= watts;
+    });
     let worst = 0;
     for (let node = 1; node <= last.nodeCount; node++) worst = Math.max(worst, Math.abs(leaving[node]));
     return { worstNodeAmps: worst, powerImbalance: Math.abs(balance), powerDelivered: delivered };
@@ -483,10 +553,10 @@ export class Circuit {
       } else this.meterParts.set(part, { charge: amps * TICK, energy: 0, seconds: TICK });
     }
     // One pass over every current for every part's power: powerOf() for each would go over them all for each.
-    for (const flow of this.flows(last)) {
-      const entry = flow.owner && this.meterParts.get(flow.owner);
-      if (entry) entry.energy += flow.watts * TICK;
-    }
+    this.eachFlow(last, (a, b, amps, watts, owner) => {
+      const entry = owner && this.meterParts.get(owner);
+      if (entry) entry.energy += watts * TICK;
+    });
     for (let node = 1; node <= last.nodeCount; node++) {
       this.meterVolts[node] = (this.meterVolts[node] ?? 0) + voltageIn(last.solution, node as Node) * TICK;
       this.meterSeconds[node] = (this.meterSeconds[node] ?? 0) + TICK;
@@ -542,11 +612,13 @@ export class Circuit {
       this.last = { assembly, solution, nodeCount };
 
       unsettled.clear();
-      for (const guessed of [...assembly.junctions, ...assembly.controlled]) {
-        const reached = voltageIn(solution, guessed.a) - voltageIn(solution, guessed.b);
-        const next = limitJunction(reached, guessed.volts, guessed.curve.knee);
-        if (next !== reached || !junctionSettled(guessed, reached)) unsettled.add(guessed.owner.name);
-        this.guessesFor(guessed.owner).set(guessKey(guessed.a, guessed.b), next);
+      for (const list of [assembly.junctions, assembly.controlled]) {
+        for (const guessed of list) {
+          const reached = voltageIn(solution, guessed.a) - voltageIn(solution, guessed.b);
+          const next = limitJunction(reached, guessed.volts, guessed.curve.knee);
+          if (next !== reached || !junctionSettled(guessed, reached)) unsettled.add(guessed.owner.name);
+          this.guessesFor(guessed.owner).set(guessKey(guessed.a, guessed.b), next);
+        }
       }
       if (unsettled.size === 0) return { converged: true, iterations: iteration, unsettled: [] };
     }
@@ -561,6 +633,7 @@ export class Circuit {
       () => this.nodeNames.length - 1,
       (owner, name) => this.internalNode(owner, name),
       (owner, a, b) => this.guessesFor(owner).get(guessKey(a, b)) ?? 0,
+      this.solver,
     );
     for (const part of this.parts) {
       if (this.lacks(part, 'stamp')) continue;
@@ -590,7 +663,7 @@ export class Circuit {
     return node;
   }
 
-  private guessesFor(part: Part): Map<string, number> {
+  private guessesFor(part: Part): Map<number, number> {
     let guesses = this.junctionVolts.get(part);
     if (!guesses) {
       guesses = new Map();
@@ -600,36 +673,35 @@ export class Circuit {
   }
 
   /**
-   * Every current in the last solve, as (from node a, to node b, amps, watts
-   * absorbed). Junctions use their true curve, not the straight-line estimate,
-   * so this measures the physics rather than the arithmetic.
+   * Every current in the last solve: from node a, to node b, its amps, the watts it absorbs, and whose it is.
+   * Junctions use their true curve, not the straight-line estimate, so this measures the physics rather than the
+   * arithmetic.
    */
-  private *flows(last: Solved): Generator<{ a: Node; b: Node; amps: number; watts: number; owner?: Part }> {
+  private eachFlow(last: Solved, visit: (a: Node, b: Node, amps: number, watts: number, owner: Part | undefined) => void): void {
     const { assembly, solution, nodeCount } = last;
-    const v = (node: Node) => voltageIn(solution, node);
     for (let node = 1; node <= nodeCount; node++) {
-      const volts = v(node as Node);
-      yield { a: node as Node, b: GROUND, amps: GMIN * volts, watts: GMIN * volts * volts };
+      const volts = voltageIn(solution, node as Node);
+      visit(node as Node, GROUND, GMIN * volts, GMIN * volts * volts, undefined);
     }
     for (const c of assembly.conductances) {
-      const volts = v(c.a) - v(c.b);
-      yield { a: c.a, b: c.b, amps: c.siemens * volts, watts: c.siemens * volts * volts, owner: c.owner };
+      const volts = voltageIn(solution, c.a) - voltageIn(solution, c.b);
+      visit(c.a, c.b, c.siemens * volts, c.siemens * volts * volts, c.owner);
     }
     for (const s of assembly.sources) {
-      yield { a: s.from, b: s.to, amps: s.amps, watts: s.amps * (v(s.from) - v(s.to)), owner: s.owner };
+      visit(s.from, s.to, s.amps, s.amps * (voltageIn(solution, s.from) - voltageIn(solution, s.to)), s.owner);
     }
     for (const [k, s] of assembly.voltageSources.entries()) {
       const amps = valueAt(solution, nodeCount + k);
-      yield { a: s.plus, b: s.minus, amps, watts: amps * (v(s.plus) - v(s.minus)), owner: s.owner };
+      visit(s.plus, s.minus, amps, amps * (voltageIn(solution, s.plus) - voltageIn(solution, s.minus)), s.owner);
     }
     for (const j of assembly.junctions) {
-      const volts = v(j.a) - v(j.b);
+      const volts = voltageIn(solution, j.a) - voltageIn(solution, j.b);
       const amps = j.curve.current(volts);
-      yield { a: j.a, b: j.b, amps, watts: amps * volts, owner: j.owner };
+      visit(j.a, j.b, amps, amps * volts, j.owner);
     }
     for (const c of assembly.controlled) {
-      const amps = c.curve.current(v(c.a) - v(c.b));
-      yield { a: c.from, b: c.to, amps, watts: amps * (v(c.from) - v(c.to)), owner: c.owner };
+      const amps = c.curve.current(voltageIn(solution, c.a) - voltageIn(solution, c.b));
+      visit(c.from, c.to, amps, amps * (voltageIn(solution, c.from) - voltageIn(solution, c.to)), c.owner);
     }
   }
 }
@@ -680,6 +752,11 @@ class Assembly implements Stamp {
   readonly voltageSources: VoltageSource[] = [];
   readonly junctions: Junction[] = [];
   readonly controlled: Controlled[] = [];
+  /** The elimination this was solved with, when the quick solver's (see `again`). */
+  eliminated: Elimination | undefined;
+  private eliminatedRun = -1;
+  /** Resistances already worked out for this solve, by pair of nodes. */
+  private readonly ohms = new Map<number, number>();
   private owner: Part | undefined;
 
   constructor(
@@ -689,6 +766,7 @@ class Assembly implements Stamp {
     private readonly nodeCount: () => number,
     private readonly allocate: (owner: Part, name: string) => Node,
     private readonly guess: (owner: Part, a: Node, b: Node) => number,
+    private readonly solver: SparseSolver,
   ) {}
 
   mark(owner: Part): Mark {
@@ -755,10 +833,22 @@ class Assembly implements Stamp {
     return { a, b, curve, volts, amps, slope, owner };
   }
 
-  /** Modified nodal analysis: one equation per node, plus one per voltage source. */
+  /**
+   * Modified nodal analysis: one equation per node, plus one per voltage source. Solved by the quick solver, which
+   * skips the matrix's zeros; where that can't (it finds no single answer, or the matrix is nearly all numbers), by
+   * the plain elimination, which then decides whether there's an answer at all.
+   */
   solve(nodes: number): Float64Array {
-    const { matrix, rhs, size } = this.equations(nodes);
-    return solveInPlace(matrix, rhs, size);
+    const rhs = this.pour(nodes);
+    const eliminated = this.solver.eliminate();
+    if (!eliminated) return solveInPlace(this.solver.dense(), rhs, rhs.length);
+    this.eliminated = eliminated;
+    this.eliminatedRun = eliminated.runs;
+    if (!watcher) return eliminated.solve(rhs);
+    const b = rhs.slice();
+    const x = eliminated.solve(rhs);
+    watcher.solved(b.length, () => this.solver.dense(), b, x);
+    return x;
   }
 
   /**
@@ -770,31 +860,71 @@ class Assembly implements Stamp {
     return this.resistances(nodes, [[a, b]])[0] ?? Infinity;
   }
 
-  /** The same for several pairs of nodes, from one elimination: a pin per pair, a microcontroller's worth at once. */
+  /**
+   * The same for several pairs of nodes, from the elimination the solve already made: a pin per pair, a
+   * microcontroller's worth at once. Each is worked out once for this solve, however often it's asked for.
+   */
   resistances(nodes: number, pairs: readonly (readonly [Node, Node])[]): number[] {
-    const { matrix, size } = this.equations(nodes);
-    const pushes = pairs.map(([a, b]) => {
-      const push = new Float64Array(size);
-      if (a !== GROUND) push[a - 1] += 1;
-      if (b !== GROUND) push[b - 1] -= 1;
-      return push;
-    });
-    const volts = solveAllInPlace(matrix, pushes, size);
-    return pairs.map(([a, b], i) => (a === b ? 0 : voltageIn(volts[i] ?? new Float64Array(), a) - voltageIn(volts[i] ?? new Float64Array(), b)));
+    const key = (a: Node, b: Node) => a * (nodes + 1) + b;
+    const wanted = pairs.filter(([a, b]) => a !== b && !this.ohms.has(key(a, b)));
+    if (wanted.length > 0) {
+      const eliminated = this.again(nodes);
+      if (eliminated) {
+        for (const [a, b] of wanted) {
+          const ohms = eliminated.between(a - 1, b - 1);
+          watcher?.measured(eliminated.n, () => this.whole(nodes), a - 1, b - 1, ohms);
+          this.ohms.set(key(a, b), ohms);
+        }
+      } else {
+        const size = this.pour(nodes).length;
+        const pushes = wanted.map(([a, b]) => {
+          const push = new Float64Array(size);
+          if (a !== GROUND) push[a - 1] += 1;
+          if (b !== GROUND) push[b - 1] -= 1;
+          return push;
+        });
+        const volts = solveAllInPlace(this.solver.dense(), pushes, size);
+        for (const [i, [a, b]] of wanted.entries()) {
+          const moved = volts[i] ?? new Float64Array();
+          this.ohms.set(key(a, b), voltageIn(moved, a) - voltageIn(moved, b));
+        }
+      }
+    }
+    return pairs.map(([a, b]) => (a === b ? 0 : (this.ohms.get(key(a, b)) ?? Infinity)));
   }
 
-  /** The equations for one solve: a matrix of conductances and voltage-source rows, and what's pushed into each. */
-  private equations(nodes: number): { matrix: Float64Array; rhs: Float64Array; size: number } {
+  /** This solve's elimination, made again if the solver has run it for another since; undefined when the plain one solved it. */
+  private again(nodes: number): Elimination | undefined {
+    const eliminated = this.eliminated;
+    if (!eliminated || eliminated.runs === this.eliminatedRun) return eliminated;
+    this.pour(nodes);
+    this.eliminated = this.solver.eliminate();
+    this.eliminatedRun = this.eliminated?.runs ?? -1;
+    return this.eliminated;
+  }
+
+  /** These equations' matrix in full, worked out apart from the solver (which may have been given others since). */
+  private whole(nodes: number): Float64Array {
+    const apart = new SparseSolver();
+    this.pour(nodes, apart);
+    return apart.dense();
+  }
+
+  /**
+   * Gives a solver the equations for one solve: a matrix of conductances and voltage-source rows. Returns what's
+   * pushed into each.
+   */
+  private pour(nodes: number, matrix: SparseSolver = this.solver): Float64Array {
     const size = nodes + this.voltageSources.length;
-    const matrix = new Float64Array(size * size);
     const rhs = new Float64Array(size);
+    matrix.start(size);
 
     const addConductance = (a: Node, b: Node, g: number): void => {
-      if (a !== GROUND) matrix[(a - 1) * size + (a - 1)] += g;
-      if (b !== GROUND) matrix[(b - 1) * size + (b - 1)] += g;
+      if (a !== GROUND) matrix.add(a - 1, a - 1, g);
+      if (b !== GROUND) matrix.add(b - 1, b - 1, g);
       if (a !== GROUND && b !== GROUND) {
-        matrix[(a - 1) * size + (b - 1)] -= g;
-        matrix[(b - 1) * size + (a - 1)] -= g;
+        matrix.add(a - 1, b - 1, -g);
+        matrix.add(b - 1, a - 1, -g);
       }
     };
     const addCurrent = (from: Node, to: Node, amps: number): void => {
@@ -802,7 +932,7 @@ class Assembly implements Stamp {
       if (to !== GROUND) rhs[to - 1] += amps;
     };
 
-    for (let i = 0; i < nodes; i++) matrix[i * size + i] += GMIN;
+    for (let i = 0; i < nodes; i++) matrix.add(i, i, GMIN);
     for (const c of this.conductances) addConductance(c.a, c.b, c.siemens);
     for (const s of this.sources) addCurrent(s.from, s.to, s.amps);
     for (const j of this.junctions) {
@@ -819,25 +949,24 @@ class Assembly implements Stamp {
         [c.to, -1],
       ] as const) {
         if (node === GROUND) continue;
-        if (c.a !== GROUND) matrix[(node - 1) * size + (c.a - 1)] += sign * c.slope;
-        if (c.b !== GROUND) matrix[(node - 1) * size + (c.b - 1)] -= sign * c.slope;
+        if (c.a !== GROUND) matrix.add(node - 1, c.a - 1, sign * c.slope);
+        if (c.b !== GROUND) matrix.add(node - 1, c.b - 1, -sign * c.slope);
       }
       addCurrent(c.from, c.to, c.amps - c.slope * c.volts);
     }
     for (const [k, s] of this.voltageSources.entries()) {
       const row = nodes + k;
       if (s.plus !== GROUND) {
-        matrix[(s.plus - 1) * size + row] += 1;
-        matrix[row * size + (s.plus - 1)] += 1;
+        matrix.add(s.plus - 1, row, 1);
+        matrix.add(row, s.plus - 1, 1);
       }
       if (s.minus !== GROUND) {
-        matrix[(s.minus - 1) * size + row] -= 1;
-        matrix[row * size + (s.minus - 1)] -= 1;
+        matrix.add(s.minus - 1, row, -1);
+        matrix.add(row, s.minus - 1, -1);
       }
       rhs[row] = s.volts;
     }
-
-    return { matrix, rhs, size };
+    return rhs;
   }
 
   private currentOwner(): Part {

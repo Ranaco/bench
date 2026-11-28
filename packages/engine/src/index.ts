@@ -1,4 +1,4 @@
-export { Circuit, TICK, type Audit, type Readout, type StepResult } from './circuit';
+export { Circuit, TICK, watchSolves, type Audit, type Readout, type SolverReport, type SolveWatcher, type StepResult } from './circuit';
 export { FLICKER_FUSION_HZ, SeenAverage } from './seen';
 export { SingularMatrix } from './linear';
 export { awgArea, conductorOhms, COPPER, type Conductor } from './materials';

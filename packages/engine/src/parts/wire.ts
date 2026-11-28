@@ -21,6 +21,8 @@ export const JUMPER: WireSpec = { lengthMetres: 0.1, gauge: 22, conductor: COPPE
  */
 export class Wire implements Part {
   private lastOhms: number;
+  /** The temperature lastOhms was worked out at, °C: it's only worked out again when the air's has changed. */
+  private lastCelsius = 20;
 
   constructor(
     readonly name: string,
@@ -42,7 +44,10 @@ export class Wire implements Part {
   }
 
   stamp(s: Stamp): void {
-    this.lastOhms = this.ohmsAt(s.ambient);
+    if (s.ambient !== this.lastCelsius) {
+      this.lastOhms = this.ohmsAt(s.ambient);
+      this.lastCelsius = s.ambient;
+    }
     s.conductance(this.a, this.b, 1 / this.lastOhms);
   }
 
