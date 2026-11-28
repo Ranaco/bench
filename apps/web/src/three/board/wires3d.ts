@@ -22,6 +22,19 @@ export const LYING = WIRE_RADIUS;
 export const HOP = { high: WIRE_RADIUS * 2.2, half: WIRE_RADIUS * 3 };
 /** How round a wire's corners are, drawing units. */
 export const CORNER = WIRE_RADIUS * 2;
+/** How far apart two wires lie side by side, middle to middle: touching, with a hair between them. Drawn. */
+export const LANE = WIRE_RADIUS * 2.15;
+/** How many places either side of its own route a wire is tried in, before it's left lying on the ones there. */
+const MOST_LANES = 4;
+/**
+ * How far from a wire's own route anything laid before it can change where it lies: the furthest place it's tried in,
+ * and a wire's width beyond. A wire nothing has changed within this of lies where it lay.
+ */
+const LANE_REACH = LANE * (MOST_LANES + 1);
+/** Two runs along each other for less than this aren't lying on each other: a wire's width. */
+const SHARED = WIRE_RADIUS * 2;
+/** Two runs count as going the same way (or dead against each other) within this: the sine of about three degrees. */
+const ALONG = 0.05;
 /** How many pieces a corner is measured in, for placing current's dots along it. */
 const CORNER_LENGTH_PIECES = 12;
 
@@ -99,9 +112,10 @@ export class LaidRuns {
   private readonly offered: number[] = [];
   private asking = 0;
 
-  private squaresOf(from: Point, to: Point, visit: (key: number) => void): void {
-    const [left, right] = [Math.floor(Math.min(from.x, to.x) / RUN_SQUARE), Math.floor(Math.max(from.x, to.x) / RUN_SQUARE)];
-    const [top, bottom] = [Math.floor(Math.min(from.y, to.y) / RUN_SQUARE), Math.floor(Math.max(from.y, to.y) / RUN_SQUARE)];
+  /** The squares a run passes through, and with `margin`, those within that of it. */
+  private squaresOf(from: Point, to: Point, visit: (key: number) => void, margin = 0): void {
+    const [left, right] = [Math.floor((Math.min(from.x, to.x) - margin) / RUN_SQUARE), Math.floor((Math.max(from.x, to.x) + margin) / RUN_SQUARE)];
+    const [top, bottom] = [Math.floor((Math.min(from.y, to.y) - margin) / RUN_SQUARE), Math.floor((Math.max(from.y, to.y) + margin) / RUN_SQUARE)];
     for (let x = left; x <= right; x++) for (let y = top; y <= bottom; y++) visit((x + 2 ** 20) * 2 ** 21 + (y + 2 ** 20));
   }
 
@@ -129,11 +143,278 @@ export class LaidRuns {
     near.sort((a, b) => a - b);
     return near.flatMap((index) => crossing(from, to, this.runs[index][0], this.runs[index][1])?.t ?? []);
   }
+
+  /** How many laid runs cross the run from `from` to `to`. */
+  crossingCount(from: Point, to: Point): number {
+    this.asking += 1;
+    let count = 0;
+    this.squaresOf(from, to, (key) => {
+      for (const index of this.squares.get(key) ?? []) {
+        if (this.offered[index] === this.asking) continue;
+        this.offered[index] = this.asking;
+        if (crossing(from, to, this.runs[index][0], this.runs[index][1])) count += 1;
+      }
+    });
+    return count;
+  }
+
+  /**
+   * Whether a run laid before lies where this one would: going the same way (or dead against it), nearer than two
+   * wires can lie side by side, for more than a wire's width.
+   */
+  lainOn(from: Point, to: Point): boolean {
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    if (length < 1e-6) return false;
+    const [dx, dy] = [(to.x - from.x) / length, (to.y - from.y) / length];
+    this.asking += 1;
+    let found = false;
+    this.squaresOf(
+      from,
+      to,
+      (key) => {
+        if (found) return;
+        for (const index of this.squares.get(key) ?? []) {
+          if (this.offered[index] === this.asking) continue;
+          this.offered[index] = this.asking;
+          const [p, q] = this.runs[index];
+          const other = Math.hypot(q.x - p.x, q.y - p.y);
+          if (other < 1e-6 || Math.abs(dx * (q.y - p.y) - dy * (q.x - p.x)) > ALONG * other) continue;
+          // Where the laid run's ends are, measured along this run and across it.
+          const [pAlong, pAcross] = [(p.x - from.x) * dx + (p.y - from.y) * dy, (p.y - from.y) * dx - (p.x - from.x) * dy];
+          const [qAlong, qAcross] = [(q.x - from.x) * dx + (q.y - from.y) * dy, (q.y - from.y) * dx - (q.x - from.x) * dy];
+          if (Math.abs(pAcross) >= LANE * 0.9 || Math.abs(qAcross) >= LANE * 0.9) continue;
+          if (Math.min(Math.max(pAlong, qAlong), length) - Math.max(Math.min(pAlong, qAlong), 0) > SHARED) {
+            found = true;
+            return;
+          }
+        }
+      },
+      LANE,
+    );
+    return found;
+  }
+
+  /**
+   * A route for a wire about to be laid, moved over run by run so that it lies beside the wires laid before it and
+   * not on top of them: two wires that take the same way (out of one pin, or down the same gap between two parts)
+   * would otherwise be drawn as one. Each run that would lie on another goes to the nearest free place beside it,
+   * on the side that leaves less of the wire lying on others (a slant out of a pin can lie on another wire's) and,
+   * that being equal, crosses fewer of them. Its ends stay where they are: a first or last run that moves over
+   * leaves its end at a slant. The route itself comes back if nothing needs moving.
+   */
+  beside(route: readonly Point[]): readonly Point[] {
+    const points = route.filter((point, i) => i === 0 || Math.hypot(point.x - route[i - 1].x, point.y - route[i - 1].y) > 1e-6);
+    const runs = points.length - 1;
+    if (runs < 1) return route;
+    const ways = Array.from({ length: runs }, (_, i) => {
+      const length = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+      return { x: (points[i + 1].x - points[i].x) / length, y: (points[i + 1].y - points[i].y) / length, length };
+    });
+    const shifts = ways.map(() => 0);
+    let moved = false;
+    for (let i = 0; i < runs; i++) {
+      if (!this.lainOn(points[i], points[i + 1])) continue;
+      // The wire as it would lie with this run left where it is (the runs before it already moved, the ones after
+      // not yet): what each place for this run is compared with.
+      const asItIs = movedOver(points, ways, shifts) ?? points;
+      let best: { shift: number; lain: number; crossings: number } | undefined;
+      // The nearest place out with a free side; of its two sides, the better.
+      for (let lane = 1; lane <= MOST_LANES && !best; lane++) {
+        for (const side of [1, -1]) {
+          const shift = side * lane * LANE;
+          const [x, y] = [-ways[i].y * shift, ways[i].x * shift];
+          if (this.lainOn({ x: points[i].x + x, y: points[i].y + y }, { x: points[i + 1].x + x, y: points[i + 1].y + y })) continue;
+          shifts[i] = shift;
+          const tried = movedOver(points, ways, shifts);
+          if (!tried) continue;
+          // Only the stretch that moving this run changes is looked at (this run, and the ends of the two beside
+          // it): the rest of the wire lies and crosses the same wherever this run goes.
+          const [head, tail] = sameEnds(tried, asItIs);
+          let lain = 0;
+          let crossings = 0;
+          for (let k = head + 1; k < tried.length - tail; k++) {
+            if (this.lainOn(tried[k - 1], tried[k])) lain += 1;
+            crossings += this.crossingCount(tried[k - 1], tried[k]);
+          }
+          if (!best || lain < best.lain || (lain === best.lain && crossings < best.crossings)) best = { shift, lain, crossings };
+        }
+      }
+      shifts[i] = best?.shift ?? 0;
+      if (best) moved = true;
+    }
+    return (moved ? movedOver(points, ways, shifts) : undefined) ?? route;
+  }
+}
+
+/** How many runs two routes share at their start, and how many at their end (never the same run counted twice). */
+function sameEnds(a: readonly Point[], b: readonly Point[]): [head: number, tail: number] {
+  const same = (p: Point, q: Point) => p.x === q.x && p.y === q.y;
+  const most = Math.min(a.length, b.length) - 1;
+  let head = 0;
+  while (head < most && same(a[head], b[head]) && same(a[head + 1], b[head + 1])) head += 1;
+  let tail = 0;
+  while (tail < most - head && same(a[a.length - 1 - tail], b[b.length - 1 - tail]) && same(a[a.length - 2 - tail], b[b.length - 2 - tail])) tail += 1;
+  return [head, tail];
+}
+
+/** The box round some points of the table. */
+interface Patch {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+/** The box round a route, and `margin` beyond it. */
+function patchOf(route: readonly Point[], margin = 0): Patch {
+  let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const point of route) {
+    minX = Math.min(minX, point.x);
+    minY = Math.min(minY, point.y);
+    maxX = Math.max(maxX, point.x);
+    maxY = Math.max(maxY, point.y);
+  }
+  return { minX: minX - margin, minY: minY - margin, maxX: maxX + margin, maxY: maxY + margin };
+}
+
+const patchesMeet = (a: Patch, b: Patch) => a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY;
+
+/** A wire as it's laid: where it lies along the table, and how far along each run of that it hops over a wire laid before it. */
+export interface Laying {
+  readonly lying: readonly Point[];
+  readonly hops: readonly (readonly number[])[];
+}
+
+/** One layout of a board's wires, a wire at a time, in the order they were given to `WireLayout.begin`. */
+export interface WirePass {
+  /**
+   * Lays the next wire along `route`: beside the wires laid before it wherever it would lie right on one, unless it
+   * was `bent` by hand (then it lies where it was put), and hopping over the ones it crosses. Give the very same
+   * route as last time, not a copy, if nothing it's worked out from has changed: that's how it's known not to have.
+   */
+  lay(id: string, route: readonly Point[], bent: boolean): Laying;
+  /** A wire that's on the board but can't be laid (one of its ends has gone): whatever lay beside it may close up. */
+  skip(id: string): void;
+}
+
+/**
+ * A board's wires laid out, time after time (docs/3d.md §9). A layout always comes out as laying every wire afresh
+ * would, in order: but a wire whose own route hasn't changed, with no wire lying differently from last time anywhere
+ * near it, lies where it lay, without its place being looked for again.
+ *
+ * While something on the board is on the move (a part being dragged), layouts come every frame, and only the wires
+ * that move with it look for room: the rest keep their places whatever sweeps past them. Such a layout is a rough
+ * one, and the first layout after things come to rest places every wire afresh.
+ */
+export class WireLayout {
+  private order: readonly string[] = [];
+  private roughly = false;
+  private places = new Map<string, { readonly route: readonly Point[]; readonly lying: readonly Point[]; readonly reach: Patch }>();
+  /** In the last layout: how many wires had their place looked for, and how many kept the one they had. */
+  readonly tally = { placed: 0, kept: 0 };
+
+  begin(ids: readonly string[], moving: boolean): WirePass {
+    // Nothing is kept if these aren't the wires laid last time, in the same order: the order decides which of two
+    // wires makes way for the other.
+    const sameWires = ids.length === this.order.length && ids.every((id, i) => id === this.order[i]);
+    const keep = sameWires && (moving || !this.roughly);
+    this.order = ids;
+    this.roughly = moving;
+    this.tally.placed = 0;
+    this.tally.kept = 0;
+    const before = this.places;
+    const now: typeof before = new Map();
+    this.places = now;
+    const laid = new LaidRuns();
+    /** Where wires lie differently from last time, so far in this layout. */
+    const changed: Patch[] = [];
+    const samePoints = (a: readonly Point[], b: readonly Point[]) => a === b || (a.length === b.length && a.every((point, i) => point.x === b[i].x && point.y === b[i].y));
+    return {
+      lay: (id, route, bent) => {
+        const was = before.get(id);
+        /** Its place last time, if its route is the very one it had then. */
+        const unchanged = was?.route === route ? was : undefined;
+        const asBefore = keep && unchanged !== undefined && (moving || !changed.some((patch) => patchesMeet(patch, unchanged.reach)));
+        const lying = bent ? route : asBefore ? unchanged.lying : laid.beside(route);
+        if (!bent) this.tally[asBefore ? 'kept' : 'placed'] += 1;
+        if (!was || !samePoints(was.lying, lying)) {
+          if (was) changed.push(patchOf(was.lying));
+          changed.push(patchOf(lying));
+        }
+        // Where it hops over the wires laid before it: those can have moved under it though it hasn't moved itself.
+        const hops: number[][] = [];
+        for (let i = 1; i < lying.length; i++) hops.push(laid.crossings(lying[i - 1], lying[i]));
+        for (let i = 1; i < lying.length; i++) laid.add(lying[i - 1], lying[i]);
+        now.set(id, { route, lying, reach: unchanged?.reach ?? patchOf(route, LANE_REACH) });
+        return { lying, hops };
+      },
+      skip: (id) => {
+        const was = before.get(id);
+        if (was) changed.push(patchOf(was.lying));
+      },
+    };
+  }
+}
+
+/** Which way a run goes (a unit step along it), and how long it is. */
+interface Way {
+  readonly x: number;
+  readonly y: number;
+  readonly length: number;
+}
+
+/**
+ * A route with each of its runs moved sideways by its own amount (to its right, looking along it, on a board whose y
+ * runs down). Corners go where the moved runs meet; the two ends stay put, a moved first or last run leaving its end
+ * at a slant. Undefined if that would turn a run round: a short one, between two that moved towards each other.
+ */
+function movedOver(points: readonly Point[], ways: readonly Way[], shifts: readonly number[]): Point[] | undefined {
+  const runs = ways.length;
+  /** A point of run `i`, moved over with it: `along` from `from`. */
+  const moved = (i: number, from: Point, along = 0): Point => ({
+    x: from.x + ways[i].x * along - ways[i].y * shifts[i],
+    y: from.y + ways[i].y * along + ways[i].x * shifts[i],
+  });
+  const last = runs - 1;
+  const slant = (i: number) => Math.min(ways[i].length / 2, Math.abs(shifts[i]));
+  // Where each run starts and ends once it's moved.
+  const starts: Point[] = [shifts[0] === 0 ? points[0] : moved(0, points[0], slant(0))];
+  const ends: Point[] = [];
+  for (let i = 1; i < runs; i++) {
+    const [a, b] = [moved(i - 1, points[i - 1]), moved(i, points[i])];
+    const turn = ways[i - 1].x * ways[i].y - ways[i - 1].y * ways[i].x;
+    if (Math.abs(turn) > 1e-6) {
+      // A corner: where the two lines the runs now lie on meet.
+      const t = ((b.x - a.x) * ways[i].y - (b.y - a.y) * ways[i].x) / turn;
+      const corner = { x: a.x + ways[i - 1].x * t, y: a.y + ways[i - 1].y * t };
+      ends.push(corner);
+      starts.push(corner);
+    } else {
+      // Straight on (or straight back): each run's own end of the join.
+      ends.push(moved(i - 1, points[i]));
+      starts.push(b);
+    }
+  }
+  ends.push(shifts[last] === 0 ? points[runs] : moved(last, points[runs], -slant(last)));
+  const out: Point[] = [points[0]];
+  const add = (point: Point) => {
+    const before = out[out.length - 1];
+    if (Math.hypot(point.x - before.x, point.y - before.y) > 1e-9) out.push(point);
+  };
+  for (let i = 0; i < runs; i++) {
+    if ((ends[i].x - starts[i].x) * ways[i].x + (ends[i].y - starts[i].y) * ways[i].y < -1e-6) return undefined;
+    add(starts[i]);
+    add(ends[i]);
+  }
+  add(points[runs]);
+  return out;
 }
 
 /** How many flat sides a wire's tube has, and how many pieces each rounded corner is cut into: drawn. */
 export const TUBE_SIDES = 8;
 const CORNER_PIECES = 6;
+/** How long each of those pieces is, round a full quarter turn of the usual roundness. */
+const CORNER_PIECE = (CORNER * (Math.PI / 2)) / CORNER_PIECES;
 
 /**
  * The points a tube along a rounded path has to pass through: the ends of every straight run (a straight run needs
@@ -149,6 +430,11 @@ export function tubePoints(path: THREE.CurvePath<THREE.Vector3>): THREE.Vector3[
     if (curve instanceof THREE.LineCurve3) {
       add(curve.v1.clone());
       add(curve.v2.clone());
+    } else if (curve instanceof THREE.QuadraticBezierCurve3) {
+      // As many pieces as the corner is long: a full quarter turn gets them all, a slight or a tight one fewer.
+      const [into, out] = [curve.v1.clone().sub(curve.v0), curve.v2.clone().sub(curve.v1)];
+      const pieces = Math.min(CORNER_PIECES, Math.max(2, Math.ceil((into.length() * into.angleTo(out)) / CORNER_PIECE)));
+      for (let i = 0; i <= pieces; i++) add(curve.getPoint(i / pieces));
     } else {
       for (let i = 0; i <= CORNER_PIECES; i++) add(curve.getPoint(i / CORNER_PIECES));
     }

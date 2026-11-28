@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { addPart, addWire, EMPTY_BOARD, type Board, type PartKind } from '../../builder/board';
 import { CATALOG } from '../../builder/catalog';
 import { crossing, tableRoute } from '../../builder/tableRoute';
-import { dotsAlong, HOP, LaidRuns, LYING, roundedCurve, TUBE_SIDES, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, wirePoints } from './wires3d';
+import { dotsAlong, HOP, LaidRuns, LANE, LYING, roundedCurve, TUBE_SIDES, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, WireLayout, wirePoints } from './wires3d';
 
 describe('a wire’s route along the table', () => {
   it('is clean and square by default: every run straight across or straight along', () => {
@@ -138,6 +138,296 @@ describe('the runs laid so far, sorted into squares', () => {
       all.push([from, to]);
     }
     expect(crossings).toBeGreaterThan(1000);
+  });
+});
+
+describe('a wire laid where another already lies', () => {
+  interface P {
+    readonly x: number;
+    readonly y: number;
+  }
+  const lay = (laid: LaidRuns, route: readonly P[]) => {
+    for (let i = 1; i < route.length; i++) laid.add(route[i - 1], route[i]);
+  };
+  const runsOf = (route: readonly P[]) => route.slice(1).map((to, i) => [route[i], to] as const);
+  const crossingsOf = (laid: LaidRuns, route: readonly P[]) => runsOf(route).reduce((sum, [from, to]) => sum + laid.crossings(from, to).length, 0);
+  /** Out of a pin a little way, down, and across to another pin. */
+  const route: readonly P[] = [
+    { x: 0, y: 0 },
+    { x: 8, y: 0 },
+    { x: 8, y: 100 },
+    { x: 200, y: 100 },
+  ];
+
+  it('is left as it is when nothing lies there: the very same route comes back', () => {
+    const laid = new LaidRuns();
+    lay(laid, route);
+    // Crossing a wire isn't lying on it, nor is running beside it a grid step away.
+    const across = [
+      { x: -40, y: 40 },
+      { x: 60, y: 40 },
+    ];
+    const beside = [
+      { x: 28, y: 0 },
+      { x: 28, y: 100 },
+    ];
+    expect(laid.beside(across)).toBe(across);
+    expect(laid.beside(beside)).toBe(beside);
+    expect(new LaidRuns().beside(route)).toBe(route);
+  });
+
+  it('goes one wire’s width to the side of a wire that took the same route, its two ends where they were', () => {
+    const laid = new LaidRuns();
+    lay(laid, route);
+    const second = laid.beside(route);
+    expect(second).not.toBe(route);
+    expect(second[0]).toEqual(route[0]);
+    expect(second.at(-1)).toEqual(route.at(-1));
+    for (const [from, to] of runsOf(second)) expect(laid.lainOn(from, to)).toBe(false);
+    // Its long run down is beside the first wire's, not on it, and just a wire's width off.
+    const down = runsOf(second).find(([from, to]) => Math.abs(from.x - to.x) < 1e-9 && Math.abs(to.y - from.y) > 50);
+    expect(Math.abs((down?.[0].x ?? 0) - 8)).toBeCloseTo(LANE, 6);
+    expect(LANE).toBeGreaterThan(2 * WIRE_RADIUS);
+    // And it hops over nothing to get there.
+    expect(crossingsOf(laid, second)).toBe(0);
+  });
+
+  it('gives three wires out of one pin a place each', () => {
+    const laid = new LaidRuns();
+    lay(laid, route);
+    const second = laid.beside(route);
+    lay(laid, second);
+    const third = laid.beside(route);
+    for (const [from, to] of runsOf(third)) expect(laid.lainOn(from, to)).toBe(false);
+    const downAt = (wire: readonly P[]) => runsOf(wire).find(([from, to]) => Math.abs(from.x - to.x) < 1e-9 && Math.abs(to.y - from.y) > 50)?.[0].x;
+    expect(new Set([downAt(route), downAt(second), downAt(third)].map((x) => Math.round((x ?? 0) * 1000))).size).toBe(3);
+  });
+
+  it('takes the side that keeps it from crossing the wires already there', () => {
+    // Two wires from neighbouring pins on the left to neighbouring pins on the right, turning down the same gap.
+    const upper = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+      { x: 200, y: 100 },
+    ];
+    const lower = upper.map((point) => ({ x: point.x, y: point.y + 20 }));
+    const first = new LaidRuns();
+    lay(first, upper);
+    const under = first.beside(lower);
+    // The lower one turns down sooner, inside the upper one's corner: later, and it would cross it twice.
+    expect(under[1].x).toBeCloseTo(100 - LANE, 6);
+    expect(crossingsOf(first, under)).toBe(0);
+    // The other way up, it turns later.
+    const other = new LaidRuns();
+    lay(other, lower);
+    const over = other.beside(upper);
+    expect(over[1].x).toBeCloseTo(100 + LANE, 6);
+    expect(crossingsOf(other, over)).toBe(0);
+  });
+
+  it('bows a straight wire out beside one that joins the same two pins', () => {
+    const straight = [
+      { x: 0, y: 0 },
+      { x: 120, y: 0 },
+    ];
+    const laid = new LaidRuns();
+    lay(laid, straight);
+    const second = laid.beside(straight);
+    expect(second).toHaveLength(4);
+    expect(second[0]).toEqual(straight[0]);
+    expect(second[3]).toEqual(straight[1]);
+    expect(Math.abs(second[1].y)).toBeCloseTo(LANE, 6);
+    expect(second[2].y).toBeCloseTo(second[1].y, 9);
+  });
+
+  it('finds a wire lying just the other side of the line between two squares of the table', () => {
+    const laid = new LaidRuns();
+    lay(laid, [
+      { x: 119.5, y: 0 },
+      { x: 119.5, y: 100 },
+    ]);
+    expect(laid.lainOn({ x: 121, y: 10 }, { x: 121, y: 90 })).toBe(true);
+    expect(laid.lainOn({ x: 121, y: 110 }, { x: 121, y: 190 })).toBe(false);
+  });
+
+  it('is left on top when every place beside is taken', () => {
+    const laid = new LaidRuns();
+    const straight = [
+      { x: 0, y: 0 },
+      { x: 300, y: 0 },
+    ];
+    for (let lane = -4; lane <= 4; lane++) lay(laid, straight.map((point) => ({ x: point.x, y: point.y + lane * LANE })));
+    expect(laid.beside(straight)).toBe(straight);
+  });
+
+  it('leaves a short run alone rather than turn it round', () => {
+    // A 3-unit step between two long runs that would both move towards each other.
+    const laid = new LaidRuns();
+    const stepped = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 3 },
+      { x: 200, y: 3 },
+    ];
+    lay(laid, stepped);
+    const second = laid.beside(stepped);
+    for (const [from, to] of runsOf(second)) expect(Math.hypot(to.x - from.x, to.y - from.y)).toBeGreaterThan(0);
+    expect(second[0]).toEqual(stepped[0]);
+    expect(second.at(-1)).toEqual(stepped.at(-1));
+  });
+});
+
+describe('a board’s wires, laid out time after time', () => {
+  interface P {
+    readonly x: number;
+    readonly y: number;
+  }
+  interface Wire {
+    readonly id: string;
+    route: readonly P[];
+    bent: boolean;
+  }
+  let state = 7;
+  const roll = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) | 0;
+    return (state >>> 0) / 2 ** 32;
+  };
+  const pick = (n: number) => Math.floor(roll() * n);
+  // Pins on a coarse grid in a small patch of table, so wires often take the same way.
+  const pin = (): P => ({ x: pick(9) * 40, y: pick(7) * 40 });
+  /** Out of a pin a little way, across, down and in: as a clean square route goes. */
+  const routeOf = (): P[] => {
+    const [a, b] = [pin(), pin()];
+    const mid = pick(9) * 40;
+    return [a, { x: a.x + 8, y: a.y }, { x: mid, y: a.y }, { x: mid, y: b.y }, { x: b.x - 8, y: b.y }, b].filter((point, i, all) => i === 0 || point.x !== all[i - 1].x || point.y !== all[i - 1].y);
+  };
+  const layOut = (layout: WireLayout, wires: readonly Wire[], moving: boolean) => {
+    const pass = layout.begin(
+      wires.map((wire) => wire.id),
+      moving,
+    );
+    return new Map(wires.map((wire) => [wire.id, pass.lay(wire.id, wire.route, wire.bent)]));
+  };
+
+  it('always come out as laying every wire afresh would, whatever changed since the last layout', () => {
+    let wires: Wire[] = Array.from({ length: 36 }, (_, i) => ({ id: `w${String(i)}`, route: routeOf(), bent: false }));
+    const layout = new WireLayout();
+    let next = wires.length;
+    let kept = 0;
+    let movedOver = 0;
+    for (let step = 0; step < 160; step++) {
+      const kind = roll();
+      if (kind < 0.6) {
+        // A part moved: a few wires take new routes. Now and then, one is bent by hand, or straightened again.
+        for (let n = 1 + pick(3); n > 0; n--) {
+          const wire = wires[pick(wires.length)];
+          wire.route = routeOf();
+          wire.bent = roll() < 0.1;
+        }
+      } else if (kind < 0.7) {
+        wires = [...wires, { id: `w${String(next++)}`, route: routeOf(), bent: false }];
+      } else if (kind < 0.8 && wires.length > 20) {
+        wires = wires.filter((_, i) => i !== pick(wires.length));
+      } else if (kind < 0.85) {
+        // The same wires in another order: which makes way for which changes.
+        const [i, j] = [pick(wires.length), pick(wires.length)];
+        [wires[i], wires[j]] = [wires[j], wires[i]];
+      }
+      // Sometimes it's a drag: a few rough layouts with one wire's route changing each frame, before things rest.
+      if (roll() < 0.3) {
+        for (let frame = 1 + pick(4); frame > 0; frame--) {
+          wires[pick(wires.length)].route = routeOf();
+          layOut(layout, wires, true);
+        }
+      }
+      const got = layOut(layout, wires, false);
+      kept += layout.tally.kept;
+      const fresh = layOut(new WireLayout(), wires, false);
+      for (const wire of wires) {
+        expect(got.get(wire.id), `step ${String(step)}, ${wire.id}`).toEqual(fresh.get(wire.id));
+        if (got.get(wire.id)?.lying !== wire.route) movedOver += 1;
+      }
+    }
+    // It isn’t trivially so: wires do get moved over, and wires do keep their places from one layout to the next.
+    expect(movedOver).toBeGreaterThan(500);
+    expect(kept).toBeGreaterThan(1000);
+  });
+
+  it('keep a wire where it lay when nothing near it has changed, and look again when something has', () => {
+    const trunk = [
+      { x: 0, y: 0 },
+      { x: 8, y: 0 },
+      { x: 8, y: 200 },
+    ];
+    const far = [
+      { x: 2000, y: 0 },
+      { x: 2000, y: 200 },
+    ];
+    const wires: Wire[] = [
+      { id: 'a', route: trunk, bent: false },
+      { id: 'b', route: [...trunk], bent: false },
+      { id: 'c', route: far, bent: false },
+    ];
+    const layout = new WireLayout();
+    const first = layOut(layout, wires, false);
+    expect(layout.tally).toEqual({ placed: 3, kept: 0 });
+    expect(first.get('b')?.lying).not.toBe(wires[1].route);
+    // Nothing changed: nothing is looked for again, and the same places come back.
+    const again = layOut(layout, wires, false);
+    expect(layout.tally).toEqual({ placed: 0, kept: 3 });
+    expect(again.get('b')?.lying).toBe(first.get('b')?.lying);
+    // The far wire moves: the two that share a way out of their pin aren't looked at.
+    wires[2].route = far.map((point) => ({ x: point.x + 40, y: point.y }));
+    layOut(layout, wires, false);
+    expect(layout.tally).toEqual({ placed: 1, kept: 2 });
+    // The first of the two goes elsewhere: the second has its own route to itself again.
+    wires[0].route = [
+      { x: 0, y: 400 },
+      { x: 200, y: 400 },
+    ];
+    const alone = layOut(layout, wires, false);
+    expect(layout.tally).toEqual({ placed: 2, kept: 1 });
+    expect(alone.get('b')?.lying).toBe(wires[1].route);
+  });
+
+  it('while something is on the move, find room only for the wires that move, then place every wire once it rests', () => {
+    const trunk = [
+      { x: 0, y: 0 },
+      { x: 8, y: 0 },
+      { x: 8, y: 200 },
+    ];
+    const wires: Wire[] = [
+      { id: 'a', route: trunk, bent: false },
+      { id: 'b', route: [...trunk], bent: false },
+    ];
+    const layout = new WireLayout();
+    const first = layOut(layout, wires, false);
+    // The first wire is dragged away: the second keeps the place it had beside it, for now.
+    wires[0].route = [
+      { x: 0, y: 400 },
+      { x: 200, y: 400 },
+    ];
+    const dragging = layOut(layout, wires, true);
+    expect(layout.tally).toEqual({ placed: 1, kept: 1 });
+    expect(dragging.get('b')?.lying).toBe(first.get('b')?.lying);
+    // At rest, with nothing changed since the last frame of the drag: every wire is placed afresh all the same.
+    const rested = layOut(layout, wires, false);
+    expect(layout.tally).toEqual({ placed: 2, kept: 0 });
+    expect(rested.get('b')?.lying).toBe(wires[1].route);
+  });
+
+  it('leave a wire bent by hand where it was put, even on top of another', () => {
+    const straight = [
+      { x: 0, y: 0 },
+      { x: 200, y: 0 },
+    ];
+    const wires: Wire[] = [
+      { id: 'a', route: straight, bent: false },
+      { id: 'b', route: [...straight], bent: true },
+    ];
+    const got = layOut(new WireLayout(), wires, false);
+    expect(got.get('b')?.lying).toBe(wires[1].route);
   });
 });
 

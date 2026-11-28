@@ -17,7 +17,7 @@ import { KIND3D, NO_MODEL_NEEDED } from './registry';
 import { UNITS_PER_MM } from './scale';
 import { tableRoute, type TableEnd } from '../../builder/tableRoute';
 import type { Point } from '../../geometry';
-import { dotsAlong, HOLE, LaidRuns, LYING, roundedCurve, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, wirePoints, type Tube } from './wires3d';
+import { dotsAlong, HOLE, LYING, roundedCurve, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, WireLayout, wirePoints, type Tube } from './wires3d';
 
 /** The arc-reactor blue every glow in the 3D view is drawn in. */
 export const GLOW = '#64d2ff';
@@ -104,7 +104,9 @@ interface Wire3d {
   a: WireEndHere;
   b: WireEndHere;
   route: readonly Point[];
-  /** How far along each run of its route it hops over a wire laid before it. */
+  /** Where it lies: its route, moved over wherever that would have it lying on a wire laid before it. */
+  lying: readonly Point[];
+  /** How far along each run of where it lies it hops over a wire laid before it. */
   hops: readonly (readonly number[])[];
   curve: THREE.Curve<THREE.Vector3>;
   length: number;
@@ -224,6 +226,8 @@ export class BoardScene {
   /** Every part on the board (ground symbols and taps too, which have no model), and its wires. */
   private partsById = new Map<string, PlacedPart>();
   private wires: readonly WireDoc[] = [];
+  /** Where each wire lies, kept from one layout to the next. */
+  private readonly layout = new WireLayout();
   private colours = new Map<string, string>();
   private readonly wireLayer = new THREE.Group();
   private readonly wire3d = new Map<string, Wire3d>();
@@ -958,8 +962,14 @@ export class BoardScene {
     this.wiresStale = false;
     const seen = new Set<string>();
     const contacts: number[] = [];
-    /** The straight runs of the wires laid so far: a wire crossing one hops over it. */
-    const laid = new LaidRuns();
+    // While anything is on the move (a part held, or gliding to its place), the wires are laid again every frame, and
+    // only the ones that move with it look for room (WireLayout).
+    let loose = this.handling.held.size > 0;
+    for (const entry of this.entries.values()) if (entry.shown !== entry.target) loose = true;
+    const pass = this.layout.begin(
+      this.wires.map((wire) => wire.id),
+      loose,
+    );
     for (const wire of this.wires) {
       const drawn = this.wire3d.get(wire.id);
       // Its ends and its route along the table: as they were, unless a part it ends on has moved, or its bends have.
@@ -967,20 +977,22 @@ export class BoardScene {
       const same = drawn?.from.every((was, i) => was === from[i]) ?? false;
       const a = same && drawn ? drawn.a : this.endOf(wire.a);
       const b = same && drawn ? drawn.b : this.endOf(wire.b);
-      if (!a || !b) continue;
+      if (!a || !b) {
+        pass.skip(wire.id);
+        continue;
+      }
       seen.add(wire.id);
       for (const contact of [a.contact, b.contact]) if (contact) contacts.push(...contact[0].toArray(), ...contact[1].toArray());
       const route = same && drawn ? drawn.route : tableRoute(a.table, b.table, wire.bends3d);
-      this.routes.set(wire.id, route);
-      // Where it hops over the wires laid before it: those can have moved under it though it hasn't moved itself.
-      const hops: number[][] = [];
-      for (let i = 1; i < route.length; i++) hops.push(laid.crossings(route[i - 1], route[i]));
-      for (let i = 1; i < route.length; i++) laid.add(route[i - 1], route[i]);
-      if (same && drawn && sameHops(drawn.hops, hops)) continue;
-      const curve = roundedCurve(wirePoints(a.lead, route, b.lead, hops));
+      // Where it lies: beside the wires laid before it wherever its route would put it right on one (two wires out of
+      // one pin would be drawn as one), and hopping over the ones it crosses. A wire bent by hand lies where it was put.
+      const { lying, hops } = pass.lay(wire.id, route, wire.bends3d !== undefined);
+      this.routes.set(wire.id, lying);
+      if (same && drawn && samePoints(drawn.lying, lying) && sameHops(drawn.hops, hops)) continue;
+      const curve = roundedCurve(wirePoints(a.lead, lying, b.lead, hops));
       const points = tubePoints(curve);
       const box = new THREE.Box3().setFromPoints(points).expandByScalar(WIRE_RADIUS);
-      const laidOut = { from, a, b, route, hops, curve, length: curve.getLength(), points, tube: tubeThrough(points, WIRE_RADIUS), box, changed: true };
+      const laidOut = { from, a, b, route, lying, hops, curve, length: curve.getLength(), points, tube: tubeThrough(points, WIRE_RADIUS), box, changed: true };
       if (drawn) Object.assign(drawn, laidOut);
       else this.wire3d.set(wire.id, { ...laidOut, own: undefined, glow: undefined });
     }
@@ -995,8 +1007,6 @@ export class BoardScene {
     // A wire that has changed is drawn on its own for as long as it may change again next frame: while anything is
     // still gliding to its place, or a part is being held (its own wires move with it, and the wires they sweep
     // across hop in new places). After that it joins the settled ones.
-    let loose = this.handling.held.size > 0;
-    for (const entry of this.entries.values()) if (entry.shown !== entry.target) loose = true;
     for (const wire of this.wires) {
       const drawn = this.wire3d.get(wire.id);
       if (!drawn || (!drawn.changed && !drawn.own)) continue;
@@ -1253,6 +1263,10 @@ function exitDistance(box: THREE.Box3, from: THREE.Vector3, along: THREE.Vector3
 }
 
 /** Whether two wires' hops are in the same places, to a hundredth of a run. */
+function samePoints(a: readonly Point[], b: readonly Point[]): boolean {
+  return a === b || (a.length === b.length && a.every((point, i) => point.x === b[i].x && point.y === b[i].y));
+}
+
 function sameHops(a: readonly (readonly number[])[], b: readonly (readonly number[])[]): boolean {
   return a.length === b.length && a.every((run, i) => run.length === b[i].length && run.every((t, k) => Math.abs(t - b[i][k]) < 0.005));
 }
