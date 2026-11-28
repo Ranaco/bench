@@ -61,6 +61,12 @@ export const capacitor = defineKind<ElectrolyticModel, { times: number[]; volts:
     record(memo, c.time, part.held, TRACE_SECONDS);
   },
   trace: (memo) => memo,
+  // What it takes goes into its charge, and comes back out: none of that is heat. Its leak is: the little current
+  // that gets through it for as long as it's charged, the most its datasheet allows.
+  heat: ({ part }, { volts }) => {
+    const across = volts(part.plus) - volts(part.minus);
+    return { watts: (across * across * part.spec.leakAmps) / part.spec.ratedVolts };
+  },
   read: ({ part, memo, written }) => {
     // Its watts are going into (or coming back out of) its charge, not into heat.
     const { ratedVolts, farads } = part.spec;

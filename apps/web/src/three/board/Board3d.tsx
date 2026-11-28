@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PinRef, PlacedPart, WireDoc } from '../../builder/board';
 import type { Point } from '../../geometry';
+import type { Lens } from '../../builder/lens';
 import type { Light } from '../../builder/light';
 import type { TableCamera } from '../../builder/tilt';
 import type { BoardSim } from '../../sim';
@@ -25,6 +26,8 @@ interface Board3dProps {
   readonly trace: boolean;
   /** Where the sun is, and how bright. */
   readonly light: Light;
+  /** How the board is looked at: as it is, or for heat. */
+  readonly lens: Lens;
   /** The parts whose pins show as points to wire from: every part's, while a wire is being drawn. */
   readonly pads: readonly string[] | 'all';
   /** A wire being drawn in 3D. */
@@ -41,7 +44,7 @@ const idsOf = (joined: string): Set<string> => new Set(joined === '' ? [] : join
  * comes with it. It draws only when the camera, the parts, the live circuit or the selection change, never in a loop.
  */
 export default function Board3d(props: Board3dProps) {
-  const { tilt, sim, parts, wires, selected, selectedWires, hovered, held, lifter, trace, light, pads, draft, onStanding } = props;
+  const { tilt, sim, parts, wires, selected, selectedWires, hovered, held, lifter, trace, light, lens, pads, draft, onStanding } = props;
   const holder = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<BoardScene | undefined>(undefined);
   const draw = useRef<() => void>(() => undefined);
@@ -149,6 +152,13 @@ export default function Board3d(props: Board3dProps) {
     scene.setLight(light);
     draw.current();
   }, [scene, light]);
+
+  // The lens: for heat, the models and wires change finish, and change back.
+  useEffect(() => {
+    if (!scene) return;
+    scene.setLens(lens);
+    draw.current();
+  }, [scene, lens]);
 
   return <div ref={holder} className="board-3d-layer" />;
 }

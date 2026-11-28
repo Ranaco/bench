@@ -7,11 +7,12 @@ For each size (the board once, then a grid of copies of it) it reports, in Edge 
   long the page was blocked in all, while: nothing is touched (the circuit running), the pointer moves over the
   board, a part is dragged across it; then the same in 3D, plus turning the view and making the switch itself.
 
-    python tools/probes/scale_perf.py http://127.0.0.1:5197 <project folder> [sizes, e.g. 1 3 5] [--joined] [--shots <folder>]
+    python tools/probes/scale_perf.py http://127.0.0.1:5197 <project folder> [sizes, e.g. 1 3 5] [--joined] [--heat] [--shots <folder>]
 
 A size of 3 is a 3 x 3 grid: nine copies. With --joined, every copy's ground is wired to the next one's, so the
-whole board is one circuit, as a real build is (separate circuits are an easier case). It reads the project
-folder and never writes to it.
+whole board is one circuit, as a real build is (separate circuits are an easier case). With --heat, everything is
+timed with the board looked at for heat (the heat map on, in 2D and 3D). It reads the project folder and never
+writes to it.
 
 The part dragged is the first one in view and not under anything, and after each drag it says how far the part
 went: a drag that moved nothing measured nothing, and says so. (The chips' programs run only on the board by
@@ -32,6 +33,7 @@ BOARD, PROGRAMS = read_project(sys.argv[2])
 SHOTS = pathlib.Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
 SIZES = [int(a) for a in sys.argv[3:] if a.isdigit()] or [1, 3, 5]
 JOINED = "--joined" in sys.argv
+HEAT = "--heat" in sys.argv
 if SHOTS:
     SHOTS.mkdir(parents=True, exist_ok=True)
 
@@ -150,6 +152,10 @@ with sync_playwright() as pw:
         page.evaluate(METER)
         page.wait_for_timeout(500)
         box = page.locator(".canvas").first.bounding_box()
+        if HEAT:
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            print("  looked at for heat")
+            timed(page, "switching the heat map on", lambda: (page.keyboard.press("h"), page.wait_for_selector(".heat-legend", timeout=20000), page.wait_for_timeout(600)))
         if SHOTS:
             page.screenshot(path=str(SHOTS / f"scale-{n}-2d.png"))
 

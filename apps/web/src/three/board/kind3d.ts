@@ -38,6 +38,12 @@ export interface Kind3d<M extends Model3d = Model3d> {
   /** Pieces that work the part when pressed or dragged: a knob's shaft, a button's cap. */
   readonly actuators?: ReadonlySet<string>;
   /**
+   * Where the part's heat is made, when its kind says so (an ESP32's is in its regulator and its chip, not in its
+   * board): the model's pieces for each spot its kind's `heat` names. Looked at for heat, those pieces take their
+   * own spot's colour and the rest of the model is cold.
+   */
+  readonly spots?: Readonly<Record<string, readonly string[]>>;
+  /**
    * Brings the model in line with the board and the live circuit, and says what changed that you can see: nothing
    * (false), something that moved (true: a shaft turned, so its shadow did), or only how it's lit or coloured
    * ('look': an LED came on, and no shadow is any different).

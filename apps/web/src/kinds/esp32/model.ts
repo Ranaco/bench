@@ -1,4 +1,4 @@
-import { adcReading, NotWrittenYet, TICK, type Circuit, type Esp32Model, type Readings } from '@bench/engine';
+import { adcReading, NotWrittenYet, TICK, USB_VOLTS, type Circuit, type Esp32Model, type Readings } from '@bench/engine';
 import type { ChipPin } from '../../sim/readings';
 import { record } from '../capacitor/model';
 import { defineKind } from '../kind';
@@ -20,6 +20,12 @@ interface ChipMemo {
   readonly analogSeen: Map<string, [number, number]>;
   /** Its brownouts as last counted, and when the last of them was. */
   brownout: { count: number; at: number | undefined };
+  /**
+   * What its USB cable has brought in since its heat was last worked out: joules, over how many seconds, and when
+   * it was last added to. The cable is outside the circuit, so the engine's own sums don't hold it: it's read each
+   * time the board is (once a frame), where everything else is added up tick by tick.
+   */
+  usb: { joules: number; seconds: number; at: number | undefined };
 }
 
 /** What a part method gives, or undefined while it isn't written. */
@@ -42,6 +48,11 @@ export function readingsOf(c: Circuit): Readings {
     across: (a, b) => c.across(a, b),
     branchCurrent: () => 0,
   };
+}
+
+/** Watts coming into the board by its USB cable right now: nothing unplugged, or while its code isn't written. */
+function usbWatts(chip: Esp32Model, c: Circuit): number {
+  return USB_VOLTS * (attempt(() => chip.usbAmps(readingsOf(c))) ?? 0);
 }
 
 /**
@@ -84,7 +95,7 @@ export const esp32 = defineKind<Esp32Model, ChipMemo>({
       code.gpio,
       code.regulator,
     ),
-  memo: () => ({ traces: new Map(), changes: new Map(), analogSeen: new Map(), brownout: { count: 0, at: undefined } }),
+  memo: () => ({ traces: new Map(), changes: new Map(), analogSeen: new Map(), brownout: { count: 0, at: undefined }, usb: { joules: 0, seconds: 0, at: undefined } }),
   /**
    * Its pins over time: each one's voltage, its level changes while reading, and its analog range. A floating pin's
    * voltage means nothing, so it leaves a gap in the trace and counts towards nothing.
@@ -92,6 +103,9 @@ export const esp32 = defineKind<Esp32Model, ChipMemo>({
   track: ({ c, part, memo, failed }) => {
     if (failed) return;
     if (part.brownouts !== memo.brownout.count) memo.brownout = { count: part.brownouts, at: c.time };
+    const since = memo.usb.at === undefined ? 0 : c.time - memo.usb.at;
+    if (since > 0) memo.usb = { joules: memo.usb.joules + usbWatts(part, c) * since, seconds: memo.usb.seconds + since, at: c.time };
+    else memo.usb.at = c.time;
     // Its supply: the lowest each pin got since the last step, so a dip of a millisecond still shows.
     const lowest = part.takeLowest();
     for (const [id, low, node] of [['v3', lowest.v3, part.vdd], ['v5', lowest.v5, part.v5]] as const) {
@@ -125,6 +139,18 @@ export const esp32 = defineKind<Esp32Model, ChipMemo>({
     }
   },
   trace: (memo, pinId) => (pinId === undefined ? undefined : memo.traces.get(pinId)),
+  // A board on USB is fed from outside the circuit: its heat is what comes in by the cable, less what it passes on
+  // to the rest of the board (which the engine has as watts it gave). Of that, its regulator's share is the drop
+  // from its 5V pin to its 3V3 pin at the current the 3V3 side draws; the chip and the rest of the board have the
+  // remainder. With no regulator written there's no telling them apart.
+  heat: ({ c, part, memo }, { watts, amps, volts }) => {
+    const usb = memo.usb.seconds > 0 ? memo.usb.joules / memo.usb.seconds : usbWatts(part, c);
+    memo.usb = { joules: 0, seconds: 0, at: memo.usb.at };
+    const total = Math.max(0, watts + usb);
+    const regulated = attempt(() => part.regulator.mode(readingsOf(c))) !== undefined;
+    const regulator = Math.min(total, Math.max(0, (volts(part.v5) - volts(part.vdd)) * amps));
+    return { watts: total, supplied: usb, ...(regulated ? { spots: { regulator, chip: total - regulator } } : {}) };
+  },
   read: ({ c, part, memo, written, failed, amps, program }) => {
     const pins: Record<string, ChipPin> = {};
     let over = false;

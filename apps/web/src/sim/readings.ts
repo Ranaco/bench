@@ -4,6 +4,7 @@
  */
 import type { ChannelInputs, ChipPower, FloatingRead, GpioMode, Level, Outputs, RegulatorMode, Unwritten } from '@bench/engine';
 import type { PinRef } from '../builder/board';
+import type { BoardHeat } from './heat';
 
 export interface PartReading {
   /**
@@ -303,6 +304,8 @@ export interface BoardSnapshot {
   readonly program: ProgramReading | undefined;
   /** While a program is switching pins, what the Inspector shows: everything averaged as a meter would. */
   readonly readout: MeterReadout | undefined;
+  /** Where the board's power is turning into heat, as of the last readout; undefined until the first (see heat.ts). */
+  readonly heat: BoardHeat | undefined;
 }
 
 export const pinKey = (ref: PinRef) => `${ref.part}.${ref.pin}`;

@@ -252,6 +252,181 @@ input {
   color: var(--holo);
 }
 
+/* The heat map's toggle, lit in the scale's own orange while it's on. */
+.view-heat[aria-pressed='true'] {
+  border-color: color-mix(in srgb, #ff8f1f 60%, transparent);
+  color: #ffb14d;
+}
+
+/*
+ * The heat map (heat/HeatLayer.tsx): each part's symbol and each wire in the scale's colour for the power it's
+ * turning into heat, on a blue table. Nothing glows. While it's on, the board's own glows step
+ * aside (an LED's light, a hot resistor's): they're red and orange too, and here those colours mean watts.
+ * Current's dots stay: they're white, which is on no part of the scale.
+ */
+.heat-wire,
+.heat-table {
+  pointer-events: none;
+}
+
+.heat-wire {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.9;
+}
+
+.board.heat-on .live-glow,
+.board.heat-on .symbol-light {
+  display: none;
+}
+
+/* In 3D the wires on the table are 3D jumpers, drawn (and coloured) there. */
+.board.wires-3d .heat-wire {
+  display: none;
+}
+
+.board.traced-3d .heat-wire {
+  opacity: 0.4;
+}
+
+/* Its key, bottom right over the board. */
+.heat-legend {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: grid;
+  gap: 8px;
+  width: 232px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.heat-legend h3,
+.heat-legend h4,
+.heat-legend p,
+.heat-legend dl,
+.heat-legend dd,
+.heat-legend ul,
+.heat-legend ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.heat-legend h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.heat-legend h4 {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.heat-what {
+  color: var(--muted);
+}
+
+.heat-scale {
+  display: grid;
+  gap: 4px;
+  padding: 0 2px;
+}
+
+.heat-bar {
+  height: 10px;
+  border-radius: 5px;
+}
+
+.heat-scale ol {
+  position: relative;
+  height: 14px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.heat-scale li {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.heat-scale li:first-child {
+  transform: none;
+}
+
+.heat-scale li:last-child {
+  transform: translateX(-100%);
+}
+
+.heat-legend dl {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.heat-legend dt {
+  color: var(--muted);
+}
+
+.heat-legend dd,
+.heat-watts {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.heat-legend ul {
+  display: grid;
+  gap: 4px;
+}
+
+.heat-legend ul li {
+  display: grid;
+  grid-template-columns: 10px 1fr auto;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.heat-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.heat-legend .heat-cold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+/* Cold's swatch, set off from the key's dark background by a hairline. */
+.heat-cold .heat-swatch {
+  outline: 1px solid var(--muted);
+}
+
+.heat-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heat-spots {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 /* The light dial: the board's sky from above, the sun to drag round it, and its brightness. */
 .light-panel {
   display: grid;

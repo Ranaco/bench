@@ -2,25 +2,32 @@ import * as THREE from 'three';
 import type { PinRef, PlacedPart, WireDoc } from '../../builder/board';
 import { CATALOG, pinAt, rotate } from '../../builder/catalog';
 import { cameraFrame, FOV, type Pose, type Size } from '../../builder/homography';
+import type { Lens } from '../../builder/lens';
 import { DEFAULT_LIGHT, towardsSun, type Light } from '../../builder/light';
 import { pinFacing } from '../../builder/route';
 import type { Picked } from '../../builder/tilt';
 import { flowSpeed } from '../../flow';
+import { HEAT_COLD_LINE, heatStep } from '../../heat/palette';
 import type { BoardSnapshot } from '../../sim';
+import type { BoardHeat } from '../../sim/heat';
 import type { Model3d } from '../core/model';
 import { reducedMotion } from '../stage/tween';
 import { studioEnvironment } from '../stage/studio';
+import { HeatLook, wireColour, type Picking } from './heatLook';
 import type { Kind3d } from './kind3d';
-import { isLight, KindBatch, piecesOf } from './kindBatch';
+import { isLight, isOverlay, isTwoSided, KindBatch, piecesOf } from './kindBatch';
 import { pinDirectionsInWorld, pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, type Pose3d, type Stem } from './place';
 import { KIND3D, NO_MODEL_NEEDED } from './registry';
 import { UNITS_PER_MM } from './scale';
+import { putOn, takeOff, type Worn } from './wear';
 import { tableRoute, type TableEnd } from '../../builder/tableRoute';
 import type { Point } from '../../geometry';
 import { dotsAlong, HOLE, LYING, roundedCurve, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, WireLayout, wirePoints, type Tube } from './wires3d';
 
 /** The arc-reactor blue every glow in the 3D view is drawn in. */
 export const GLOW = '#64d2ff';
+/** What glows while the board's looked at for heat: white. The blue is a colour of that scale. */
+const HEAT_GLOW = '#ffffff';
 /** A lead's colour, for the stems. */
 const STEM = '#b8bcc2';
 /** How long the parts take to rise out of the table when the board first tilts, ms. */
@@ -91,6 +98,10 @@ interface Entry {
   readonly model: Model3d | undefined;
   stems: readonly Stem[];
   readonly glow: readonly THREE.MeshStandardMaterial[];
+  /** Every mesh of its model: what wears another finish under a lens. */
+  readonly meshes: readonly THREE.Mesh[];
+  /** Under a lens: what its model wears in place of its own finishes (wear.ts). */
+  worn?: Worn;
   /** Where its model is drawn now, and where it's gliding to (the same object once it's there). */
   shown: Pose3d;
   target: Pose3d;
@@ -135,13 +146,16 @@ interface Wire3d {
   box: THREE.Box3;
   /** True from when its path changes until it's been drawn again. */
   changed: boolean;
-  /** Where its triangles are in the settled wires' mesh, while it's one of them: from which corner, and how many. */
-  settled?: { readonly from: number; readonly corners: number };
+  /**
+   * Where it is in the settled wires' mesh, while it's one of them: its triangles (from which corner, and how many)
+   * and its points (the first, and how many), which hold its colour.
+   */
+  settled?: { readonly from: number; readonly corners: number; readonly first: number; readonly points: number };
   /**
    * Its own mesh, while it's changing (an end of it is on a part being moved): undefined once it's settled, and drawn
    * in the one mesh with every other settled wire.
    */
-  own: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | undefined;
+  own: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial | THREE.MeshMatcapMaterial> | undefined;
   /** Drawn once more, glowing, while it's selected. */
   glow: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | undefined;
 }
@@ -253,7 +267,18 @@ export class BoardScene {
   /** Each wire's route along the table, end to end: for its bend handles. */
   private readonly routes = new Map<string, readonly Point[]>();
   /** Every settled wire, as one mesh, each in its own colour. */
-  private readonly settled: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  private readonly settled: THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+  /** The settled wires' own finish, and the solder's: what they wear unless the board's looked at for heat. */
+  private readonly settledFinish = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, roughness: 0.45 });
+  private readonly solderFinish = materialOf('#c9cdd1', 1, 0.35);
+  /** How the board is looked at (setLens). */
+  private lens: Lens = 'normal';
+  /** The heat lens's finishes, once it's first been looked through. */
+  private heatLook: HeatLook | undefined;
+  /** The heat the models and wires were last coloured for. */
+  private heatSeen: BoardHeat | undefined;
+  /** Under the heat lens, the step of the scale each wire is drawn at (none: cold). */
+  private readonly wireSteps = new Map<string, number>();
   /** Whether a wire has joined or left the settled ones, or changed colour, since their mesh was last made. */
   private settledStale = false;
   /** A breadboard's contact under each pin a wire meets beside its part: a faint line from the pin to the wire's end. */
@@ -300,7 +325,7 @@ export class BoardScene {
     this.scene.add(this.catcher);
 
     this.contacts = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: GLOW, transparent: true, opacity: 0.5 }));
-    this.blobs = new THREE.InstancedMesh(new THREE.SphereGeometry(BLOB_RADIUS, 16, 10), materialOf('#c9cdd1', 1, 0.35), 64);
+    this.blobs = new THREE.InstancedMesh(new THREE.SphereGeometry(BLOB_RADIUS, 16, 10), this.solderFinish, 64);
     this.blobs.count = 0;
     this.blobs.castShadow = true;
     this.dots = dotMesh(256);
@@ -308,7 +333,7 @@ export class BoardScene {
     this.draftLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: GLOW, depthTest: false }));
     this.draftLine.renderOrder = 9;
     this.draftLine.frustumCulled = false;
-    this.settled = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0, roughness: 0.45 }));
+    this.settled = new THREE.Mesh(new THREE.BufferGeometry(), this.settledFinish);
     this.settled.castShadow = true;
     this.settled.receiveShadow = true;
     this.settled.visible = false;
@@ -384,6 +409,141 @@ export class BoardScene {
     this.fitShadow();
   }
 
+  /**
+   * Looks at the board another way. For heat: every model wears a plain finish in the scale's colour for the heat
+   * its part is giving off (cold, if under a milliwatt), every wire likewise, and there's no sun in it, so no
+   * shadows. Back to normal, every model and wire has its own finish again, the very same ones.
+   */
+  setLens(lens: Lens): void {
+    if (lens === this.lens) return;
+    this.lens = lens;
+    const look = lens === 'heat' ? this.look() : undefined;
+    for (const batch of this.batches.values()) batch.setLook(look?.copies);
+    this.heatSeen = this.readings?.heat;
+    for (const entry of this.entries.values()) this.dress(entry);
+    this.settled.material = look ? look.wires : this.settledFinish;
+    this.blobs.material = look ? look.solder : this.solderFinish;
+    // The stems under the models (with the 2D drawing traced) take a cold wire's colour, and everything that
+    // glows (current's dots, pins' points, the raise handle, a wire being drawn) goes white: the glow's own blue
+    // is a colour of the scale, and faint on the table's.
+    (this.stems.material as THREE.LineBasicMaterial).color.set(look ? HEAT_COLD_LINE : STEM);
+    this.paintGlows();
+    this.catcher.visible = !look;
+    this.shadowsStale = true;
+    this.wireSteps.clear();
+    if (look) for (const id of this.wire3d.keys()) this.wireSteps.set(id, this.heatStepOfWire(id));
+    for (const drawn of this.wire3d.values()) {
+      if (!drawn.own) continue;
+      drawn.own.material.dispose();
+      drawn.own.material = this.wireFinish();
+    }
+    this.settle();
+    this.glowWires();
+    this.redraw();
+  }
+
+  /** The colour of everything that glows: the glow's blue, or white while the board's looked at for heat. */
+  private glowColour(): string {
+    return this.lens === 'heat' ? HEAT_GLOW : GLOW;
+  }
+
+  /** Puts everything that glows in the colour it glows in now. (Dots and points are made anew as they grow.) */
+  private paintGlows(): void {
+    const colour = this.glowColour();
+    const glowing: THREE.Object3D[] = [this.dots, this.padDots, this.draftLine, this.contacts, this.lit];
+    this.handle.group.traverse((object) => glowing.push(object));
+    for (const object of glowing) {
+      const material = (object as Partial<THREE.Mesh>).material;
+      if (!material || Array.isArray(material) || !material.visible) continue;
+      const ink: unknown = (material as { color?: unknown }).color;
+      if (ink instanceof THREE.Color) ink.set(colour);
+    }
+  }
+
+  /** The heat lens's finishes: made the first time they're wanted. */
+  private look(): HeatLook {
+    this.heatLook ??= new HeatLook(HEAT_GLOW);
+    return this.heatLook;
+  }
+
+  /**
+   * Has a part's model wear what the lens calls for. Under heat: a plain finish in the scale's colour for the heat
+   * the part is giving off, or, where its kind says which pieces its heat is made in, each of those in its own spot's
+   * colour and the rest cold; with a rim of light if it's pointed at or picked. Otherwise its own finishes, put back
+   * as they were. True if what it wears changed.
+   */
+  private dress(entry: Entry): boolean {
+    const model = entry.model;
+    if (!model) return false;
+    if (this.lens !== 'heat') {
+      if (!entry.worn) return false;
+      takeOff(entry.worn);
+      entry.worn = undefined;
+      this.redrawResting(entry);
+      return true;
+    }
+    const id = entry.part.id;
+    const heat = this.heatSeen && id in this.heatSeen.parts ? this.heatSeen.parts[id] : undefined;
+    const whole = heat ? heatStep(heat.watts) : 0;
+    // Each hot spot's pieces, at the spot's own step: every other piece is cold.
+    const spots = heat?.spots && entry.kind?.spots ? new Map<string, number>() : undefined;
+    if (spots && heat?.spots && entry.kind?.spots) {
+      for (const [spot, pieces] of Object.entries(entry.kind.spots)) for (const piece of pieces) spots.set(piece, heatStep(heat.spots[spot] ?? 0));
+    }
+    const picking: Picking = this.handling.selected.has(id) ? 'picked' : this.handling.hovered === id ? 'pointed' : 'none';
+    const wearing = `${picking} ${spots ? [...spots.values()].join(' ') : String(whole)}`;
+    if (entry.worn?.wearing === wearing) return false;
+    const look = this.look();
+    entry.worn = putOn(entry.meshes, entry.worn, wearing, (mesh, own) => {
+      if (isOverlay(own)) return look.nothing;
+      const step = spots ? (spots.get(model.pieceOf(mesh) ?? '') ?? 0) : whole;
+      return look.finish(step, isTwoSided(own), picking);
+    });
+    this.redrawResting(entry);
+    return true;
+  }
+
+  /** Under the heat lens: every model and wire in the colour for the heat it's giving off now. True if any changed. */
+  private reheat(): boolean {
+    let changed = false;
+    for (const entry of this.entries.values()) if (this.dress(entry)) changed = true;
+    const colours = this.settled.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+    const colour = new THREE.Color();
+    for (const [id, drawn] of this.wire3d) {
+      const step = this.heatStepOfWire(id);
+      if ((this.wireSteps.get(id) ?? 0) === step) continue;
+      this.wireSteps.set(id, step);
+      changed = true;
+      colour.set(wireColour(step));
+      drawn.own?.material.color.copy(colour);
+      drawn.glow?.material.color.copy(colour);
+      // Only its own points in the settled wires' mesh are coloured again: the mesh isn't made anew.
+      const span = drawn.settled;
+      if (!span || !colours) continue;
+      for (let i = span.first; i < span.first + span.points; i++) colours.setXYZ(i, colour.r, colour.g, colour.b);
+      colours.addUpdateRange(span.first * 3, span.points * 3);
+      colours.needsUpdate = true;
+    }
+    return changed;
+  }
+
+  /** The step of the scale a wire's heat is at now: 0 if it's under a milliwatt, or not known. */
+  private heatStepOfWire(id: string): number {
+    const wires = this.heatSeen?.wires;
+    return wires && id in wires ? heatStep(wires[id]) : 0;
+  }
+
+  /** A wire's colour: its signal's, or under the heat lens the scale's for the heat it's giving off. */
+  private wireColourOf(id: string): string {
+    if (this.lens === 'heat') return wireColour(this.wireSteps.get(id) ?? 0);
+    return this.colours.get(id) ?? WIRE_COLOURS.signals[0];
+  }
+
+  /** A finish for a wire drawn on its own: plastic, or under the heat lens the lens's plain one. */
+  private wireFinish(): THREE.MeshStandardMaterial | THREE.MeshMatcapMaterial {
+    return this.lens === 'heat' ? this.look().wire('#ffffff') : materialOf(WIRE_COLOURS.signals[0], 0, 0.45);
+  }
+
   /** How many wires are drawn in 3D: for checks. */
   wireCount(): number {
     return this.wire3d.size;
@@ -397,6 +557,8 @@ export class BoardScene {
       const id = entry.part.id;
       for (const material of entry.glow) material.emissiveIntensity = handling.selected.has(id) ? SELECTED_GLOW : handling.hovered === id ? HOVER_GLOW : 0;
       if (!entry.model) continue;
+      // Under the heat lens its own finishes aren't what's drawn: the rim round it says it's pointed at or picked.
+      if (this.lens === 'heat') this.dress(entry);
       const target = { ...poseOf(entry.part), lift: raisedBy(entry.part) + (handling.held.has(id) ? LIFT : 0) };
       if (!samePose(target, entry.target)) entry.target = target;
     }
@@ -469,6 +631,11 @@ export class BoardScene {
       this.redrawResting(entry);
     }
     if (moved) this.shadowsStale = true;
+    // New numbers for the heat: a model or wire is drawn again only if its colour's step of the scale moved.
+    if (this.lens === 'heat' && snapshot.heat !== this.heatSeen) {
+      this.heatSeen = snapshot.heat;
+      if (this.reheat()) changed = true;
+    }
     return this.flow() || changed;
   }
 
@@ -487,6 +654,7 @@ export class BoardScene {
       this.dots.geometry.dispose();
       (this.dots.material as THREE.Material).dispose();
       this.dots = dotMesh(points.length * 2);
+      (this.dots.material as THREE.MeshBasicMaterial).color.set(this.glowColour());
       this.wireLayer.add(this.dots);
     }
     const matrix = new THREE.Matrix4();
@@ -684,8 +852,10 @@ export class BoardScene {
   render(): void {
     // Counted over the whole frame, the shadows' pass and the picture's together.
     this.renderer.info.reset();
-    this.renderer.shadowMap.needsUpdate = this.shadowsStale;
-    this.shadowsStale = false;
+    // Looked at for heat there's no sun, so no shadows: they're drawn again when the board's looked at as it is.
+    const shadows = this.lens !== 'heat';
+    this.renderer.shadowMap.needsUpdate = shadows && this.shadowsStale;
+    if (shadows) this.shadowsStale = false;
     this.renderer.render(this.scene, this.camera);
     this.calls = this.renderer.info.render.calls;
     this.triangles = this.renderer.info.render.triangles;
@@ -733,11 +903,12 @@ export class BoardScene {
     for (const batch of this.batches.values()) batch.dispose();
     for (const wire of this.wire3d.values()) this.undraw(wire);
     this.settled.geometry.dispose();
-    this.settled.material.dispose();
-    for (const mesh of [this.blobs, this.dots]) {
-      mesh.geometry.dispose();
-      (mesh.material as THREE.Material).dispose();
-    }
+    this.settledFinish.dispose();
+    this.solderFinish.dispose();
+    this.heatLook?.dispose();
+    this.blobs.geometry.dispose();
+    this.dots.geometry.dispose();
+    (this.dots.material as THREE.Material).dispose();
     this.contacts.geometry.dispose();
     (this.contacts.material as THREE.Material).dispose();
     this.padDots.geometry.dispose();
@@ -779,11 +950,13 @@ export class BoardScene {
       material.emissiveIntensity = 0;
     }
     const top = new THREE.Box3().setFromObject(placement.group).max.y;
+    const meshes: THREE.Mesh[] = [];
     placement.group.traverse((object) => {
       if (object instanceof THREE.Mesh) {
         const solid = !isLight((object as THREE.Mesh).material);
         object.castShadow = solid;
         object.receiveShadow = solid;
+        meshes.push(object as THREE.Mesh);
       }
     });
     const pose = { ...poseOf(part), lift: raisedBy(part) };
@@ -795,6 +968,7 @@ export class BoardScene {
       model,
       stems: [],
       glow,
+      meshes,
       shown: pose,
       target: pose,
       top,
@@ -806,6 +980,8 @@ export class BoardScene {
     };
     this.setShown(entry, pose);
     for (const mesh of model.pickables) this.owner.set(mesh, entry);
+    // Its batch has taken its own finishes by now: only then does it put on the lens's.
+    this.dress(entry);
     return entry;
   }
 
@@ -822,6 +998,7 @@ export class BoardScene {
     let of = this.batches.get(key);
     if (!of) {
       of = new KindBatch(this.batchLayer, pieces);
+      if (this.lens === 'heat') of.setLook(this.look().copies);
       this.batches.set(key, of);
     }
     return of.pieces === pieces.length ? { of, key, place: of.take(), pieces } : undefined;
@@ -868,7 +1045,7 @@ export class BoardScene {
     group.name = part.id;
     this.scene.add(group);
     const pose = poseOf(part);
-    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], shown: pose, target: pose, top: 0, resting: false, ...NO_PINS() };
+    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], meshes: [], shown: pose, target: pose, top: 0, resting: false, ...NO_PINS() };
   }
 
   /** The same model, for a part that moved, turned, or changed in a way that doesn't change its shape (a knob turned). */
@@ -955,7 +1132,7 @@ export class BoardScene {
     group.add(outline, label);
     this.scene.add(group);
     const pose = poseOf(part);
-    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], shown: pose, target: pose, top: 0, resting: false, ...NO_PINS() };
+    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], meshes: [], shown: pose, target: pose, top: 0, resting: false, ...NO_PINS() };
   }
 
   private drop(entry: Entry): void {
@@ -972,6 +1149,9 @@ export class BoardScene {
     this.wiresStale = true;
     if (entry.model) {
       for (const mesh of entry.model.pickables) this.owner.delete(mesh);
+      // Its own finishes back first: they're what it disposes of, and the lens's are everyone's.
+      if (entry.worn) takeOff(entry.worn);
+      entry.worn = undefined;
       entry.model.dispose();
     } else {
       entry.group.traverse((object) => {
@@ -1084,6 +1264,7 @@ export class BoardScene {
       this.unsettle(drawn);
       this.undraw(drawn);
       this.wire3d.delete(id);
+      this.wireSteps.delete(id);
     }
     // A wire that has changed is drawn on its own for as long as it may change again next frame: while anything is
     // still gliding to its place, or a part is being held (its own wires move with it, and the wires they sweep
@@ -1099,7 +1280,7 @@ export class BoardScene {
         drawn.changed = false;
       }
       if (loose && !drawn.own) {
-        drawn.own = new THREE.Mesh(tubeGeometry(drawn.tube), materialOf(WIRE_COLOURS.signals[0], 0, 0.45));
+        drawn.own = new THREE.Mesh(tubeGeometry(drawn.tube), this.wireFinish());
         drawn.own.castShadow = true;
         drawn.own.receiveShadow = true;
         drawn.own.frustumCulled = false;
@@ -1142,7 +1323,7 @@ export class BoardScene {
    */
   private glowWires(): void {
     for (const [id, drawn] of this.wire3d) {
-      const colour = this.colours.get(id) ?? WIRE_COLOURS.signals[0];
+      const colour = this.wireColourOf(id);
       drawn.own?.material.color.set(colour);
       const selected = this.handling.selectedWires.has(id);
       if (selected && !drawn.glow) {
@@ -1216,10 +1397,10 @@ export class BoardScene {
       drawn.settled = undefined;
       if (drawn.own) continue;
       const tube = drawn.tube;
-      drawn.settled = { from: k, corners: tube.indices.length };
+      drawn.settled = { from: k, corners: tube.indices.length, first: at / 3, points: tube.positions.length / 3 };
       positions.set(tube.positions, at);
       normals.set(tube.normals, at);
-      colour.set(this.colours.get(id) ?? WIRE_COLOURS.signals[0]);
+      colour.set(this.wireColourOf(id));
       for (let i = at; i < at + tube.positions.length; i += 3) {
         colours[i] = colour.r;
         colours[i + 1] = colour.g;
@@ -1251,6 +1432,7 @@ export class BoardScene {
       this.padDots.geometry.dispose();
       (this.padDots.material as THREE.Material).dispose();
       this.padDots = padMesh(shown.length * 2);
+      (this.padDots.material as THREE.MeshBasicMaterial).color.set(this.glowColour());
       this.wireLayer.add(this.padDots);
     }
     const matrix = new THREE.Matrix4();

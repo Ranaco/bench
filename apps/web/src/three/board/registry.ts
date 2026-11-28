@@ -231,6 +231,8 @@ export const KIND3D: Partial<Readonly<Record<PartKind, Kind3d>>> = {
     stance: () => yaw(-QUARTER),
     pins: () => DEVKITC_PINS,
     info: DK_INFO,
+    // The chip is under the module's can, which is what there is to see of it.
+    spots: { regulator: ['regulator'], chip: ['chip', 'can'] },
   },
   motor,
   // Pololu's carrier, turned so its control pins face left, as the driver's symbol has them: its headers are KiCad's.

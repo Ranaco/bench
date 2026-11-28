@@ -132,7 +132,7 @@ with sync_playwright() as pw:
       traced: document.querySelectorAll('.part.traced').length,
       plain: document.querySelectorAll('.part:not(.modelled):not(.traced)').length,
       unshown: document.querySelectorAll('.pin-group.unshown').length,
-      pressed: document.querySelector('.view-trace')?.getAttribute('aria-pressed') ?? null,
+      pressed: document.querySelector('.view-trace[aria-keyshortcuts="T"]')?.getAttribute('aria-pressed') ?? null,
     })"""
     d = page.evaluate(DRAWN)
     check("in 3D, parts with a model hide their symbols and unwired pins; the rest keep theirs", d["modelled"] > 0 and d["traced"] == 0 and d["unshown"] > 0 and d["pressed"] == "false", json.dumps(d))

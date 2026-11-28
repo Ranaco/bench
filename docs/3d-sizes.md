@@ -184,8 +184,43 @@ apart. Adafruit 770 (2 × AA holder): a closed box with a switch, 68 × 49 × 19
 same, 64.6 × 70 × 22.3. Adafruit 1143 (micro servo): body 22.6 × 12.0, but 31.3 across its tabs (the SG90: 32.3 and
 32.2). Adafruit 592 (Micro-B cable): above.
 
-## The heat map's colours: "inferno"
-By Nathaniel J. Smith and Stéfan van der Walt (https://bids.github.io/colormap/). `colormaps.py` in BIDS/colormap:
-"This file and the colormaps in it are released under the CC0 license / public domain dedication. We would
-appreciate credit if you use or redistribute these colormaps". matplotlib's own copy has the same 256 colours and no
-licence note.
+## The heat map's colours
+Bench's own (`apps/web/src/heat/palette.ts`), not a copy of any published colour map or camera maker's palette, so
+there is nothing to license or credit. A thermal camera's rainbow: seven stops, evenly spaced along the scale (which
+goes by the number of zeros, 1 mW to 10 W, so each stop is about 4.6 times the one before).
+
+| At | Colour |
+|---|---|
+| 1 mW | `#3db4ff` light blue |
+| 4.6 mW | `#12dfd0` cyan |
+| 22 mW | `#25d552` green |
+| 100 mW | `#f4e61e` yellow |
+| 460 mW | `#ff8f1f` orange |
+| 2.2 W | `#f2281f` red |
+| 10 W | `#ff52c9` pink |
+
+Between stops the colour is mixed in OKLab, and the scale is drawn in 24 steps. [vendor: OKLab, Björn Ottosson,
+https://bottosson.github.io/posts/oklab/] Round the scale: the table `#1c2cb4` (blue), cold `#141a78` (a dark
+navy: a model giving off less than a milliwatt), `#070936` for the darkest a cold model's sides go, and `#6650e8`
+(violet) for something thin and cold: a wire in 3D, a symbol's lines in 2D. In lightness the first three are in
+order: cold (OKLab L 0.30) is darker than the table (0.40), which is darker than every step of the scale (0.62 and
+up). A cold line is the exception, lighter than the table (0.55): as dark as a cold model it read as black, and a
+board is mostly wires. While heat is on,
+the board's quieter words are lightened to `#dcdce4` and `#b4b6cc` so they still read on the table.
+
+What was measured of it [ours: `heat/palette.test.ts`]: the hues run one way, 229° down to -17° in OKLab, less than
+once round; neighbouring steps are 0.037 to 0.053 apart in OKLab (about 0.02 is the least the eye is sure of), the
+blues and greens included; cold is 0.46 or more from every step; every step is 0.38 or more from the table. The
+board's words are 9.3 to 1 on the table, its quieter ones 7.4 and 5.1 to 1 as lightened (3.1 to 1 as they come).
+A cold model's top is only 1.4 to 1 against the table (its sides more, down to 1.9 to 1) and a cold line 1.9 to 1,
+0.28 or more from every step of the scale. A cold part has only to be seen, and that is where the table's blue,
+cold's navy and the wires' violet were all chosen by eye.
+
+What it gives up, on purpose: it is read by hue, not by brightness (yellow is the brightest thing on it, and it is
+the middle of the scale), and red and green can't be told apart by everyone. Against the table a red part is not
+much brighter than the table itself (2.5 to 1): what sets it off is its colour. It was chosen for looking like a
+thermal camera's picture. The key makes up for it: it's always shown with the map, with names and watts in words.
+Earlier passes used a single run from violet to pale yellow with evenly rising brightness; then this rainbow on a
+navy table (`#0f1470`) with violet for cold; then on a bright one (`#2438e0`), which was too blue; and once with
+cold and the wires darkened along with the table, which wasn't wanted (the wires had gone near-black). The plan had
+named matplotlib's "inferno" (CC0) before those. None of them is used.

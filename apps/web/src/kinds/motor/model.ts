@@ -27,6 +27,8 @@ const STEADY_SHARE = 0.03;
 /** Its speed, added up a half second at a time: the one filling now and the two before it. */
 interface MotorMemo {
   halves: { start: number; sum: number; count: number }[];
+  /** The energy in its spin at the last readout, J: what it has taken since that went into spinning faster isn't heat. */
+  spin: number | undefined;
 }
 
 export const motor = defineKind<MotorModel, MotorMemo>({
@@ -41,7 +43,7 @@ export const motor = defineKind<MotorModel, MotorMemo>({
   defaults: { model: 'faulhaber-1516' },
   modules: ['motor'],
   create: (label, nodes, props, code) => new code.motor(label, nodes.plus, nodes.minus, motorModelFor(props).spec),
-  memo: () => ({ halves: [] }),
+  memo: () => ({ halves: [], spin: undefined }),
   track: ({ c, part, memo, written, failed }) => {
     if (!written || failed) return;
     const start = Math.floor(c.time / AVERAGE_SECONDS) * AVERAGE_SECONDS;
@@ -63,6 +65,14 @@ export const motor = defineKind<MotorModel, MotorMemo>({
       // Its rated current is a limit for good (heat), not for a moment: only spinning faster than it's built to warns.
       over: Math.abs(rpm) > part.spec.maxRpm,
     };
+  },
+  // Everything it takes ends up as heat, in its winding or in friction, except what's gone into its spin since the
+  // last readout (which comes back as heat, or as current, when it slows).
+  heat: ({ part, memo }, { watts, seconds }) => {
+    const spin = 0.5 * part.spec.inertia * part.speed ** 2;
+    const gained = spin - (memo.spin ?? spin);
+    memo.spin = spin;
+    return { watts: watts - gained / seconds };
   },
   // A finger on its shaft: held still for as long as it's pressed.
   press: (part, down) => {

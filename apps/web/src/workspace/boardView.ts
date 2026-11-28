@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { CanvasApi } from '../builder/BoardCanvas';
 import { boardMayTake } from '../builder/keys';
+import type { Lens } from '../builder/lens';
 import { cleanLight, DEFAULT_LIGHT, type Light } from '../builder/light';
 import { OPENING, reducedMotion, TableCamera } from '../builder/tilt';
 import { cantTilt, FrameMeter, onTouchOnly, SLOWEST_FPS } from '../builder/tiltCheck';
@@ -32,6 +33,13 @@ export interface BoardView {
    */
   readonly trace: boolean;
   readonly setTrace: (on: boolean) => void;
+  /**
+   * How the board is looked at, in 2D or 3D: as it is, or for heat (key: H, and H again to go back). Like 2D or 3D
+   * itself, it isn't remembered: every board opens as it is. Heat hides an LED's own light, and a lesson that asks
+   * for an LED to light shouldn't open on one that looks dark.
+   */
+  readonly lens: Lens;
+  readonly setLens: (lens: Lens) => void;
   /** In 3D, where the sun is and how bright: set from the light dial. Remembered. */
   readonly light: Light;
   readonly setLight: (light: Light) => void;
@@ -81,6 +89,7 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
   const [note, setNote] = useState<string | undefined>(undefined);
   const [offered] = useState(() => !onTouchOnly());
   const [trace, setTraceState] = useState(storedTrace);
+  const [lens, setLens] = useState<Lens>('normal');
   const [light, setLightState] = useState(storedLight);
   const setLight = (next: Light) => {
     const clean = cleanLight(next);
@@ -196,13 +205,17 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
     };
   }, [note]);
 
-  // 2 and 3, wherever focus is, as the board's other keys; T, in 3D.
+  // 2 and 3, wherever focus is, as the board's other keys; T, in 3D; H for the heat map.
   const chooseRef = useRef(choose);
   const traceRef = useRef<() => void>(() => undefined);
+  const heatRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     chooseRef.current = choose;
     traceRef.current = () => {
       if (space === '3d') setTrace(!trace);
+    };
+    heatRef.current = () => {
+      setLens(lens === 'heat' ? 'normal' : 'heat');
     };
   });
   useEffect(() => {
@@ -211,6 +224,10 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
       if (event.ctrlKey || event.metaKey || event.altKey || !boardMayTake(event)) return;
       if (event.key === 't' || event.key === 'T') {
         traceRef.current();
+        return;
+      }
+      if (event.key === 'h' || event.key === 'H') {
+        heatRef.current();
         return;
       }
       if (event.key !== '2' && event.key !== '3') return;
@@ -223,5 +240,5 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
     };
   }, [offered]);
 
-  return { space, tilt: tilted ? camera : undefined, blocked, offered, note, choose, trace, setTrace, light, setLight };
+  return { space, tilt: tilted ? camera : undefined, blocked, offered, note, choose, trace, setTrace, lens, setLens, light, setLight };
 }

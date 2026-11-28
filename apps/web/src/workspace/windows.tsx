@@ -23,6 +23,7 @@ import { LessonPanel } from '../lessons/LessonPanel';
 import type { Subject } from '../three/Viewer3d';
 import { useShowWindow } from './show';
 import { preload3d, useBoardView } from './boardView';
+import { HeatLegend } from '../heat/HeatLegend';
 import { ViewControl } from './ViewControl';
 import { askFor, type CodeView } from '../code/asked';
 import { useCode } from '../code/context';
@@ -81,6 +82,7 @@ export function BoardWindow() {
         tilt={view.tilt}
         standing={standing}
         trace={view.trace}
+        lens={view.lens}
         over={
           view.tilt &&
           ((shown) =>
@@ -98,6 +100,7 @@ export function BoardWindow() {
                   selectedWires={shown.selectedWires}
                   trace={shown.trace}
                   light={view.light}
+                  lens={view.lens}
                   pads={shown.pads}
                   draft={shown.draft}
                   onStanding={(ids) => {
@@ -117,6 +120,7 @@ export function BoardWindow() {
         )}
         <StatusCard sim={sim} />
         <PaceNote sim={sim} />
+        {view.lens === 'heat' && <HeatLegend sim={sim} board={board} selected={selection.parts} />}
       </BoardCanvas>
       {menu && (
         <ContextMenu

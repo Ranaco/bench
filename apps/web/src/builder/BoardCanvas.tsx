@@ -14,6 +14,9 @@ import {
 import { Burst, ReplaceButton } from './marks';
 import { useCamera } from '../components/useCamera';
 import { flowSpeed, ledGlow } from '../flow';
+import { HeatLayer } from '../heat/HeatLayer';
+import { HEAT_TABLE } from '../heat/palette';
+import type { Lens } from './lens';
 import { formatSI } from '../format';
 import type { Point } from '../geometry';
 import {
@@ -151,6 +154,8 @@ interface BoardCanvasProps {
    */
   readonly standing?: ReadonlySet<string>;
   readonly trace?: boolean;
+  /** Looked at for heat, every part and wire is in the colour for the power it's turning into heat (heat/HeatLayer.tsx). */
+  readonly lens?: Lens;
   /** Cards and hints that float over the canvas. */
   readonly children?: ReactNode;
 }
@@ -1273,6 +1278,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     tilt && 'tilted',
     // In 3D the wires are 3D: the flat ones go, or, traced, show faintly under them.
     tilt && (trace ? 'traced-3d' : 'wires-3d'),
+    props.lens === 'heat' && 'heat-on',
     spaceHeld && 'space',
     gesture?.type === 'move' && gesture.moved && 'moving',
     spinning && 'spinning',
@@ -1338,6 +1344,8 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
           </defs>
 
           <rect className="canvas-bg" x={-PLANE} y={-PLANE} width={2 * PLANE} height={2 * PLANE} fill="url(#board-dots)" />
+          {/* Looked at for heat, the table is its own blue: over the whole of it, under everything else. */}
+          {props.lens === 'heat' && <rect className="heat-table" x={-PLANE} y={-PLANE} width={2 * PLANE} height={2 * PLANE} fill={HEAT_TABLE} />}
 
           {routes.map(({ wire, d }) => (
             <path
@@ -1350,6 +1358,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
             <path key={wire.id} className="wire-hit" data-wire={wire.id} d={d} aria-label={`Wire ${wire.label}`} />
           ))}
 
+          {props.lens === 'heat' && <HeatLayer sim={sim} parts={parts} routes={routes} />}
           <LiveUnder sim={sim} parts={parts} routes={routes} />
 
           {shown.parts.map((part) => (
@@ -1629,14 +1638,14 @@ function LiveUnder(props: { readonly sim: BoardSim; readonly parts: ReadonlyMap<
           const amps = reading.glowAmps ?? reading.amps ?? 0;
           const overdrive = Math.min(1, Math.max(0, amps / RED_LED.maxAmps - 1));
           return (
-            <circle key={part.id} cx={part.x} cy={part.y} r={58 + overdrive * 34} fill="url(#board-led-glow)" opacity={ledGlow(amps)} />
+            <circle key={part.id} className="live-glow" cx={part.x} cy={part.y} r={58 + overdrive * 34} fill="url(#board-led-glow)" opacity={ledGlow(amps)} />
           );
         }
         if (part.kind === 'resistor' && reading.celsius !== undefined) {
           const heat = Math.min(1, Math.max(0, (reading.celsius - 80) / 220));
           if (heat === 0) return null;
           return (
-            <ellipse key={part.id} rx="70" ry="34" fill="url(#board-heat-glow)" opacity={heat} transform={placeAt(part)} />
+            <ellipse key={part.id} className="live-glow" rx="70" ry="34" fill="url(#board-heat-glow)" opacity={heat} transform={placeAt(part)} />
           );
         }
         return null;

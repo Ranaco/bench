@@ -10,6 +10,7 @@ import { PLAIN, type ReadContext } from '../kinds/kind';
 import { LiveBoard, type CodeFor, type LivePart, type LiveWire } from './live';
 import { Programs, type ProgramFor, type ProgramHost } from './programs';
 import type { BoardSnapshot, MeterReadout, PartReading, ServoSignal, Trace, WireReading } from './readings';
+import { boardHeat, type BoardHeat } from './heat';
 import { meterReadout, READOUT_SECONDS } from './readout';
 
 const EMPTY: BoardSnapshot = {
@@ -27,6 +28,7 @@ const EMPTY: BoardSnapshot = {
   programs: {},
   program: undefined,
   readout: undefined,
+  heat: undefined,
 };
 
 function message(error: unknown): string {
@@ -88,6 +90,8 @@ export class BoardSim {
   private readoutAt = 0;
   /** The last readout's averages, while a program was switching pins in its time. */
   private readout: MeterReadout | undefined;
+  /** Where the board's power turned into heat over the last readout. */
+  private heat: BoardHeat | undefined;
   /** When the batteries last stopped supplying current, circuit time; undefined while one is. */
   private quietSince: number | undefined = 0;
   private readonly listeners = new Set<() => void>();
@@ -318,10 +322,15 @@ export class BoardSim {
   private takeReadout(): void {
     const c = this.circuit;
     if (c.time - this.readoutAt < READOUT_SECONDS - 1e-9) return;
+    const seconds = c.time - this.readoutAt;
     this.readoutAt = c.time;
     const switching = this.programs.takeReadout();
     const taken = c.takeReadout();
-    this.readout = switching && this.stepError === undefined ? meterReadout(taken, this.live.parts, this.live.wires) : undefined;
+    const failed = this.stepError !== undefined;
+    this.readout = switching && !failed ? meterReadout(taken, this.live.parts, this.live.wires) : undefined;
+    // Where the power went in that time: always, since a part's heat is an average whether anything switches or not.
+    const written = this.writtenParts();
+    this.heat = failed ? undefined : boardHeat(taken, seconds, this.live.parts, this.live.wires, (live) => this.context(live, written, failed));
   }
 
   /** For React's useSyncExternalStore. */
@@ -413,6 +422,7 @@ export class BoardSim {
       // The first chip's, for anything that only needs one.
       program: Object.values(programs).at(0),
       readout: this.readout,
+      heat: this.heat,
     };
   }
 

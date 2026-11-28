@@ -3,6 +3,7 @@
  * the code it runs, and what it reads. Each kind lives in its own folder; the board, the simulation and the Inspector
  * loop over them instead of knowing about any one.
  */
+import type { HeatWindow, KindHeat } from '../sim/heat';
 import type { Circuit, Code, ModuleId, Node, Part } from '@bench/engine';
 import type { PartKind, PlacedPart } from '../builder/board';
 import type { ChipReadout, ChipPin, PartReading, ServoSignal, Trace } from '../sim/readings';
@@ -95,6 +96,12 @@ export interface KindModel<P extends Part = Part, M = unknown> {
   trace?(memo: M, key: string | undefined): Trace | undefined;
   /** A power source: whether it's supplying current right now. */
   supplies?(ctx: ReadContext<P, M>): boolean;
+  /**
+   * Its heat over one readout, where that isn't simply the watts it took from the circuit (sim/heat.ts): a battery,
+   * whose cells push more than it gives; a motor or a capacitor, which hold some of what they take; a board fed from
+   * outside the circuit. Left out: every watt it takes is heat.
+   */
+  heat?(ctx: PartContext<P, M>, window: HeatWindow): KindHeat;
   /** The ground symbol: voltages are measured from it while it's wired in. */
   readonly grounds?: boolean;
 }

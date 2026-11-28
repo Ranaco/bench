@@ -5,8 +5,8 @@ import { preload3d, type BoardView, type Space } from './boardView';
 import { LightDial } from './LightDial';
 
 /**
- * The Board window's 2D/3D switch, top left over the board, with the note when 3D can't be had. In 3D, under it: the
- * 2D trace toggle (T), and the light (L), which opens a dial to move the sun.
+ * The Board window's 2D/3D switch, top left over the board, with the note when 3D can't be had. Under it, the heat
+ * map's toggle (H); and in 3D, the 2D trace toggle (T), and the light (L), which opens a dial to move the sun.
  */
 export function ViewControl({ view }: { readonly view: BoardView }) {
   const [lighting, setLighting] = useState(false);
@@ -50,6 +50,23 @@ export function ViewControl({ view }: { readonly view: BoardView }) {
           { value: '3d', label: '3D', shortcut: '3', disabled: view.blocked },
         ]}
       />
+      <div className="view-tools">
+        <button
+          type="button"
+          className="view-trace view-heat"
+          aria-pressed={view.lens === 'heat'}
+          aria-keyshortcuts="H"
+          title="See the board as a thermal camera would: every part and wire in the colour for the power it’s turning into heat (H)"
+          onClick={() => {
+            view.setLens(view.lens === 'heat' ? 'normal' : 'heat');
+          }}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 1.8c.4 2.6 3.4 4 3.4 7.2a3.4 3.4 0 0 1-6.8 0c0-1.3.6-2.2 1.4-3 .2 1 .8 1.6 1.4 1.8C7.6 6 7 4 8 1.8Z" />
+          </svg>
+          Heat
+        </button>
+      </div>
       {in3d && (
         <div className="view-tools">
           <button

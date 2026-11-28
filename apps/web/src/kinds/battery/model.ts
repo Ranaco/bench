@@ -29,4 +29,10 @@ export const battery = defineKind<BatteryModel>({
     return new code.battery(label, nodes.plus, nodes.minus, supply.volts, supply.ohms);
   },
   supplies: ({ amps, failed }) => !failed && Math.abs(amps ?? 0) >= IDLE_AMPS,
+  // What its cells push is their volts times the current out of it. The board gets less than that: the rest is
+  // lost in the resistance inside it, as heat.
+  heat: ({ doc }, { watts, amps }) => {
+    const pushed = supplyFor(doc.props.supply).volts * amps;
+    return { watts: watts + pushed, supplied: pushed };
+  },
 });
