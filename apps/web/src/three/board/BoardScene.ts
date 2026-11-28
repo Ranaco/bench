@@ -37,6 +37,11 @@ const LIFT = 18;
 const GLIDE_MS = 45;
 /** The smallest a working piece is to point at, in screen pixels from its middle: a motor's shaft is 1.5 mm across. */
 const ACTUATOR_REACH = 10;
+/**
+ * Half the least a model is across to be pointed at easily, in pixels. One drawn narrower than twice this (a resistor
+ * at any zoom, most parts from far off) counts from far enough round it to be that wide.
+ */
+const MODEL_REACH = 8;
 /** The camera's distance at which the raise handle is drawn its own size: about 30 pixels tall at 100%. */
 const HANDLE_AT = 1400;
 /** The "no model yet" label's size on the table, drawing units. */
@@ -51,6 +56,20 @@ const PAD_RADIUS = WIRE_RADIUS * 0.9;
 const PAD_REACH = 9;
 /** …and how near when it's over a model: right on the point, so the model round it can still be taken hold of. */
 const PAD_ON_MODEL = 5;
+/**
+ * A pin's point never reaches further than this share of the way across its own part's pins (the box round them all,
+ * corner to corner, as they're drawn). Zoomed far out, a small part's two pins are a few pixels apart: without it
+ * their points would cover the whole part between them, and a press meant to pick the part up would start a wire. A
+ * board with rows of pins is far wider than its pins are apart, so this never comes into it there. It's the same
+ * for every pin of a part: the middle one of three in a row reaches as far as the two at the ends.
+ */
+const PAD_SHARE = 1 / 3;
+/**
+ * …but always at least this far, in pixels: two pins that are drawn on the same spot (a TT motor's terminals, one above
+ * the other, seen from straight above) leave no way across to take a share of. The upper of two such is the one
+ * pointed at: it's the one that can be seen.
+ */
+const PAD_LEAST = 2;
 /**
  * How near the pointer must come to a wire to point at it, in pixels: on the wire as it's drawn, or within this of its
  * middle where it's drawn thinner than that (far off, a wire is under a pixel across). No wider: a drag that starts
@@ -502,9 +521,10 @@ export class BoardScene {
     const hits = ray.intersectObjects(meshes, false).filter((h) => h.point.y >= -1e-3);
     const hit = hits.find((h) => this.owner.get(h.object)?.model);
     const entry = hit && this.owner.get(hit.object);
-    // In order: a working piece (a shaft), a pin's point, the model itself, a wire. A press on a pin's point starts a
-    // wire and never moves the part; over a model the pointer has to be right on the point, so a small part can still
-    // be taken hold of. A model wins over a wire across it: a wire can be clicked anywhere else along it.
+    // In order: a working piece (a shaft), a pin's point, the model itself (or, a model too small to point at, the
+    // few pixels round it), a wire. A press on a pin's point starts a wire and never moves the part; over a model the
+    // pointer has to be right on the point, so a small part can still be taken hold of. A model wins over a wire
+    // across it: a wire can be clicked anywhere else along it.
     const near = this.workingPieceNear(at);
     if (near && (!entry || entry === near.entry)) return { part: near.entry.part.id, actuator: true, piece: near.piece, height: near.height };
     const pad = this.padNear(at, hit ? PAD_ON_MODEL : PAD_REACH);
@@ -513,6 +533,8 @@ export class BoardScene {
       const piece = entry.model.pieceOf(hit.object);
       return { part: entry.part.id, actuator: piece !== undefined && (entry.kind?.actuators?.has(piece) ?? false), piece, height: Math.max(hit.point.y, 0) };
     }
+    const small = this.smallModelNear(at);
+    if (small) return { part: small.entry.part.id, actuator: false, height: small.height };
     const wire = this.wireNear(at);
     return wire ? { part: '', wire: wire.id, actuator: false, height: Math.max(wire.height, 0) } : undefined;
   };
@@ -562,9 +584,68 @@ export class BoardScene {
       const on = this.onCanvas(pad.at);
       if (!on) continue;
       const distance = Math.hypot(at.x - on.x, at.y - on.y);
-      if (distance <= reach && (!best || distance < best.distance)) best = { pad, distance };
+      if (distance > reach) continue;
+      // The nearest; of two as near as each other (one drawn on top of the other), the higher.
+      if (best && (distance > best.distance + 0.5 || (distance > best.distance - 0.5 && pad.at.y <= best.pad.at.y))) continue;
+      if (distance > Math.max(this.roomRound(pad, on), PAD_LEAST)) continue;
+      best = { pad, distance };
     }
     return best?.pad;
+  }
+
+  /** How far a pin's point may reach where it's drawn, in pixels: its share of the way across its part's pins. */
+  private roomRound(pad: Pad, on: { x: number; y: number }): number {
+    let [left, top, right, bottom] = [on.x, on.y, on.x, on.y];
+    let others = 0;
+    for (const other of this.pads) {
+      if (other === pad || other.part !== pad.part) continue;
+      const there = this.onCanvas(other.at);
+      if (!there) continue;
+      others += 1;
+      left = Math.min(left, there.x);
+      right = Math.max(right, there.x);
+      top = Math.min(top, there.y);
+      bottom = Math.max(bottom, there.y);
+    }
+    return others === 0 ? Infinity : Math.hypot(right - left, bottom - top) * PAD_SHARE;
+  }
+
+  /**
+   * The model too small to point at easily that a point of the canvas is nearest, if it's within reach of it there. A
+   * model's size is the box round what shows of it, as it's drawn: one that's narrower than twice the reach either
+   * way (a resistor is long but thin) counts from far enough round it to make it that wide.
+   */
+  private smallModelNear(at: { x: number; y: number }): { entry: Entry; height: number } | undefined {
+    let best: { entry: Entry; height: number; distance: number } | undefined;
+    const sphere = new THREE.Sphere();
+    const corner = new THREE.Vector3();
+    for (const entry of this.entries.values()) {
+      if (!entry.model || entry.box.isEmpty()) continue;
+      // Nowhere near: most of the board, most of the time.
+      entry.box.getBoundingSphere(sphere);
+      const middle = this.onCanvas(sphere.center);
+      const edge = middle && this.onCanvas(sphere.center.clone().addScaledVector(this.camera.up, sphere.radius));
+      if (!middle || !edge) continue;
+      if (Math.hypot(at.x - middle.x, at.y - middle.y) > Math.hypot(edge.x - middle.x, edge.y - middle.y) + MODEL_REACH) continue;
+      // The box round what shows of it (nothing below the table is drawn), as it's drawn.
+      let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+      const { min, max } = entry.box;
+      const floor = Math.max(min.y, 0);
+      for (let i = 0; i < 8; i++) {
+        const on = this.onCanvas(corner.set(i & 1 ? max.x : min.x, i & 2 ? max.y : floor, i & 4 ? max.z : min.z));
+        if (!on) continue;
+        left = Math.min(left, on.x);
+        right = Math.max(right, on.x);
+        top = Math.min(top, on.y);
+        bottom = Math.max(bottom, on.y);
+      }
+      const margin = MODEL_REACH - Math.min(right - left, bottom - top) / 2;
+      if (!(margin > 0)) continue;
+      if (at.x < left - margin || at.x > right + margin || at.y < top - margin || at.y > bottom + margin) continue;
+      const distance = Math.hypot(at.x - (left + right) / 2, at.y - (top + bottom) / 2);
+      if (!best || distance < best.distance) best = { entry, height: (floor + max.y) / 2, distance };
+    }
+    return best;
   }
 
   /** The small working piece whose middle is nearest a point of the canvas, if one is within reach of it there. */
