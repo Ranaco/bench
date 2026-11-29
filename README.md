@@ -152,14 +152,50 @@ wire, until you Replace it. Picking a new value swaps in a fresh part from the k
 back a fresh part too: undo edits the board, not time. Reloading the page or switching modes also starts every
 part fresh and cool.
 
-Short a battery with a wire and it shows the real current (5.3 A from the 9 V), but nothing heats up yet:
-batteries and wires don't model their own heat, and batteries don't run down.
+Short a battery with a wire and it shows the real current (5.3 A from the 9 V). The heat map shows the watts the
+battery's own inside resistance and the wire are turning into heat, but neither has a temperature of its own yet
+(only resistors and LEDs do), and batteries don't run down.
 
 A junction is an ideal point: no resistance of its own. Tapping a wire cuts it into two pieces that share its
 length (and so its resistance) in proportion to where the dot sits along the drawn wire, so an untouched tap
 changes nothing (a test checks it to 9 digits). A tap never sits on a bend or a wire's end: a drop there slides
 onto the straight run, and one right on a pin lands on the pin. Click either half of a cut wire and the
 Inspector shows its own length and resistance.
+
+## The board in 3D
+
+The buttons at the top-left of the Board (or <kbd>2</kbd> and <kbd>3</kbd>) switch it between the drawing and the
+real thing: the same board tilted back into a table, with every part standing on it as a model of the real part,
+to scale, and the wires as wires. Nothing is drawn twice and nothing is restarted: the selection, the meter, a
+running program and undo all carry across. three.js is fetched the first time 3D is chosen. Neither 3D nor the
+looks below are offered on phones yet.
+
+- **Looking round.** Drag empty table to turn the view, right-drag (or Space and drag) to slide it, scroll to
+  zoom; the buttons at the top right do the same. <kbd>T</kbd> shows the 2D drawing faintly under the models.
+- **Building there.** Drag a model to move its part; click one and drag its blue ring to turn it, or the handle
+  above it to raise it. Point at a part to see its pins, and drag from one to another to wire them; a selected
+  wire has handles to bend it. Knobs turn by their shafts, buttons press, switches flip. The meter's leads go on
+  a pin's point on its model or anywhere along a wire, and the clamp closes round a wire, as on the drawing.
+  Shift and drag on empty table draws a selection box: whatever is drawn inside it is selected.
+- **What a part is doing.** The one part selected has a small panel beside it with the Inspector's readings, live,
+  and a dial for a motor's speed or a servo's angle.
+- **Heat** (<kbd>H</kbd>, in 2D too). Every part and wire in the colour for the power it's turning into heat, on
+  a fixed scale from 1 mW to 10 W, as a thermal camera would show it. It's watts, worked out from what the
+  circuit measures; a temperature is given only where Bench models one.
+- **X-ray** (<kbd>X</kbd>). The board as a radiograph: everything see-through and grey, denser metal brighter,
+  each wire its copper alone. Every part has insides to look at, drawn by Bench and said to be drawn; point at
+  one to see what it is.
+- **Focus** (double-click a part, <kbd>F</kbd> with one selected, or *Focus on it* in its menu; in 2D too). The
+  view goes down to the part where it stands, the rest of the board goes a little out of focus, and the whole
+  circuit runs at a tenth of its speed. In 3D, *Take it apart* lifts its pieces clear, there on the table; pick
+  one from the list along the bottom to see what it does and where its shape comes from. Some parts add more:
+  a knob's track shows its two resistances, a capacitor's foil unrolls, a transistor's chip is drawn in layers,
+  an ESP32 board's pins say what each is doing. Nothing else on the board answers until you leave, with
+  <kbd>Esc</kbd>, <kbd>F</kbd> or *Back*.
+
+The outsides of some models are reused from KiCad's and Adafruit's libraries (credited in Settings and on each
+part's Spec sheet, with their licences beside the files); the rest, and every part's insides, are Bench's own,
+from the part's datasheet drawing. `docs/3d.md` says how it's all built and what was measured.
 
 ## The meter
 
@@ -401,8 +437,13 @@ apps/web          the bench: React + Vite
   src/builder     the board: its document, selection, editor and shared session
   src/lessons     lessons as data, with checks on the live circuit
   src/home        the main menu, the lesson list, your projects and Settings
-  src/three       parts in 3D (three.js with react-three-fiber and drei, loaded only when the 3D view opens):
-                  core/ (units, materials, shapes, the model kit), stage/ (the view), one folder per part
+  src/heat        the heat map: its colours, its key, and the 2D board's layer
+  src/three       parts in 3D (three.js, loaded only when 3D is first chosen): core/ (units, materials, shapes,
+                  the model kit), board/ (the whole board: the scene, wires, looks, Focus), shells/ (outsides
+                  reused from KiCad and Adafruit), stage/ and focus/ (the Part in 3D window), one folder per part
   src/workspace   the windows and the dock that arranges them
+docs/3d.md        how the 3D board is built, and what was measured of it
 docs/screens      what each state looks like
+tools/models      turns a KiCad or Adafruit STEP file into a part's outside (run by hand, never by the build)
+tools/probes      checks run in a real browser against a served build
 ```

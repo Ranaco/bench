@@ -5,7 +5,7 @@ import { cameraFrame, FOV, type Pose, type Size } from '../../builder/homography
 import type { Lens } from '../../builder/lens';
 import { DEFAULT_LIGHT, towardsSun, type Light } from '../../builder/light';
 import { pinFacing } from '../../builder/route';
-import type { ModelBox, Picked } from '../../builder/tilt';
+import type { Drawn, ModelBox, Picked } from '../../builder/tilt';
 import { flowSpeed } from '../../flow';
 import { HEAT_COLD_LINE, heatStep } from '../../heat/palette';
 import type { BoardSnapshot } from '../../sim';
@@ -86,6 +86,8 @@ const PAD_LEAST = 2;
  * beside a wire is meant for the table, and turns the view.
  */
 const WIRE_REACH = 3;
+/** How near a meter's lead has to be held to a pin's point or a wire to be on it, px: the 2D board's own reach for one. */
+const LEAD_REACH = 24;
 /** How strongly a selected wire glows. */
 const WIRE_GLOW = 0.55;
 /** How dark the shadows on the table are: enough to show where a part stands, not so dark they hide the board. */
@@ -912,38 +914,129 @@ export class BoardScene {
    * at that place. Worked out on the screen, from the points each wire's tube runs through: a wire is too thin to hit
    * with a ray, and there can be thousands of them.
    */
-  private wireNear(at: { x: number; y: number }): { id: string; height: number } | undefined {
+  private wireNear(at: { x: number; y: number }, reach = WIRE_REACH): { id: string; height: number; t: number } | undefined {
     const m = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse).elements;
     const { width, height } = this.size;
     // How many pixels a drawing unit is at a point, times how far off it is: a wire's own width there, in pixels.
     const widthAt = 0.5 * height * this.camera.projectionMatrix.elements[5] * WIRE_RADIUS;
-    let best: { id: string; height: number; distance: number } | undefined;
+    // `along`: how far along the wire the place is, in drawing units, until the wire's whole length is known.
+    let best: { id: string; height: number; distance: number; along: number; t: number } | undefined;
     for (const [id, wire] of this.wire3d) {
       // Each point where it's drawn (nowhere, behind the camera), then how far the pointer is from each run between two.
       let fromX = 0;
       let fromY = 0;
       let fromHeight = 0;
       let fromSeen = false;
+      let before: THREE.Vector3 | undefined;
+      let run = 0;
       for (const point of wire.points) {
         const w = m[3] * point.x + m[7] * point.y + m[11] * point.z + m[15];
         const seen = w > 1e-6;
         const x = seen ? ((m[0] * point.x + m[4] * point.y + m[8] * point.z + m[12]) / w + 1) * 0.5 * width : 0;
         const y = seen ? (1 - (m[1] * point.x + m[5] * point.y + m[9] * point.z + m[13]) / w) * 0.5 * height : 0;
+        const stretch = before ? before.distanceTo(point) : 0;
         if (seen && fromSeen) {
           const [dx, dy] = [x - fromX, y - fromY];
           const span = dx * dx + dy * dy;
           const t = span > 1e-9 ? Math.min(1, Math.max(0, ((at.x - fromX) * dx + (at.y - fromY) * dy) / span)) : 0;
           const distance = Math.hypot(at.x - (fromX + t * dx), at.y - (fromY + t * dy));
-          if (distance <= Math.max(WIRE_REACH, widthAt / w) && (!best || distance < best.distance)) best = { id, height: fromHeight + t * (point.y - fromHeight), distance };
+          if (distance <= Math.max(reach, widthAt / w) && (!best || distance < best.distance)) {
+            best = { id, height: fromHeight + t * (point.y - fromHeight), distance, along: run + t * stretch, t: 0 };
+          }
         }
+        run += stretch;
+        before = point;
         fromX = x;
         fromY = y;
         fromHeight = point.y;
         fromSeen = seen;
       }
+      if (best?.id === id) best.t = run > 0 ? best.along / run : 0;
     }
     return best;
   }
+
+  /**
+   * Where things are, for what's done over the board in flat screen space (builder/tilt.ts, `Drawn`). For the
+   * meter's leads: which pin's point or which wire a lead's tip is on (a lead reaches further than the pointer does:
+   * it's a thing held near, not pointed), and where what a lead is on is. For a selection box: the models and wires
+   * drawn at least partly inside it.
+   */
+  readonly whereDrawn: Drawn = {
+    pin: (at) => {
+      const pad = this.padNear(at, LEAD_REACH);
+      return pad && { part: pad.part, pin: pad.pin };
+    },
+    wire: (at) => {
+      const near = this.wireNear(at, LEAD_REACH);
+      return near && { wire: near.id, t: near.t };
+    },
+    spot: (touched) => {
+      // As a place on the board and a height above it, not as where this camera would draw it: the board draws from
+      // it before this layer has been given the view it's drawing for.
+      const along = (at: THREE.Vector3) => ({ x: at.x, y: at.z, up: at.y });
+      if ('pin' in touched) {
+        const pad = this.pads.find((one) => one.part === touched.pin.part && one.pin === touched.pin.pin);
+        return pad && along(pad.at);
+      }
+      const points = this.wire3d.get(touched.wire)?.points;
+      if (!points || points.length === 0) return undefined;
+      let whole = 0;
+      for (let n = 1; n < points.length; n++) whole += points[n - 1].distanceTo(points[n]);
+      // The place that share of the way along it, from its first end.
+      let left = Math.min(1, Math.max(0, touched.t)) * whole;
+      for (let n = 1; n < points.length; n++) {
+        const stretch = points[n - 1].distanceTo(points[n]);
+        if (left <= stretch || n === points.length - 1) return along(points[n - 1].clone().lerp(points[n], stretch > 0 ? Math.min(1, left / stretch) : 0));
+        left -= stretch;
+      }
+      return along(points[0]);
+    },
+    within: (box) => {
+      const touches = (left: number, top: number, right: number, bottom: number) => left <= box.x + box.width && box.x <= right && top <= box.y + box.height && box.y <= bottom;
+      // Where a point is drawn, worked out here for every corner and every point of every wire as the box is dragged:
+      // straight from the camera's own numbers, with nothing made on the way.
+      const m = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse).elements;
+      const { width, height } = this.size;
+      let [atX, atY] = [0, 0];
+      const seen = (x: number, y: number, z: number): boolean => {
+        const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+        if (w <= 1e-6) return false;
+        atX = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / w + 1) * 0.5 * width;
+        atY = (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * 0.5 * height;
+        return true;
+      };
+      // A model: by the box round it as it's drawn, its eight corners wherever each is in the view.
+      const parts: string[] = [];
+      for (const entry of this.entries.values()) {
+        if (!entry.model || entry.box.isEmpty()) continue;
+        const { min, max } = entry.box;
+        let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+        for (let n = 0; n < 8; n++) {
+          if (!seen(n & 1 ? max.x : min.x, n & 2 ? max.y : min.y, n & 4 ? max.z : min.z)) continue;
+          left = Math.min(left, atX);
+          right = Math.max(right, atX);
+          top = Math.min(top, atY);
+          bottom = Math.max(bottom, atY);
+        }
+        if (left <= right && touches(left, top, right, bottom)) parts.push(entry.part.id);
+      }
+      // A wire: by any stretch of it between two of the points its tube runs through.
+      const wires: string[] = [];
+      for (const [id, wire] of this.wire3d) {
+        let [fromX, fromY, from] = [0, 0, false];
+        for (const point of wire.points) {
+          const here = seen(point.x, point.y, point.z);
+          if (here && from && touches(Math.min(atX, fromX), Math.min(atY, fromY), Math.max(atX, fromX), Math.max(atY, fromY))) {
+            wires.push(id);
+            break;
+          }
+          [fromX, fromY, from] = [atX, atY, here];
+        }
+      }
+      return { parts, wires };
+    },
+  };
 
   /** The pin's point nearest a point of the canvas, if one is within reach of it there. */
   private padNear(at: { x: number; y: number }, reach: number): Pad | undefined {
@@ -1411,6 +1504,8 @@ export class BoardScene {
    */
   private routesMoved = 0;
   readonly routesVersion = (): number => this.routesMoved;
+  /** A sum over where every pin's point is: different when any has moved. */
+  private padsWhere = 0;
 
   /**
    * Where a wire meets a pin. A model's pin that goes down into the table can't be reached from above (its part is
@@ -1540,12 +1635,22 @@ export class BoardScene {
     this.flow();
     // Every model pin's point, where a wire joins it: in the hole beside its part, or on the pin itself.
     this.pads = [];
+    let where = 0;
     for (const entry of this.entries.values()) {
       if (!entry.model || !entry.kind) continue;
       for (const pin of Object.keys(entry.kind.pins(entry.part.props))) {
         const end = this.endOf({ part: entry.part.id, pin });
-        if (end) this.pads.push({ part: entry.part.id, pin, at: end.lead[0].clone().setY(Math.max(end.lead[0].y, PAD_RADIUS * 0.6)) });
+        if (!end) continue;
+        const at = end.lead[0].clone().setY(Math.max(end.lead[0].y, PAD_RADIUS * 0.6));
+        this.pads.push({ part: entry.part.id, pin, at });
+        where += at.x * 3 + at.y * 5 + at.z * 7;
       }
+    }
+    // A pin's point somewhere else than it was (its part moved, with no wire on it to say so): a meter's lead that's
+    // on it is drawn from where it is, as a wire's bend handles are.
+    if (where !== this.padsWhere) {
+      this.padsWhere = where;
+      this.routesMoved++;
     }
     this.showPads();
   }

@@ -136,9 +136,17 @@ with sync_playwright() as pw:
                 break
         check("over the raise handle, the pointer is 'ns-resize'", found is not None and found[2] == "ns-resize", str(found))
         # Pointing at the model again, then back to 2D with the pointer still there: nothing of the 3D shape is left.
-        page.mouse.move(gx, gy)
-        page.wait_for_timeout(120)
-        check("â€¦and pointing at the model again, 'grab'", page.evaluate(CURSOR, [gx, gy]) == "grab", str(page.evaluate(CURSOR, [gx, gy])))
+        # The place it was first found at is its top edge, where the handle now stands over it: a little further
+        # down it, clear of the handle, it's the model that's pointed at.
+        again = None
+        for dy in range(0, 90, 4):
+            page.mouse.move(gx, gy + dy - 1)
+            page.mouse.move(gx, gy + dy)
+            page.wait_for_timeout(120)
+            if page.evaluate(HOVER) == "grab":
+                again = [gx, gy + dy]
+                break
+        check("…and pointing at the model again, 'grab'", again is not None and page.evaluate(CURSOR, again) == "grab", f"{again}: {page.evaluate(CURSOR, again) if again else 'the model was not found under the handle'}")
         page.keyboard.press("2")
         page.wait_for_timeout(900)
         left = page.evaluate("() => [...document.querySelectorAll('.canvas *')].filter((e) => e.style && e.style.cursor).map((e) => e.tagName + ':' + e.style.cursor)")

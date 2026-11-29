@@ -285,7 +285,9 @@ input {
 }
 
 .board.heat-on .live-glow,
-.board.heat-on .symbol-light {
+.board.heat-on .symbol-light,
+.board.xray-on .live-glow,
+.board.xray-on .symbol-light {
   display: none;
 }
 
@@ -3406,6 +3408,17 @@ kbd {
   backdrop-filter: blur(6px);
   transform: translateX(-50%);
   animation: focus-dim 320ms ease-out;
+}
+
+/* On a phone the board is narrow, and the middle of its top is where the zoom buttons reach to: the row goes under them. */
+@media (max-width: 900px) {
+  .focus-bar {
+    top: 54px;
+  }
+
+  .pane-board:has(.focus-bar) .pace-note {
+    top: 100px;
+  }
 }
 
 /* The part's kind's own buttons, between Take it apart and Back: no room taken while there are none. */

@@ -14,7 +14,8 @@ turned to face the view and that has to come out the same however the part is tu
   number of draw calls, every part where it was in the view.
 - A capacitor given another size in the Inspector while its foil is out is built again rolled up, and put together
   the view is where a focus on it puts it.
-- No error on the page or its console.
+- No error on the page or its console, and nothing the page asked for failed to come (a model's file, a piece of
+  its code).
 
     python tools/probes/focus_kinds_3d.py http://127.0.0.1:5197
 """
@@ -77,6 +78,11 @@ def run(pw, turn):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" and "404" not in m.text else None)
+    # A model or a piece of the page's own code that didn't come: said by its address, since the console only says "404".
+    # (The page's question whether it has a home folder to keep files in, /__bench/home, is answered 404 on the public site.)
+    missing = []
+    page.on("response", lambda r: missing.append(f"{r.status} {r.url}") if r.status >= 400 and "/api/" not in r.url and "/__bench/" not in r.url else None)
+    page.on("requestfailed", lambda r: missing.append(f"failed {r.url}"))
     open_project(page, URL, board(turn), {}, wait_ms=2500)
     pane = page.locator(".pane-board").first.bounding_box()
     aside = (pane["x"] + pane["width"] - 40, pane["y"] + pane["height"] - 300)
@@ -234,7 +240,7 @@ def run(pw, turn):
     page.keyboard.press("Escape")
     as_before(before, "let go of, the ESP32 board and the board are drawn as they were")
 
-    check(f"{said}: no errors on the page or its console", not errors, "; ".join(errors[:3]))
+    check(f"{said}: no errors on the page or its console, and nothing it asked for didn't come", not errors and not missing, "; ".join((errors + missing)[:4]))
     b.close()
 
 

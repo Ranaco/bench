@@ -72,7 +72,7 @@ function storedTrace(): boolean {
 
 /** Shown the first time the board goes 3D: what can be done there. */
 const HINT_3D =
-  'Drag a part to move it. Click one, then drag its blue ring to turn it. Point at a part to see its pins: drag from one to another to wire them. Drag empty table to look around. Double-click a part to focus on it. T shows the 2D drawing.';
+  'Drag a part to move it. Click one, then drag its blue ring to turn it. Point at a part to see its pins: drag from one to another to wire them. Drag empty table to look around, or with Shift held to select what’s in a box. Double-click a part to focus on it. T shows the 2D drawing.';
 
 /** Loads the 3D parts' code ahead of time: when the pointer heads for the 3D button. */
 export const preload3d = () => import('../three/board/Board3d');

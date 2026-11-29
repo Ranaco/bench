@@ -28,6 +28,31 @@ export interface Picked {
 }
 
 /**
+ * What a meter's lead touches in 3D: a pin, where a wire joins its part's model; or a place along a wire, as a share
+ * of its length from its first end (the same share the 2D board counts along its route, so a lead stays on the same
+ * place of the same wire when the board goes from one to the other).
+ */
+export type Touched = { readonly pin: { readonly part: string; readonly pin: string } } | { readonly wire: string; readonly t: number };
+
+/**
+ * What the 3D parts' layer says of where things are, for what's done over the board in flat screen space (the
+ * meter's leads, a selection box). What's asked with a place on the canvas (in pixels) is asked while the view is
+ * still. Where a thing is, is said as a place on the board and a height above it: whoever draws from it works out
+ * where that is in the view itself, from the view as it is that moment (`screenAt`), since the 3D layer's own
+ * camera is a frame behind the board's while the view moves.
+ */
+export interface Drawn {
+  /** The pin's point within a lead's reach of a place on the canvas. */
+  pin(at: Point): { readonly part: string; readonly pin: string } | undefined;
+  /** The wire within a lead's reach of a place on the canvas, and how far along it. */
+  wire(at: Point): { readonly wire: string; readonly t: number } | undefined;
+  /** Where a pin's point, or a place along a wire, is: along the board, and how far up from it. Undefined if it isn't there. */
+  spot(touched: Touched): { readonly x: number; readonly y: number; readonly up: number } | undefined;
+  /** The parts whose models, and the wires, are drawn at least partly inside a box of the canvas. */
+  within(box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }): { readonly parts: string[]; readonly wires: string[] };
+}
+
+/**
  * The box round a part's model as it stands on the table, in drawing units: `x` and `y` along the board, `up` above
  * it. Round all of it that's drawn: its pieces where they've risen to, if it's taken apart.
  */
@@ -71,6 +96,20 @@ export class TableCamera {
   /** Which 3D model is under a point on the page, once the 3D parts are there to say. */
   pick(clientX: number, clientY: number): Picked | undefined {
     return this.picker?.(clientX, clientY);
+  }
+
+  private drawnBy: Drawn | undefined;
+  /** Where models, pins and wires are drawn in 3D, once the 3D parts are there to say. */
+  drawn(): Drawn | undefined {
+    return this.drawnBy;
+  }
+
+  /** The 3D parts' layer says where things are drawn from now on; the function returned stops it. */
+  offerDrawn(drawn: Drawn): () => void {
+    this.drawnBy = drawn;
+    return () => {
+      if (this.drawnBy === drawn) this.drawnBy = undefined;
+    };
   }
 
   private router: ((wire: string) => readonly Point[] | undefined) | undefined;

@@ -116,6 +116,7 @@ export default function Board3d(props: Board3dProps) {
     const unroute = tilt.offerRoutes(made.routeOf);
     const untop = tilt.offerTops(made.topOf);
     const unbox = tilt.offerBoxes(made.boxOf);
+    const undrawn = tilt.offerDrawn(made.whereDrawn);
     made.setView(tilt.getPose(), tilt.getSize());
     setScene(made);
     return () => {
@@ -124,6 +125,7 @@ export default function Board3d(props: Board3dProps) {
       unroute();
       untop();
       unbox();
+      undrawn();
       tell.current([]);
       draw.current = () => undefined;
       made.dispose();

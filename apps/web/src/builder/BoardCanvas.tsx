@@ -63,7 +63,7 @@ import { includes, NOTHING, only, size, toggle, union, type Selection } from './
 import { pinKey, type BoardSim, type BoardSnapshot, type PartReading } from '../sim';
 import { PartSymbol } from './symbols';
 import type { TableView } from './tableView';
-import { apply, boardInView, boardToScreen, inverse, scaleAt as scaleIn, tableTransform, type FlatView, type Size } from './homography';
+import { apply, boardInView, boardToScreen, inverse, scaleAt as scaleIn, tableTransform, type Box, type FlatView, type Size } from './homography';
 import type { Picked, TableCamera } from './tilt';
 import { LedLight } from '../kinds/led/symbol';
 
@@ -296,11 +296,15 @@ type Gesture =
       readonly grabbed: Point;
     }
   | {
-      /** A selection box, dragged out on empty board. */
+      /**
+       * A selection box, dragged out on empty board. On the 2D board its corners are board points; in 3D (`flat`) it's
+       * drawn flat on the screen, over the tilted board, and its corners are canvas pixels.
+       */
       readonly type: 'box';
       readonly pointer: number;
       readonly start: Point;
       readonly at: Point;
+      readonly flat?: boolean;
       /** What stays selected underneath: the old selection with Shift or Ctrl held, nothing without. */
       readonly base: Selection;
       readonly moved: boolean;
@@ -446,6 +450,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   // Only while one wire is selected, which is when there are handles: wires are laid again on every frame of a drag.
   const handled = tilt !== undefined && selection.wires.length === 1 && selection.parts.length === 0;
   useSyncExternalStore(handled ? tilt.subscribeRoutes : NO_TILT, () => (handled ? tilt.getRoutesSeen() : 0));
+  // A meter's lead that's on something in 3D is drawn from where the 3D layer has that pin or wire: drawn again when
+  // they've moved, or a model has come.
+  const leadsOut = tilt !== undefined && (props.meter.leads.red !== undefined || props.meter.leads.black !== undefined || props.meter.leads.clamp !== undefined);
+  useSyncExternalStore(leadsOut ? tilt.subscribeRoutes : NO_TILT, () => (leadsOut ? tilt.getRoutesSeen() : 0));
+  useSyncExternalStore(leadsOut ? tilt.subscribeTops : NO_TILT, () => (leadsOut ? tilt.getTopsSeen() : 0));
   const [gesture, setGesture] = useState<Gesture | undefined>(undefined);
   const [, drawAgain] = useState(0);
   const [hoverPin, setHoverPin] = useState<PinRef | undefined>(undefined);
@@ -577,6 +586,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const toCanvas: TableView['toCanvas'] = (point) => (table ? apply(table.m, point) : { x: (point.x - box.x) * scale, y: (point.y - box.y) * scale });
   const scaleAt: TableView['scaleAt'] = (point) => (table ? scaleIn(table.m, point) : scale);
   const toDrawing = (event: { clientX: number; clientY: number }): Point => toBoard(event.clientX, event.clientY);
+  /** Where the pointer is on the canvas, in pixels from its corner. */
+  const onCanvasOf = (event: { clientX: number; clientY: number }): Point => {
+    const rect = canvas.current?.getBoundingClientRect();
+    return { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
+  };
   /** The point under the pointer on a level `height` above the board (where a model was taken hold of). */
   const toLevel = (event: { clientX: number; clientY: number }, height: number): Point => {
     if (!tilt || height <= 0) return toDrawing(event);
@@ -718,9 +732,49 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     return route && spot ? { tap: { wire: route.id, ...spot } } : undefined;
   };
 
+  /**
+   * In 3D, what a selection box drawn flat on the screen catches: every part whose model is drawn at least partly
+   * inside it, and every wire with a stretch inside it, as the 3D layer draws them; and a part with no model (a
+   * ground, a wire tap) whose symbol on the table is.
+   */
+  const drawnIn = (box: Box): Selection => {
+    const caught = tilt?.drawn()?.within(box) ?? { parts: [], wires: [] };
+    const flat = [...parts.values()].filter((part) => {
+      if (drawnAs(part.id) === 'modelled') return false;
+      const symbol = partBox(part);
+      const corners = [
+        { x: symbol.x, y: symbol.y },
+        { x: symbol.x + symbol.width, y: symbol.y },
+        { x: symbol.x, y: symbol.y + symbol.height },
+        { x: symbol.x + symbol.width, y: symbol.y + symbol.height },
+      ].map(toCanvas);
+      const [xs, ys] = [corners.map((c) => c.x), corners.map((c) => c.y)];
+      return Math.min(...xs) <= box.x + box.width && box.x <= Math.max(...xs) && Math.min(...ys) <= box.y + box.height && box.y <= Math.max(...ys);
+    });
+    return { parts: [...caught.parts, ...flat.map((part) => part.id)], wires: caught.wires };
+  };
+
   /** Where a lead's tip touches: a pin (not for the clamp, which closes round wires), or a point along a wire. */
   const leadTargetAt = (at: Point, tool: Tool): ProbeTarget | undefined => {
     const reach = LEAD_REACH / scaleAt(at);
+    if (tilt) {
+      // In 3D: a pin's point on its model, or (a part with no model, or with the 2D drawing traced) its pin on the
+      // table; else a wire where it's drawn, up off the table. Found where the tip is drawn, as the 3D layer has them.
+      const probes = tilt.drawn();
+      const on = toCanvas(at);
+      if (tool !== 'clamp') {
+        const pad = probes?.pin(on);
+        if (pad) return { kind: 'pin', pin: pad };
+        const onTable = pinNear(
+          [...parts.values()].filter((p) => drawnAs(p.id) !== 'modelled'),
+          at,
+          reach,
+        );
+        if (onTable) return { kind: 'pin', pin: onTable };
+      }
+      const wire = probes?.wire(on);
+      return wire && { kind: 'wire', wire: wire.wire, t: wire.t };
+    }
     if (tool !== 'clamp') {
       const pin = pinNear(parts.values(), at, reach);
       if (pin) return { kind: 'pin', pin };
@@ -753,14 +807,29 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     const target = liveTarget(board, props.meter.leads[tool]);
     return target && targetPoint(target);
   };
+  /**
+   * Where what a lead touches is drawn, in canvas pixels. In 3D that's up on its part's model, or along a wire that
+   * lies above the table: where the 3D layer draws it. (Before the 3D layer has it, and for a part with no model: on
+   * the table.)
+   */
+  const spotOf = (target: ProbeTarget): Point | undefined => {
+    // The 3D layer says where it is; where that is in the view is worked out here, from the view as it is now.
+    const there = tilt?.drawn()?.spot(target.kind === 'pin' ? { pin: target.pin } : { wire: target.wire, t: target.t });
+    const drawn = there && tilt?.screenAt({ x: there.x, y: there.y }, there.up);
+    if (drawn) return drawn;
+    const at = targetPoint(target);
+    return at && toCanvas(at);
+  };
   const held = (tool: Tool) => (gesture?.type === 'lead' && gesture.tool === tool ? gesture.at : undefined);
-  /** A lead's tip, on the board. */
-  const tipOf = (tool: Tool): Point => held(tool) ?? placed(tool) ?? fromCanvas(resting(tool));
   /** A lead's tip, in canvas pixels. */
   const tipOnCanvas = (tool: Tool): Point => {
-    const on = held(tool) ?? placed(tool);
-    return on ? toCanvas(on) : resting(tool);
+    const inHand = held(tool);
+    if (inHand) return toCanvas(inHand);
+    const target = liveTarget(board, props.meter.leads[tool]);
+    return (target && spotOf(target)) ?? resting(tool);
   };
+  /** A lead's tip, on the board: in 3D, the place on the table that its tip is drawn over. */
+  const tipOf = (tool: Tool): Point => held(tool) ?? (tilt ? fromCanvas(tipOnCanvas(tool)) : (placed(tool) ?? fromCanvas(resting(tool))));
 
   /** Where a wire runs, end to end, in the view it's seen in: along the 3D table, or the 2D board. */
   const routeFor = (id: string): readonly Point[] | undefined => (tilt ? tilt.routeOf(id) : routes.find((r) => r.id === id)?.points);
@@ -859,10 +928,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       else spun = parts.get(ringed);
     }
 
-    // A meter lead: picked up from wherever it is.
-    const tool = picked ? undefined : (element?.closest('[data-tool]')?.getAttribute('data-tool') as Tool | null | undefined);
-    if (tool && event.button === 0) {
-      if (tilt) return; // the meter's leads stay with the 2D board, for now
+    // A meter lead: picked up from wherever it is. It's drawn over the board, flat, so in 3D it's taken hold of even
+    // with a model behind it.
+    const tool = element?.closest('[data-tool]')?.getAttribute('data-tool') as Tool | null | undefined;
+    // (Not with a part in focus: nothing else on the board answers then.)
+    if (tool && event.button === 0 && props.focus === undefined) {
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       const pointer = toDrawing(event);
@@ -1049,8 +1119,17 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       return;
     }
 
-    // Empty board, tilted: dragging turns the 3D view round it (and a click clears the selection).
+    // Empty board, tilted: dragging turns the 3D view round it (and a click clears the selection). With Shift held it
+    // draws a selection box instead, flat on the screen: whatever is drawn inside it is added to what's selected.
     if (tilt) {
+      if (event.shiftKey && event.pointerType !== 'touch') {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        const on = onCanvasOf(event);
+        setHoverModel(undefined);
+        setGesture({ type: 'box', pointer: event.pointerId, start: on, at: on, base: selection, moved: false, flat: true });
+        return;
+      }
       cameraDrag('orbit');
       return;
     }
@@ -1164,6 +1243,13 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       return;
     }
     if (gesture?.type === 'box' && gesture.pointer === event.pointerId) {
+      if (gesture.flat) {
+        const on = onCanvasOf(event);
+        const moved = gesture.moved || Math.hypot(on.x - gesture.start.x, on.y - gesture.start.y) > DRAG_SLOP;
+        setGesture({ ...gesture, at: on, moved });
+        if (moved) props.onSelect(union(gesture.base, drawnIn(boxBetween(gesture.start, on))));
+        return;
+      }
       const point = toDrawing(event);
       const moved = gesture.moved || dragged(gesture.start, point);
       setGesture({ ...gesture, at: point, moved });
@@ -1520,9 +1606,10 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
           {/* In 3D the wire being drawn is in the 3D layer, from pin to pin: not on the table. */}
           {wiring && !tilt && <WireInProgress board={shown} parts={parts} wiring={wiring} />}
 
-          {boxing && <rect className="marquee" {...boxBetween(boxing.start, boxing.at)} />}
+          {boxing && !boxing.flat && <rect className="marquee" {...boxBetween(boxing.start, boxing.at)} />}
 
-          {gesture?.type === 'lead' && gesture.target && (
+          {/* In 3D what a lead would land on is up off the table: it's marked over the board, with the leads. */}
+          {gesture?.type === 'lead' && gesture.target && !tilt && (
             <SnapMark at={targetPoint(gesture.target)} radius={9 / scaleAt(gesture.at)} />
           )}
 
@@ -1583,6 +1670,8 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
             at={{ x: (props.meter.mode === 'volts' ? JACK_X.black : JACK_X.clamp) + 46, y: jackY }}
           />
         </g>
+        {boxing?.flat && <rect className="marquee" {...boxBetween(boxing.start, boxing.at)} />}
+        {gesture?.type === 'lead' && gesture.target && tilt && <SnapMark at={spotOf(gesture.target)} radius={9} />}
         {tools.map((tool) => {
           const inHand = held(tool) !== undefined;
           return (
