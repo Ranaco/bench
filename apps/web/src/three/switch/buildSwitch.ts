@@ -3,7 +3,7 @@ import { box } from '../core/geometry';
 import { materialFor, type FinishName } from '../core/materials';
 import { kit, type Model3d } from '../core/model';
 import type { PinDecl } from '../core/units';
-import { EG1218, SHAPE } from './eg1218';
+import { EG1218, INSIDE, SHAPE } from './eg1218';
 import { SWITCH_PIECES, type SwitchPiece } from './pieces';
 
 /**
@@ -15,6 +15,8 @@ export interface Switch3d extends Model3d<SwitchPiece> {
   setSide(side: 'a' | 'b'): void;
   /** The slider's own mesh, which moves. */
   readonly knob: THREE.Mesh;
+  /** The bridge's mesh, which the slider carries. */
+  readonly bridge: THREE.Mesh;
 }
 
 /**
@@ -27,13 +29,14 @@ const MADE_OF: Readonly<Record<SwitchPiece, FinishName>> = {
   terminalA: 'silver',
   common: 'silver',
   terminalB: 'silver',
+  bridge: 'silver',
 };
 
 export function buildSwitch(): Switch3d {
-  // Taken apart: the slider lifts out of the top; the terminals stay in the base.
-  const lift: Record<SwitchPiece, number> = { housing: 0, terminalA: 0, common: 0, terminalB: 0, slider: 5 };
+  // Taken apart: the slider lifts out of the top, and the bridge after it; the terminals stay in the base.
+  const lift: Record<SwitchPiece, number> = { housing: 0, terminalA: 0, common: 0, terminalB: 0, bridge: 5, slider: 8 };
   const k = kit(SWITCH_PIECES, MADE_OF, lift);
-  const { add } = k;
+  const { add, addInside } = k;
   const e = EG1218;
   const pitch = e.pitch.mm;
   /** The middle of the body: over the middle terminal. */
@@ -55,6 +58,15 @@ export function buildSwitch(): Switch3d {
   add('common', terminal(pitch));
   add('terminalB', terminal(2 * pitch));
 
+  // What's in the body (eg1218.ts, INSIDE): the bridge, lying on the terminals' tops, and the slider's own stem
+  // down to it, no wider than the slider. Both are built in the middle and slide with it.
+  const i = INSIDE;
+  const tops = SHAPE.into.mm;
+  const bridge = addInside('bridge', box(i.bridge.mm, i.bridgeThick.mm, i.bridgeWide.mm, mid, tops + i.bridgeThick.mm / 2, 0));
+  const stemFoot = tops + i.bridgeThick.mm;
+  const stemHead = e.high.mm + e.sliderHigh.mm - tall;
+  const stem = addInside('slider', box(e.slider.mm, stemHead - stemFoot, e.slider.mm, mid, (stemHead + stemFoot) / 2, 0));
+
   const anchors = {
     a: k.anchor('terminalA', 0, -e.below.mm - 1, 0),
     common: k.anchor('common', pitch, -e.below.mm - 1, 0),
@@ -63,8 +75,9 @@ export function buildSwitch(): Switch3d {
   const pin = (id: string, name: string, x: number): PinDecl => ({ id, name, at: [x, 0, 0], direction: [0, -1, 0], widthMm: e.terminalWide.mm });
   const base = k.model([0, 0, 0], [pin('a', 'side A', 0), pin('common', 'common', pitch), pin('b', 'side B', 2 * pitch)], anchors);
   const setSide = (side: 'a' | 'b') => {
-    knob.position.x = ((side === 'a' ? -1 : 1) * e.travel.mm) / 2;
+    const along = ((side === 'a' ? -1 : 1) * e.travel.mm) / 2;
+    for (const sliding of [knob, stem, bridge]) sliding.position.x = along;
   };
   setSide('a');
-  return { ...base, setSide, knob };
+  return { ...base, setSide, knob, bridge };
 }

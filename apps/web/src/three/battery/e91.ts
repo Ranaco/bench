@@ -39,3 +39,23 @@ export const PACK = {
   tabLong: drawn(4, 'each terminal, out past the end wall'),
   tabWide: drawn(3, 'each terminal, wide'),
 } as const satisfies Record<string, Size>;
+
+/**
+ * What's in a cell. Energizer's own cutaway of an alkaline cell ("Alkaline Cylindrical Cross Section",
+ * data.energizer.com/pdfs/alkaline_xsection.pdf) labels its can, cathode, separator, anode, current collector, seal
+ * and its two covers; its alkaline handbook (alkaline_appman.pdf) says what they're made of. Neither prints a size
+ * for any of them, and the cutaway calls itself "a general representation", so every size here is drawn, to fit
+ * inside the printed cell.
+ */
+export const CELL_INSIDE = {
+  canWall: drawn(0.3, 'the can’s steel, thick'),
+  cathodeHole: drawn(8.8, 'the cathode’s ring, across its hole'),
+  anode: drawn(8.2, 'the anode, across: the gap round it is where the separator is'),
+  fromShoulder: drawn(2, 'where the cathode and anode start, in from the shoulder at the + end'),
+  fromFlat: drawn(4.5, 'where they stop, in from the flat end: room for the seal'),
+  collector: drawn(1.4, 'the current collector, across'),
+  collectorLong: drawn(32, 'the current collector, long, in from the flat end'),
+  collectorHead: drawn(4, 'its head, under the flat end’s cover, across'),
+  collectorHeadThick: drawn(0.7, 'that head, thick'),
+  cover: drawn(0.3, 'the flat end’s cover, thick: the head is under it'),
+} as const satisfies Record<string, Size>;

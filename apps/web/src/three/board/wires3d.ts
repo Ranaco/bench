@@ -1,3 +1,4 @@
+import { awgArea, JUMPER } from '@bench/engine';
 import * as THREE from 'three';
 import { netsOf, type Board, type PlacedPart } from '../../builder/board';
 import type { Point } from '../../geometry';
@@ -11,8 +12,20 @@ import { UNITS_PER_MM } from './scale';
  * BoardScene turns these into meshes.
  */
 
-/** A wire's insulation, across: drawn, a typical 22 AWG jumper's (Bench's jumpers are 22 AWG; their sleeve isn't measured). */
-export const WIRE_RADIUS = (1.6 / 2) * UNITS_PER_MM;
+/**
+ * A wire's insulation, across: 1.47 mm. Bench's jumpers are 22 AWG solid copper (engine: JUMPER), and solid 22 AWG
+ * hook-up wire to UL 1007 is printed as 0.058 inch outside, with 0.015 inch of PVC round a 0.0253 inch core
+ * (docs/3d-sizes.md, "Wires").
+ */
+export const WIRE_MM = 1.47;
+export const WIRE_RADIUS = (WIRE_MM / 2) * UNITS_PER_MM;
+/**
+ * The copper inside it, across, mm: worked out from the gauge of the very jumper the engine's circuit is made of
+ * (22 AWG: 0.644 mm, ASTM B258), which is also what gives the wire its resistance. Through x-ray it's all of a wire
+ * that's drawn.
+ */
+export const CORE_MM = 2 * Math.sqrt(awgArea(JUMPER.gauge) / Math.PI) * 1000;
+export const CORE_RADIUS = (CORE_MM / 2) * UNITS_PER_MM;
 /** The breadboard's pitch, in drawing units: a wire into the table goes in the next hole out from a part. */
 export const HOLE = 2.54 * UNITS_PER_MM;
 

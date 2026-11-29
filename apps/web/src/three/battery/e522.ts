@@ -21,3 +21,18 @@ export const OUTSIDE = {
 
 /** The case's height: the terminals stand the rest of the way. */
 export const CASE_HIGH = OUTSIDE.high.mm - OUTSIDE.snapHigh.mm;
+
+/**
+ * What's inside it: six 1.5 V cells in series, which is what makes 9 V. Energizer's sheet doesn't show the 522's
+ * inside. Most alkaline 9 V batteries hold six small round cells standing side by side (IEC calls the cell LR61, and
+ * such a battery 6LR61); some makers stack six flat ones instead (Wikipedia, "Nine-volt battery"; lygte-info.dk's
+ * and softsolder.com's teardowns). So this is an illustration of the commoner kind, and every size is drawn, to
+ * fit inside the printed case.
+ */
+export const INSIDE = {
+  cell: drawn(7.7, 'each cell, across'),
+  cellHigh: drawn(39, 'each cell, high'),
+  cellFrom: drawn(2.2, 'the cells’ feet, above the battery’s base'),
+  strap: drawn(0.3, 'each strap between cells, thick'),
+  strapWide: drawn(3, 'each strap, wide'),
+} as const satisfies Record<string, Size>;

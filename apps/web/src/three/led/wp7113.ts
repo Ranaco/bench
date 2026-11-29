@@ -53,3 +53,30 @@ export const LIGHT_BIGGER = 1.04;
 
 /** The colour it lights up: the one the 2D board lights its symbol with (`--led` in styles.css). */
 export const LED_LIGHT = '#ff3b30';
+
+/**
+ * What's sealed in the lens. The two leads carry on up inside it as the "lead frame": one widens into the anvil, with
+ * a small cup in its top that the chip sits in, and the other, the post, stops beside it, with a hair-thin wire from
+ * the top of the chip across to it. The anvil is usually the cathode's lead, which is how it's drawn (Wikipedia,
+ * "Light-emitting diode", its drawing of a 5 mm LED's parts: anvil, post, reflective cavity, semiconductor die, wire
+ * bond; read from search results, 2026-11-28), though some LEDs are made the other way round and Kingbright doesn't
+ * say for this one: its drawing shows only the outside. So every size here is drawn, to fit inside the lens.
+ */
+export const INSIDE = {
+  frame: drawn(0.4, 'the lead frame, thick: the leads’ own thickness'),
+  stemTop: drawn(5.4, 'where the anvil starts to widen, above the board'),
+  headUnder: drawn(6.2, 'the underside of the anvil’s head at its inner end, above the board'),
+  anvilTop: drawn(7, 'the anvil’s top, above the board'),
+  anvilFrom: drawn(-0.35, 'the anvil’s head, its outer edge, from pin 1'),
+  anvilTo: drawn(2, 'the anvil’s head, its inner edge, from pin 1'),
+  postFrom: drawn(2.2, 'the post’s head, its inner edge, from pin 1'),
+  postTop: drawn(6.8, 'the post’s top, above the board'),
+  cup: drawn(1.4, 'the cup, across its rim'),
+  cupWall: drawn(0.1, 'the cup’s rim, thick'),
+  cupFloor: drawn(0.6, 'the cup’s floor, across'),
+  cupHigh: drawn(0.45, 'the cup’s wall, high'),
+  die: drawn(0.3, 'the chip, across each way'),
+  dieHigh: drawn(0.2, 'the chip, high'),
+  wire: drawn(0.05, 'the bond wire, thick: finer in the real thing, drawn to be seen'),
+  wireOver: drawn(0.6, 'how high the wire arcs above the chip’s top'),
+} as const satisfies Record<string, Size>;

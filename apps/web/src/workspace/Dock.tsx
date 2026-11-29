@@ -24,7 +24,7 @@ import {
 
 const COMPONENTS: Readonly<Record<WindowId, FunctionComponent<IDockviewPanelProps>>> = {
   lesson: LessonWindow,
-  board: BoardWindow,
+  board: BoardPanel,
   parts: PartsWindow,
   meter: MeterWindow,
   inspector: InspectorWindow,
@@ -34,6 +34,20 @@ const COMPONENTS: Readonly<Record<WindowId, FunctionComponent<IDockviewPanelProp
   view3d: View3dPanel,
   code: CodePanel,
 };
+
+/** The Board in the dock: told when another tab is brought in front of it, which lets go of a part in focus. */
+function BoardPanel({ api }: IDockviewPanelProps) {
+  const [visible, setVisible] = useState(api.isVisible);
+  useEffect(() => {
+    const changed = api.onDidVisibilityChange((event) => {
+      setVisible(event.isVisible);
+    });
+    return () => {
+      changed.dispose();
+    };
+  }, [api]);
+  return <BoardWindow shown={visible} />;
+}
 
 /** The Code window in the dock: like Part in 3D, its editor loads only once the tab's first brought to the front. */
 function CodePanel({ api }: IDockviewPanelProps) {

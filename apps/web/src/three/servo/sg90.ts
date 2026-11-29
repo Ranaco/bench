@@ -35,3 +35,37 @@ export const SHAPE = {
   wireLong: drawn(8, 'how much of each wire is drawn: the sheet says they’re 25 cm long'),
   wireUp: drawn(2, 'the wires, above the base'),
 } as const satisfies Record<string, Size>;
+
+/**
+ * What's in the case. TowerPro's page says only "Gear type: POM gear set": nothing prints what's inside, or where.
+ * This is an illustration of how a servo like it is laid out, following published teardowns of SG90s: a small DC
+ * motor standing at the end away from the output shaft; under the case's top a train of double gears on two shafts,
+ * one of them the output's own, with a small gear on the motor; under the output shaft a potentiometer that turns
+ * with it; and across the bottom a little board the three wires go to. Every size and every tooth count is drawn,
+ * so the number of turns of the motor for one of the arm is the drawing's too, not TowerPro's.
+ */
+export const SERVO_TEETH = { motor: 9, first: 30, small: 10, big: 26 } as const;
+
+export const INSIDE = {
+  module: drawn(0.3, 'the gears’ module: a 26-tooth gear is 7.8 mm across its pitch circle'),
+  gearThick: drawn(1.1, 'each big gear, thick'),
+  smallLong: drawn(1.3, 'each small gear, long'),
+  gearGap: drawn(0.1, 'between one layer of gears and the next'),
+  gearsFrom: drawn(17.2, 'the lowest gear’s underside, above the base'),
+  pin: drawn(1, 'the pin the middle gears turn on, across'),
+  outputInside: drawn(1.6, 'the output shaft inside the case, across: thin enough to go through the small gears'),
+  motor: drawn(7, 'the motor, across'),
+  motorFrom: drawn(3.5, 'the motor’s foot, above the base'),
+  motorHigh: drawn(12, 'the motor’s can, high'),
+  motorShaft: drawn(1, 'the motor’s shaft, across'),
+  pot: drawn(6.4, 'the potentiometer, across'),
+  potFrom: drawn(10.5, 'the potentiometer’s underside, above the base'),
+  potHigh: drawn(5, 'the potentiometer, high'),
+  potLeg: drawn(0.5, 'each of its three legs, square'),
+  potLegsApart: drawn(2.5, 'from one of its legs to the next'),
+  board: drawn(1.3, 'the board’s underside, above the base'),
+  boardThick: drawn(0.8, 'the board, thick'),
+  boardInset: drawn(1.2, 'the board, in from the case’s walls'),
+  chip: drawn(4, 'the chip on the board, square'),
+  chipHigh: drawn(1, 'the chip, high'),
+} as const satisfies Record<string, Size>;

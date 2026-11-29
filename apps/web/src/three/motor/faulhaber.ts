@@ -23,3 +23,28 @@ export const OUTSIDE = {
   terminalsApart: printed(10.6, 'between the two terminals'),
   terminalThick: drawn(0.3, 'each terminal, thick: not on the drawing'),
 } as const satisfies Record<string, Size>;
+
+/**
+ * What's inside it. How it's laid out is FAULHABER's own account of its DC motors (faulhaber.com, "Brushed DC Motors
+ * with innovative winding technology"): the rotor is ironless, "a self-supporting, skew-wound copper coil", and it
+ * turns round a cylindrical permanent magnet that sits inside it and stays still. The series' name gives how the
+ * current reaches the coil: precious metal commutation. No size of any of it is printed, so every one here is
+ * drawn, to fit inside the printed housing.
+ */
+export const INSIDE = {
+  wall: drawn(0.8, 'the housing’s wall, thick'),
+  magnet: drawn(9.6, 'the magnet, across'),
+  magnetLong: drawn(9.5, 'the magnet, long'),
+  magnetBore: drawn(3, 'the hole through the magnet that the shaft runs in'),
+  coil: drawn(12.4, 'the coil, across its outside'),
+  coilWall: drawn(0.7, 'the coil’s wall, thick'),
+  coilLong: drawn(10.5, 'the coil, long'),
+  plate: drawn(0.6, 'the plate that joins the coil to the shaft, thick'),
+  plateFrom: drawn(2.2, 'that plate, from the housing’s rear face'),
+  commutator: drawn(2.4, 'the commutator, across'),
+  commutatorLong: drawn(1.6, 'the commutator, long'),
+  brush: drawn(0.25, 'each brush, thick'),
+  brushWide: drawn(1.2, 'each brush, wide'),
+  brushFrom: drawn(1.4, 'the brushes, from the housing’s rear face'),
+  shaftFrom: drawn(0.6, 'the shaft’s inner end, from the housing’s rear face'),
+} as const satisfies Record<string, Size>;

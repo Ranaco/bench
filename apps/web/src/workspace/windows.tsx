@@ -2,6 +2,7 @@ import { MODULES, type ModuleId } from '@bench/engine';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { BoardCanvas, type MenuTarget } from '../builder/BoardCanvas';
 import type { BendView, PlacedPart } from '../builder/board';
+import type { FlatView } from '../builder/homography';
 import { CATALOG } from '../builder/catalog';
 import { CAPACITOR_VALUES, capacitorSpec } from '../kinds/capacitor/model';
 import { turnOf } from '../kinds/knob/model';
@@ -23,6 +24,12 @@ import { LessonPanel } from '../lessons/LessonPanel';
 import type { Subject } from '../three/Viewer3d';
 import { useShowWindow } from './show';
 import { preload3d, useBoardView } from './boardView';
+import { Callout } from '../builder/Callout';
+import { boardMayTake, wiringIsOn } from '../builder/keys';
+import { hasModel } from '../builder/modelled';
+import { DIVE_MS, useFocusDive } from './focusDive';
+import { FocusBar, FocusBlur } from './FocusInPlace';
+import { PartFocus } from './partFocus';
 import { HeatLegend } from '../heat/HeatLegend';
 import { ViewControl } from './ViewControl';
 import { askFor, type CodeView } from '../code/asked';
@@ -36,11 +43,13 @@ import { useCode } from '../code/context';
 // The 3D parts over the tilted board: three.js loads with them, the first time the board goes 3D.
 const Board3d = lazy(preload3d);
 
-export function BoardWindow() {
+export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
   const session = useSession();
   const { canvas, board, sim, selection, select, moveParts, connect, replace, ghost, meter, placeLead, guessFirst, guesses } = session;
   const [menu, setMenu] = useState<{ x: number; y: number; at: Point; target: MenuTarget } | undefined>(undefined);
-  const view = useBoardView(canvas);
+  /** What puts the view back before the board goes from 2D to 3D or back: a part in focus has moved it. */
+  const beforeSwitch = useRef<(() => FlatView | undefined) | undefined>(undefined);
+  const view = useBoardView(canvas, beforeSwitch);
   /** In 3D, the parts whose models stand on the table: their 2D symbols make way. */
   const [standing, setStanding] = useState<ReadonlySet<string>>(() => new Set());
   const show = useShowWindow();
@@ -51,6 +60,118 @@ export function BoardWindow() {
   };
   const closeMenu = useCallback(() => {
     setMenu(undefined);
+  }, []);
+  /**
+   * The part that's in focus (docs/3d.md §12), where it is on the board: the view has gone down to it, the rest of
+   * the board is a little out of focus round it, and the whole board runs in slow motion. Gone again if the part is.
+   */
+  const [focused, setFocused] = useState<string | undefined>(undefined);
+  const focusedPart = focused === undefined ? undefined : board.parts.find((part) => part.id === focused);
+  /** Whether that part is taken apart, where it stands, and which of its pieces is picked (its card shows). */
+  const [apart, setApart] = useState(false);
+  const [piece, setPiece] = useState<string | undefined>(undefined);
+  /** Where in the row at the top the part's kind puts buttons of its own, and how many times its shape has changed. */
+  const [barTools, setBarTools] = useState<HTMLElement | null>(null);
+  const [shape, setShape] = useState({ changes: 0, extended: false });
+  const reshaped = useCallback((extended: boolean) => {
+    setShape((was) => ({ changes: was.changes + 1, extended }));
+  }, []);
+  const leaveFocus = useCallback(() => {
+    setFocused(undefined);
+    setApart(false);
+    setPiece(undefined);
+  }, []);
+  // Going from 2D to 3D or back ends it: the view it would have gone back to belongs to the other one.
+  const [focusedIn, setFocusedIn] = useState(view.space);
+  if (focusedIn !== view.space) {
+    setFocusedIn(view.space);
+    if (focused !== undefined) {
+      setFocused(undefined);
+      setApart(false);
+      setPiece(undefined);
+    }
+  }
+  // So does the part going (deleted in the Inspector: it doesn't come back into focus if that's undone), and so does
+  // another window being brought in front of the board: a board in slow motion with nothing to say why.
+  if (focused !== undefined && (!focusedPart || !shown)) {
+    setFocused(undefined);
+    setApart(false);
+    setPiece(undefined);
+  }
+  // The view goes down to it, and the board runs in slow motion, for as long as it's in focus; taken apart, the
+  // view is fitted to its pieces.
+  const restoreView = useFocusDive(focusedPart, view.space, view.tilt, canvas, sim, apart, shape);
+  useEffect(() => {
+    beforeSwitch.current = restoreView;
+  });
+  // The board stays out of focus round the part a moment longer than the part stays in focus: for as long as the
+  // view takes to go back to where it was.
+  const [blurred, setBlurred] = useState<string | undefined>(undefined);
+  if (focusedPart && blurred !== focusedPart.id) setBlurred(focusedPart.id);
+  const inFocus = focusedPart !== undefined;
+  useEffect(() => {
+    if (inFocus) return;
+    const timer = window.setTimeout(() => {
+      setBlurred(undefined);
+    }, DIVE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [inFocus]);
+  const blurredPart = blurred === undefined ? undefined : board.parts.find((part) => part.id === blurred);
+  /**
+   * The part that gets a callout beside it in 3D: the one part selected, as the board draws it now, while its model
+   * stands at rest (not held or being turned) and nothing is open over the board.
+   */
+  const besideIn = (drawn: readonly PlacedPart[], held: readonly string[]): PlacedPart | undefined => {
+    if (selection.parts.length !== 1 || selection.wires.length !== 0) return undefined;
+    const part = drawn.find((one) => one.id === selection.parts[0]);
+    return part && standing.has(part.id) && !held.includes(part.id) ? part : undefined;
+  };
+  /**
+   * Focuses on a part, where it is. Not with a wire half drawn: in focus nothing on the board is changed, and the
+   * wire would be left hanging from its pin.
+   */
+  const focusOn = (id: string) => {
+    const part = board.parts.find((one) => one.id === id);
+    if (!part || part.kind === 'junction' || wiringIsOn()) return;
+    setFocused(id);
+    setApart(false);
+    setPiece(undefined);
+    setShape({ changes: 0, extended: false });
+    // It's the one part picked while it's in focus: its callout is beside it.
+    if (!(selection.parts.length === 1 && selection.parts[0] === id && selection.wires.length === 0)) select({ parts: [id], wires: [] });
+  };
+  // F focuses on the one part that's selected, and lets go of the focus again. Esc lets go of it too, before it
+  // does anything else on the board.
+  const focusKeys = useRef<{ f(): void; esc(): boolean }>({ f: () => undefined, esc: () => false });
+  useEffect(() => {
+    focusKeys.current = {
+      f: () => {
+        if (focusedPart) leaveFocus();
+        else if (selection.parts.length === 1 && selection.wires.length === 0) focusOn(selection.parts[0]);
+      },
+      esc: () => {
+        if (!focusedPart) return false;
+        leaveFocus();
+        return true;
+      },
+    };
+  });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || !boardMayTake(event)) return;
+      if (event.key === 'f' || event.key === 'F') focusKeys.current.f();
+      else if (event.key === 'Escape' && focusKeys.current.esc()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    };
+    // Before the board's own keys: Esc leaves the focus, and only then does what else it does.
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+    };
   }, []);
 
   return (
@@ -83,6 +204,9 @@ export function BoardWindow() {
         standing={standing}
         trace={view.trace}
         lens={view.lens}
+        onFocus={focusOn}
+        focus={focusedPart?.id}
+        onPiece={setPiece}
         over={
           view.tilt &&
           ((shown) =>
@@ -103,15 +227,37 @@ export function BoardWindow() {
                   lens={view.lens}
                   pads={shown.pads}
                   draft={shown.draft}
+                  // Not while a menu is open: the pointer is on that, not the board.
+                  pointed={menu ? undefined : shown.pointed}
+                  focus={focusedPart && { part: focusedPart, apart, piece, onPiece: setPiece, tools: barTools, onShape: reshaped }}
                   onStanding={(ids) => {
                     setStanding(new Set(ids));
                   }}
                 />
+                {[besideIn(shown.parts, shown.held)].map((part) => part && view.tilt && <Callout key={part.id} tilt={view.tilt} sim={sim} part={part} lens={view.lens} />)}
               </Suspense>
             ))
         }
       >
+        {/* Under the board's own buttons and words, over its drawing. */}
+        {blurredPart && <FocusBlur part={blurredPart} tilt={view.tilt} leaving={!focusedPart} />}
         <ViewControl view={view} />
+        {focusedPart && (
+          <FocusBar
+            part={focusedPart}
+            apart={apart}
+            // It's its model that comes apart: there's one standing only in 3D.
+            onApart={
+              view.tilt && standing.has(focusedPart.id)
+                ? () => {
+                    setApart(!apart);
+                  }
+                : undefined
+            }
+            onLeave={leaveFocus}
+            toolsRef={setBarTools}
+          />
+        )}
         {board.parts.length === 0 && !ghost && (
           <div className="empty-hint" aria-hidden="true">
             <p>Drag parts in from the Parts window.</p>
@@ -127,7 +273,7 @@ export function BoardWindow() {
           x={menu.x}
           y={menu.y}
           label={menu.target.kind === 'board' ? 'Board' : 'Selection'}
-          entries={menuEntries(session, menu.target, menu.at, hasCode ? showCode : undefined, view.tilt ? '3d' : '2d')}
+          entries={menuEntries(session, menu.target, menu.at, hasCode ? showCode : undefined, view.tilt ? '3d' : '2d', focusOn)}
           onClose={closeMenu}
         />
       )}
@@ -146,6 +292,8 @@ function menuEntries(
   showCode: ((what: CodeView) => void) | undefined,
   /** Which drawing of the board the menu was opened on: a wire's bends are its own in each. */
   seen: BendView,
+  /** Looks closer at a part (Focus). */
+  focus: (id: string) => void,
 ): MenuEntry[] {
   const { board, selection } = session;
   if (target.kind === 'board') {
@@ -209,6 +357,18 @@ function menuEntries(
     );
   }
   const only = parts.length === 1 && selection.wires.length === 0 ? parts[0] : undefined;
+  if (only && only.kind !== 'junction') {
+    entries.push(
+      {
+        label: 'Focus on it',
+        shortcut: 'F',
+        onSelect: () => {
+          focus(only.id);
+        },
+      },
+      'separator',
+    );
+  }
   if (only?.kind === 'switch') {
     entries.push({
       label: `Slide to side ${only.props.side === 'b' ? 'A' : 'B'}`,
@@ -497,7 +657,15 @@ function View3d() {
           label: linked?.label,
           held: reading?.written && reading.capacitor ? reading.capacitor.held : undefined,
         };
-  const note = only && !linked ? `${only.label} is selected, and it has no 3D model yet. Here’s one to look at.` : undefined;
+  // A part with no view of its own here (a resistor, a motor) gets the same close-up it gets over the board.
+  if (only && !linked && hasModel(only.kind)) {
+    return (
+      <Suspense fallback={<p className="pane-note viewer-loading">Loading 3D…</p>}>
+        <PartFocus key={only.id} part={only} sim={s.sim} hint="The one selected on your board. It does here what it’s doing there." />
+      </Suspense>
+    );
+  }
+  const note = only && !linked ? `${only.label} is selected, and it has nothing to show in 3D. Here’s a part to look at.` : undefined;
   const chooser = !linked && (
     <div className="viewer-sizes" role="group" aria-label="Part">
       {MODELLED.map((m) => (

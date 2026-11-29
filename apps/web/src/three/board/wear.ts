@@ -16,10 +16,11 @@ export interface Worn {
 }
 
 /**
- * Has each mesh wear the finish `finishFor` gives for it (told the mesh's own). `worn` is what the model wears
- * already, if anything: its own finishes are still the ones first set aside, however many times it's dressed again.
+ * Has each mesh wear the finish `finishFor` gives for it (told the mesh's own, which it may give straight back: a
+ * piece that keeps its own finish under this look). `worn` is what the model wears already, if anything: its own
+ * finishes are still the ones first set aside, however many times it's dressed again.
  */
-export function putOn(meshes: readonly THREE.Mesh[], worn: Worn | undefined, wearing: string, finishFor: (mesh: THREE.Mesh, own: Finish) => THREE.Material): Worn {
+export function putOn(meshes: readonly THREE.Mesh[], worn: Worn | undefined, wearing: string, finishFor: (mesh: THREE.Mesh, own: Finish) => Finish): Worn {
   const own = worn?.own ?? new Map<THREE.Mesh, Finish>(meshes.map((mesh) => [mesh, mesh.material]));
   for (const [mesh, finish] of own) mesh.material = finishFor(mesh, finish);
   return { own, wearing };

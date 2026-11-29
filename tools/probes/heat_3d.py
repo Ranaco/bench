@@ -4,7 +4,8 @@
 
 It builds its own two boards (it reads and writes nothing of yours) and checks that:
 
-- heat on and off again leaves the 3D picture as it was, on a board where nothing moves;
+- heat on and off again leaves the 3D picture as it was, on a board where nothing moves; and so does a round of
+  lenses (x-ray, heat, x-ray, off);
 - with heat on, a part's top is exactly the colour the key gives it, hot or cold, and the same whether the part is
   resting (drawn with the others of its kind) or pointed at (drawn from its own model);
 - a steady frame takes no more draw calls with heat than without (parts haven't fallen out of their batches);
@@ -108,6 +109,19 @@ def pixels(image):
     return list(image.get_flattened_data()) if hasattr(image, "get_flattened_data") else list(image.getdata())
 
 
+def as_it_was(before, after):
+    """Whether two pictures of the board are the same, and what differs: (same, how many pixels, by how much at most).
+
+    The browser draws the tilted table's dot grid a hair differently from one time to the next (a level or two of
+    255, on a pixel in a thousand, anywhere on the table: seen with nothing but three resistors on it). A model left
+    in another lens's finish is nothing like that: it's a whole part, tens of levels out. So: no pixel out by more
+    than 2, and fewer than one in a hundred out at all.
+    """
+    differ = [max(px) for px in pixels(ImageChops.difference(before, after)) if max(px) > 0]
+    most = max(differ, default=0)
+    return most <= 2 and len(differ) < before.width * before.height / 100, len(differ), most
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel="msedge", headless=True)
     errors = []
@@ -175,11 +189,26 @@ with sync_playwright() as pw:
     page.wait_for_timeout(1200)
     page.screenshot(path=str(SHOTS / "still-after.png"), clip=clip)
     before, after = (Image.open(SHOTS / f"still-{name}.png").convert("RGB") for name in ("before", "after"))
-    differ = [max(px) for px in pixels(ImageChops.difference(before, after)) if max(px) > 0]
-    check(len(differ) <= 20 and max(differ, default=0) <= 2, "heat on, a part picked under it, heat off: the picture is as it was", f"{len(differ)} of {before.width * before.height} pixels differ, by at most {max(differ, default=0)}")
+    same, count, most = as_it_was(before, after)
+    check(same, "heat on, a part picked under it, heat off: the picture is as it was", f"{count} of {before.width * before.height} pixels differ, by at most {most} of 255")
     # Fewer is expected: a piece with a finish for each face is one draw under heat, not one for each, and the shadow
     # catcher is out. More would mean parts had fallen out of their batches, and were being drawn one by one.
     check(calls_heat <= calls_plain, "a steady frame takes no more draw calls with heat than without", f"{calls_plain} without, {calls_heat} with")
+    # A round of lenses: through x-ray, to heat from it, back through x-ray, and off.
+    page.keyboard.press("x")
+    page.wait_for_timeout(1000)
+    pressed = page.evaluate("() => document.querySelector('[role=radio][aria-keyshortcuts=X]')?.getAttribute('aria-checked')")
+    page.screenshot(path=str(SHOTS / "still-xray.png"), clip=clip)
+    for key in ("h", "x", "x"):
+        page.keyboard.press(key)
+        page.wait_for_timeout(1000)
+    away(page, box)
+    page.screenshot(path=str(SHOTS / "still-round.png"), clip=clip)
+    after_round = Image.open(SHOTS / "still-round.png").convert("RGB")
+    same, count, most = as_it_was(before, after_round)
+    seen = as_it_was(before, Image.open(SHOTS / "still-xray.png").convert("RGB"))
+    check(pressed == "true" and not seen[0] and seen[2] > 40, "X looks at the board through x-ray", f"{seen[1]} pixels changed, by up to {seen[2]} of 255")
+    check(same, "x-ray, heat, x-ray, off: the picture is as it was", f"{count} pixels differ, by at most {most} of 255")
     page.context.close()
 
     # A live board: colours against the key.

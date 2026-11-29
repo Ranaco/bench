@@ -8,12 +8,13 @@ import { ADAFRUIT_3777_TT as TT } from '@bench/engine';
 import { motor } from '../../kinds/motor/model';
 import type { PartReading } from '../../sim';
 import { KIND3D } from '../board/registry';
-import { boxOf } from '../core/model';
+import { centresApart, tipRadius } from '../core/gears';
+import { boxOf, isInside, outsideBox } from '../core/model';
 import { shellOf, withShellsServed } from '../shells/forTests';
 import type { Shell } from '../shells/load';
 import { buildTt, type TtModel } from './buildTt';
 import { TT_INFO, TT_PIECES } from './pieces';
-import { MODEL, TT3777 } from './tt3777';
+import { GEARS, MODEL, TEETH, TT3777 } from './tt3777';
 
 let shell: Shell;
 beforeAll(async () => {
@@ -31,7 +32,7 @@ const boxOfPiece = (model: TtModel, name: string) => {
 describe('Adafruit’s TT gear motor', () => {
   it('is the height and the shaft’s length its drawing prints, and 0.6 mm longer than the drawing’s 70.00', () => {
     const model = buildTt(shell);
-    const all = sizeOf(boxOf(model));
+    const all = sizeOf(outsideBox(model.root));
     // Lying on its narrow side: its length along z, its shaft along x, its height up.
     expect(all.x).toBeCloseTo(TT3777.acrossShaft.mm, 1);
     expect(all.y).toBeCloseTo(TT3777.high.mm, 1);
@@ -73,6 +74,81 @@ describe('Adafruit’s TT gear motor', () => {
     expect(terminals.min.y).toBeLessThan(-MODEL.terminalsApart.mm);
     const all = boxOf(model);
     expect(terminals.getCenter(new THREE.Vector3()).z).toBeLessThan(all.getCenter(new THREE.Vector3()).z - 10);
+    model.dispose();
+  });
+
+  /** Every corner of a piece's meshes, where it is now. */
+  const cornersOf = (model: TtModel, piece: string) => {
+    model.root.updateWorldMatrix(true, true);
+    const corners: THREE.Vector3[] = [];
+    for (const mesh of model.pickables.filter((one) => model.pieceOf(one) === piece)) {
+      const at = mesh.geometry.getAttribute('position');
+      for (let c = 0; c < at.count; c++) corners.push(new THREE.Vector3().fromBufferAttribute(at, c).applyMatrix4(mesh.matrixWorld));
+    }
+    return corners;
+  };
+  const roundCorners = (corners: readonly THREE.Vector3[]) => new THREE.Box3().setFromPoints([...corners]);
+
+  it('has its gears inside the gearbox, its rotor and magnets inside the motor, however far it has turned, and is no bigger for them', () => {
+    const model = buildTt(shell);
+    const gearbox = boxOfPiece(model, 'gearbox');
+    const motor = boxOfPiece(model, 'can').union(boxOfPiece(model, 'cap'));
+    const outside = outsideBox(model.root);
+    for (const angle of [0, 0.3, 1.1, 2.9, -4.2]) {
+      model.setShaft(angle);
+      // The gears' own corners, not a box round them as they turn: inside the gearbox, clear of its top and bottom.
+      const gears = roundCorners(cornersOf(model, 'gears'));
+      expect(gearbox.containsBox(gears), `gears at ${String(angle)}`).toBe(true);
+      expect(gears.max.y).toBeLessThan(gearbox.max.y - 1);
+      expect(gears.min.y).toBeGreaterThan(gearbox.min.y + 1);
+      // The rotor is in the can and the cap, but for its shaft, which runs on into the gearbox to the motor's gear.
+      const rotor = roundCorners(cornersOf(model, 'rotor'));
+      expect(motor.clone().union(gearbox).containsBox(rotor), `rotor at ${String(angle)}`).toBe(true);
+      const wound = roundCorners(cornersOf(model, 'rotor').filter((corner) => Math.hypot(corner.x - rotor.getCenter(new THREE.Vector3()).x, corner.y - rotor.getCenter(new THREE.Vector3()).y) > 1.5));
+      expect(motor.containsBox(wound), `windings at ${String(angle)}`).toBe(true);
+      expect(boxOfPiece(model, 'can').containsBox(roundCorners(cornersOf(model, 'magnets')))).toBe(true);
+      // Turning what's inside changes nothing about the box it's measured by.
+      expect(outsideBox(model.root).min.toArray()).toEqual(outside.min.toArray());
+      expect(outsideBox(model.root).max.toArray()).toEqual(outside.max.toArray());
+    }
+    for (const piece of ['gears', 'rotor', 'magnets']) {
+      expect(model.pickables.filter((mesh) => model.pieceOf(mesh) === piece).every(isInside), piece).toBe(true);
+    }
+    for (const piece of ['gearbox', 'outputShaft', 'can', 'cap', 'tail', 'terminals']) {
+      expect(model.pickables.filter((mesh) => model.pieceOf(mesh) === piece).some(isInside), piece).toBe(false);
+    }
+    model.dispose();
+  });
+
+  it('draws a train of gears whose teeth multiply to the printed 1:48, each turning at its own speed', () => {
+    expect((TEETH.crown / TEETH.motor) * (TEETH.big / TEETH.small) ** 2).toBe(TT.gearRatio);
+    const model = buildTt(shell);
+    expect(Math.abs(model.motorTurns)).toBeCloseTo(TT.gearRatio ?? 0, 9);
+    const gears = model.pickables.filter((mesh) => model.pieceOf(mesh) === 'gears');
+    // The output shaft's gear, the two pairs on their pins, the motor's gear, and the pins themselves.
+    expect(gears).toHaveLength(5);
+    const [output, second, first, motorGear] = gears;
+    const at = (drive: number) => {
+      model.setShaft(drive);
+      return [output.rotation.x, second.rotation.x, first.rotation.x, motorGear.rotation.z];
+    };
+    const rest = at(0);
+    const turned = at(0.01);
+    const rates = turned.map((angle, n) => (angle - rest[n]) / 0.01);
+    expect(rates[0]).toBeCloseTo(1, 6);
+    expect(rates[1]).toBeCloseTo(-4, 6);
+    expect(rates[2]).toBeCloseTo(16, 6);
+    expect(Math.abs(rates[3])).toBeCloseTo(48, 6);
+    // The output shaft's gear turns with the shaft itself, about the same axis.
+    expect(output.rotation.x - model.shaft.rotation.x).toBeCloseTo(rest[0], 9);
+    // The pins are a meshing distance apart, in a line back from the output shaft, and the big gears fit the gearbox.
+    const apart = centresApart(TEETH.small, TEETH.big, GEARS.module.mm);
+    expect(output.position.z - second.position.z).toBeCloseTo(apart, 9);
+    expect(second.position.z - first.position.z).toBeCloseTo(apart, 9);
+    expect(tipRadius(TEETH.big, GEARS.module.mm)).toBeLessThan(TT3777.high.mm / 2 - 1);
+    // The rotor and its shaft turn with the motor's gear.
+    const spinning = model.pickables.filter((mesh) => model.pieceOf(mesh) === 'rotor');
+    for (const mesh of spinning) expect(mesh.rotation.z).toBeCloseTo(motorGear.rotation.z, 9);
     model.dispose();
   });
 

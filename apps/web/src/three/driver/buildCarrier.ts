@@ -5,7 +5,7 @@ import { materialFor, type FinishName } from '../core/materials';
 import { kit, type Model3d } from '../core/model';
 import type { PinDecl } from '../core/units';
 import type { Shell } from '../shells/load';
-import { BOARD, CHIP, CHIP_AT, CONTROL_ROW, HEADER, POWER_ROW, SMALL, type Placed } from './pololu713';
+import { BOARD, CHIP, CHIP_AT, CONTROL_ROW, HEADER, INSIDE, POWER_ROW, SMALL, type Placed } from './pololu713';
 import { CARRIER_PIECES, type CarrierPiece } from './pieces';
 
 /**
@@ -23,6 +23,8 @@ const MADE_OF: Readonly<Record<CarrierPiece, FinishName>> = {
   protection: 'blackBody',
   powerHeader: 'blackBody',
   controlHeader: 'blackBody',
+  die: 'silicon',
+  wires: 'gold',
 };
 
 const P = BOARD.pitch.mm;
@@ -84,7 +86,25 @@ function chip() {
       );
     }
   }
-  return { body, dot, leads: mergeGeometries(leads) };
+  // Inside the body (pololu713.ts, INSIDE): the silicon on its pad at the middle, and a wire from it out to where
+  // each lead comes in through the body's side.
+  const pad = box(INSIDE.pad.mm, INSIDE.padThick.mm, INSIDE.pad.mm, cx, shoulder, cz);
+  const dieBottom = shoulder + INSIDE.padThick.mm / 2;
+  const die = box(INSIDE.die.mm, INSIDE.dieThick.mm, INSIDE.die.mm, cx, dieBottom + INSIDE.dieThick.mm / 2, cz);
+  const dieTop = dieBottom + INSIDE.dieThick.mm;
+  const wires: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 12; i++) {
+      // From a row of pads along the silicon's edge, fanning out to the leads' wider row.
+      const from = new THREE.Vector3(cx + side * (INSIDE.die.mm / 2 - 0.15), dieTop, cz + ((i - 5.5) * (INSIDE.die.mm - 0.4)) / 11);
+      const to = new THREE.Vector3(cx + side * (edge - 0.1), shoulder + t / 2, cz + (i - 5.5) * CHIP.pitch.mm);
+      const wire = new THREE.BoxGeometry(from.distanceTo(to), INSIDE.wire.mm, INSIDE.wire.mm);
+      wire.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), to.clone().sub(from).normalize()));
+      wire.translate((from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2);
+      wires.push(wire);
+    }
+  }
+  return { body, dot, leads: mergeGeometries(leads), pad, die, wires: mergeGeometries(wires) };
 }
 
 /** One of KiCad's header strips, turned over: plastic on the table, the long ends down into it, the short ends up through the board. */
@@ -94,9 +114,9 @@ function header(shell: Shell, x: number) {
 }
 
 export function buildCarrier(headerShell: Shell): CarrierModel {
-  const lift: Record<CarrierPiece, number> = { board: 0, chip: 4, capacitors: 3, resistors: 3, protection: 3, powerHeader: 0, controlHeader: 0 };
+  const lift: Record<CarrierPiece, number> = { board: 0, chip: 9, capacitors: 3, resistors: 3, protection: 3, powerHeader: 0, controlHeader: 0, die: 4, wires: 6 };
   const k = kit(CARRIER_PIECES, MADE_OF, lift);
-  const { add } = k;
+  const { add, addInside } = k;
   const tin = k.own(materialFor('tin'));
   const gold = k.own(materialFor('gold'));
 
@@ -107,10 +127,13 @@ export function buildCarrier(headerShell: Shell): CarrierModel {
   const rings = [0, BOARD.rows.mm].flatMap((x) => Array.from({ length: 8 }, (_, i) => tube(BOARD.pad.mm / 2, BOARD.hole.mm / 2, BOARD_TOP, BOARD_TOP + 0.03, x, i * P)));
   add('board', mergeGeometries(rings), tin);
 
-  const { body, dot, leads } = chip();
+  const { body, dot, leads, pad, die, wires } = chip();
   add('chip', body);
   add('chip', dot, k.own(materialFor('greyBody')));
   add('chip', leads, tin);
+  addInside('die', pad, tin);
+  addInside('die', die);
+  addInside('wires', wires);
 
   for (const at of [SMALL.bigCapacitor, SMALL.capacitorTop1, SMALL.capacitorTop2, SMALL.capacitorBottom]) {
     const part = chipPart(at);

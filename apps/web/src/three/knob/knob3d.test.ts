@@ -1,7 +1,8 @@
 import { KNOB_10K } from '@bench/engine';
 import { describe, expect, it } from 'vitest';
+import { isInside } from '../core/model';
 import { LIFT, buildKnob } from './buildKnob';
-import { OUTSIDE, angleStep, carbon, flatAngle, pieces, settle, turnForDegrees, wiperAngle, wiperAlong } from './knob3d';
+import { INSIDE, OUTSIDE, angleStep, carbon, flatAngle, pieces, settle, turnForDegrees, wiperAngle, wiperAlong } from './knob3d';
 import { PIECE_IDS, PIECES } from './pieces';
 import * as THREE from 'three';
 
@@ -55,6 +56,30 @@ describe('the knob in 3D', () => {
     // Dragging across the ±180° line is a small step, not a whole turn.
     expect(angleStep(175, -175)).toBe(10);
     expect(angleStep(-175, 175)).toBe(-10);
+  });
+
+  it('keeps its track board, track, wiper and rotor inside its walls and under its cover, wherever it is turned', () => {
+    const model = buildKnob();
+    const inside = model.pickables.filter(isInside);
+    expect([...new Set(inside.map((mesh) => model.pieceOf(mesh)))].sort()).toEqual(['board', 'end1', 'end3', 'ring', 'rotor', 'track', 'wiper']);
+    // The two tinted arcs over the track show and hide themselves: they aren't marked.
+    expect(model.pickables.filter((mesh) => model.pieceOf(mesh) === 'track' && !isInside(mesh))).toHaveLength(2);
+    // The room inside: between the walls, from the floor up to the underside of the metal plate. In the model's own
+    // frame the shaft is the y axis; the model is moved so pin 1 is the origin, which the frame's place undoes.
+    const frame = model.root.children[0];
+    const halfWide = OUTSIDE.bodyWidth.mm / 2 - INSIDE.wall.mm;
+    const halfLong = OUTSIDE.axisToTop.mm - INSIDE.wall.mm;
+    const room = new THREE.Box3(
+      new THREE.Vector3(-halfWide, INSIDE.floor.mm, -halfLong).add(frame.position),
+      new THREE.Vector3(halfWide, OUTSIDE.depth.mm - OUTSIDE.plate.mm, halfLong).add(frame.position),
+    ).expandByScalar(1e-6);
+    for (const turn of [0, 0.25, 0.5, 0.75, 1]) {
+      model.setTurn(turn);
+      model.root.updateWorldMatrix(true, true);
+      // Every corner of every mesh, not each mesh's own box moved: a box round something turned is bigger than it.
+      for (const mesh of inside) expect(room.containsBox(new THREE.Box3().setFromObject(mesh, true)), `${String(model.pieceOf(mesh))} at ${String(turn)}`).toBe(true);
+    }
+    model.dispose();
   });
 
   it('has every piece, each explained, and takes apart upwards', () => {

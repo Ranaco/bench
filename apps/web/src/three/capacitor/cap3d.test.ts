@@ -2,6 +2,7 @@ import { UVR_25V } from '@bench/engine';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { CAPACITOR_VALUES } from '../../kinds/capacitor/model';
+import { isInside } from '../core/model';
 import { buildCapacitor } from './buildCapacitor';
 import { CAP_INFO, CAP_PIECES } from './pieces';
 
@@ -60,6 +61,71 @@ describe('the capacitor in 3D', () => {
     expect(anode?.visible).toBe(true);
     expect(anode?.scale.x).toBeGreaterThan(UVR_25V[1000].diameterMm); // pulled out past the roll
     model.dispose();
+  });
+
+  it('unrolls whichever way round its roll it’s asked to, its layers’ label points with them, and back along its own x when it isn’t', () => {
+    const model = buildCapacitor(UVR_25V[1000]);
+    const end = (id: string) => {
+      const anchor = model.anchors[`${id}End`];
+      anchor.updateWorldMatrix(true, false);
+      return anchor.getWorldPosition(new THREE.Vector3());
+    };
+    const axis = () => {
+      const roll = boxOfPiece(model.root, 'roll');
+      return { x: (roll.min.x + roll.max.x) / 2, z: (roll.min.z + roll.max.z) / 2 };
+    };
+    const { x, z } = axis();
+    model.setUnroll(1);
+    const out = end('anode');
+    // By itself: out along +x, the shortest layer (the cathode's foil) in front of the others, towards +z.
+    expect(out.x - x).toBeGreaterThan(2 * UVR_25V[1000].diameterMm);
+    expect(end('cathode').z).toBeGreaterThan(end('paper').z);
+    expect(end('paper').z).toBeGreaterThan(out.z);
+    // A quarter of the way round: out along −z, at the same height, as far from the roll's axis; the short one in
+    // front is now towards +x.
+    model.setUnroll(1, Math.PI / 2);
+    const turned = end('anode');
+    expect(turned.z - z).toBeCloseTo(-(out.x - x), 6);
+    expect(turned.x - x).toBeCloseTo(out.z - z, 6);
+    expect(turned.y).toBeCloseTo(out.y, 9);
+    expect(end('cathode').x).toBeGreaterThan(turned.x);
+    // The roll hasn't gone anywhere.
+    expect(axis().x).toBeCloseTo(x, 9);
+    expect(axis().z).toBeCloseTo(z, 9);
+    // Rolled up again with nothing said, it's as it was built: the next unrolling is along its own x.
+    model.setUnroll(0);
+    model.setUnroll(1);
+    expect(end('anode').x).toBeCloseTo(out.x, 9);
+    expect(end('anode').z).toBeCloseTo(out.z, 9);
+    model.dispose();
+  });
+
+  it('keeps the roll and its tabs inside the can, in every size, and counts nothing else as inside', () => {
+    for (const uf of CAPACITOR_VALUES) {
+      const model = buildCapacitor(UVR_25V[uf]);
+      const can = boxOfPiece(model.root, 'can');
+      const inside = model.pickables.filter(isInside);
+      expect([...new Set(inside.map((mesh) => model.pieceOf(mesh)))].sort(), String(uf)).toEqual(['minusTab', 'plusTab', 'roll']);
+      for (const mesh of inside) {
+        const box = new THREE.Box3().setFromObject(mesh);
+        expect(can.containsBox(box), `${String(uf)} µF ${String(model.pieceOf(mesh))}`).toBe(true);
+        // The can is round: every point of the piece is nearer its axis than its wall is, not just inside its box.
+        const points = mesh.geometry.getAttribute('position');
+        const axis = (can.min.x + can.max.x) / 2;
+        let reach = 0;
+        for (let n = 0; n < points.count; n++) {
+          const at = new THREE.Vector3().fromBufferAttribute(points, n).applyMatrix4(mesh.matrixWorld);
+          reach = Math.max(reach, Math.hypot(at.x - axis, at.z));
+        }
+        expect(reach, `${String(uf)} µF ${String(model.pieceOf(mesh))}`).toBeLessThan((can.max.x - can.min.x) / 2);
+      }
+      // The strips that come out of the roll when it's unrolled aren't inside: they're not drawn until then.
+      for (const piece of ['anode', 'paper', 'cathode'] as const) {
+        const strip = model.pickables.find((mesh) => model.pieceOf(mesh) === piece);
+        expect(strip && !isInside(strip) && !strip.visible, piece).toBe(true);
+      }
+      model.dispose();
+    }
   });
 
   it('has every piece, each explained', () => {

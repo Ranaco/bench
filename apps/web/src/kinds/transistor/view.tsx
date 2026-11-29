@@ -21,6 +21,7 @@ const STATE = {
 
 export const transistorView: KindView = {
   state: (reading) => (reading.transistor?.state && reading.written ? STATE[reading.transistor.state] : undefined),
+  callout: ['Into the base', 'Collector to emitter', 'Across it, collector to emitter', 'Turning into heat'],
   rows: (_part, reading) => {
     const q = reading.transistor;
     if (!q) return [];

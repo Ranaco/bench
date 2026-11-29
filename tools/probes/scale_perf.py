@@ -11,8 +11,8 @@ For each size (the board once, then a grid of copies of it) it reports, in Edge 
 
 A size of 3 is a 3 x 3 grid: nine copies. With --joined, every copy's ground is wired to the next one's, so the
 whole board is one circuit, as a real build is (separate circuits are an easier case). With --heat, everything is
-timed with the board looked at for heat (the heat map on, in 2D and 3D). It reads the project folder and never
-writes to it.
+timed with the board looked at for heat (the heat map on, in 2D and 3D); with --xray, the 3D half is timed looked
+at through x-ray. It reads the project folder and never writes to it.
 
 The part dragged is the first one in view and not under anything, and after each drag it says how far the part
 went: a drag that moved nothing measured nothing, and says so. (The chips' programs run only on the board by
@@ -34,6 +34,7 @@ SHOTS = pathlib.Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sy
 SIZES = [int(a) for a in sys.argv[3:] if a.isdigit()] or [1, 3, 5]
 JOINED = "--joined" in sys.argv
 HEAT = "--heat" in sys.argv
+XRAY = "--xray" in sys.argv
 if SHOTS:
     SHOTS.mkdir(parents=True, exist_ok=True)
 
@@ -200,12 +201,20 @@ with sync_playwright() as pw:
         state = page.evaluate("() => ({ tilted: !!document.querySelector('.board.tilted'), note: document.querySelector('.view-note')?.textContent ?? null, wires: document.querySelector('canvas.board-3d')?.dataset.wires ?? null })")
         print(f"    switching to 3D took {time.perf_counter() - t0 - 1.5:.1f} s ({json.dumps(state)})")
         if state["tilted"]:
+            if XRAY:
+                print("    looked at through x-ray")
+                timed(page, "switching x-ray on", lambda: (page.keyboard.press("x"), page.wait_for_timeout(900)))
+                on = page.evaluate("() => document.querySelector('[role=radio][aria-keyshortcuts=X]')?.getAttribute('aria-checked')")
+                calls = page.evaluate("() => document.querySelector('canvas.board-3d')?.dataset.calls")
+                print(f"      (x-ray on: {on}, draw calls {calls})")
             if SHOTS:
                 page.screenshot(path=str(SHOTS / f"scale-{n}-3d.png"))
             timed(page, "left alone, the circuit running", lambda: page.wait_for_timeout(2500))
             timed(page, "the pointer moving over the board", lambda: wiggle(page, box))
 
             # The drag before the view is turned: a part's middle on screen is where it is on the table only from here.
+            # And once the hint has gone: it lies over the corner of the table, and a press on it takes hold of nothing.
+            page.wait_for_selector(".view-note", state="detached", timeout=60000)
             first = page.evaluate(PICK_MODEL)
             if first:
                 timed(page, f"dragging {first['id']} across the table", lambda: drag(first))

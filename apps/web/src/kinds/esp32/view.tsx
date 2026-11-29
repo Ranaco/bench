@@ -62,6 +62,7 @@ export const esp32View: KindView = {
       }}
     />
   ),
+  callout: ['5V pin', '3V3 to GND', 'Out of its 3.3 V supply', 'Chip'],
   rows: (_part, reading) => {
     const chip = reading.chip;
     if (!chip) return [];

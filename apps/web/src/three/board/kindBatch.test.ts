@@ -241,6 +241,40 @@ describe('the resting parts of one kind', () => {
     lit.dispose();
   });
 
+  it('draw what’s inside a part only while the board is looked through, and never as something that casts a shadow', () => {
+    const layer = new THREE.Group();
+    const part = toy(0);
+    // The ball is inside the box, as far as the batch is told.
+    part.ball.userData.inside = true;
+    const pieces = piecesOf(part.root) ?? [];
+    const batch = new KindBatch(layer, pieces);
+    const place = batch.take();
+    expect(batch.show(place, pieces)).toBe(true);
+    const [box, ball] = copiesIn(layer);
+    expect(box.visible).toBe(true);
+    expect(ball.visible).toBe(false);
+    expect(placeOf(ball, place).determinant()).toBe(0);
+    expect([box.castShadow, ball.castShadow, ball.receiveShadow]).toEqual([true, false, false]);
+    // A look that isn't a look through (heat) leaves it undrawn; looked through, it's drawn where its model has it.
+    const look = { oneSided: new THREE.MeshBasicMaterial(), twoSided: new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }) };
+    batch.setLook(look);
+    batch.show(place, pieces);
+    expect(ball.visible).toBe(false);
+    batch.setLook(look, true);
+    batch.show(place, pieces);
+    expect(ball.visible).toBe(true);
+    expect(placeOf(ball, place).equals(part.ball.matrixWorld)).toBe(true);
+    expect(ball.material).toBe(look.oneSided);
+    // And back as it was.
+    batch.setLook(undefined);
+    batch.show(place, pieces);
+    expect(ball.visible).toBe(false);
+    expect(box.visible).toBe(true);
+    batch.dispose();
+    look.oneSided.dispose();
+    look.twoSided.dispose();
+  });
+
   it('follow a piece that has moved, when shown again', () => {
     const layer = new THREE.Group();
     const a = toy(0);

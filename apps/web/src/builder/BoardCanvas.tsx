@@ -37,6 +37,7 @@ import {
   type Rotation,
   type WireDoc,
 } from './board';
+import { doublePresses } from './doublePress';
 import { boardMayTake } from './keys';
 import { MM_PER_UNIT } from '../three/board/scale';
 import { CATALOG, GRID, pinAt, snap } from './catalog';
@@ -104,6 +105,20 @@ export interface Shown {
   readonly pads: readonly string[] | 'all';
   /** A wire being drawn in 3D: from this pin to that one, or to where the pointer is on the table. */
   readonly draft: { readonly from: PinRef; readonly to: PinRef | undefined; readonly at: Point } | undefined;
+  /**
+   * With the board looked through (x-ray): the piece of a part's model the pointer is on, and where the pointer was
+   * when it came onto it (pixels from the canvas's corner). Its card goes beside the pointer.
+   */
+  readonly pointed: { readonly part: string; readonly piece: string; readonly at: Point } | undefined;
+}
+
+/**
+ * What's under the pointer in 3D while a part is in focus: that part's model, or nothing. Not its pins, which aren't
+ * for wiring from then, and not a wire or the raise handle.
+ */
+function onlyFocused(under: Picked | undefined, focus: string): Picked | undefined {
+  if (under?.part !== focus || under.wire !== undefined || under.handle !== undefined) return undefined;
+  return { ...under, pin: undefined };
 }
 
 /** What a right-click landed on. */
@@ -156,6 +171,17 @@ interface BoardCanvasProps {
   readonly trace?: boolean;
   /** Looked at for heat, every part and wire is in the colour for the power it's turning into heat (heat/HeatLayer.tsx). */
   readonly lens?: Lens;
+  /** A part pressed twice in a row, quickly: it wants looking at close up (Focus). `at` is where on the page. */
+  readonly onFocus?: (id: string, at: Point) => void;
+  /**
+   * The part in focus (docs/3d.md §12), if one is. While it is, nothing else on the board answers: no other part,
+   * wire or pin can be pointed at, picked, moved or wired, and the part itself stays where it is. Its own working
+   * pieces still work (a knob turns, a button presses), a press on the rest of it picks the piece under the pointer,
+   * and a press anywhere else moves the view.
+   */
+  readonly focus?: string;
+  /** Told the piece of the focused part that was pressed. */
+  readonly onPiece?: (piece: string | undefined) => void;
   /** Cards and hints that float over the canvas. */
   readonly children?: ReactNode;
 }
@@ -175,6 +201,8 @@ type Gesture =
       readonly collapse: boolean;
       /** Pressed on a slide switch's lever: a click (no drag) flips it. */
       readonly flip: boolean;
+      /** The second press of a double press: let go without a drag, the part is looked at close up (Focus). */
+      readonly again: boolean;
       /** How high above the board it was taken hold of (by its 3D model): it's dragged along that level, so it stays under the pointer. */
       readonly height: number;
     }
@@ -414,6 +442,10 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const camera = useCamera(canvas, opening, tilt === undefined);
   // Tilted, the board is drawn again whenever the 3D camera moves, as it is when the 2D view does.
   const pose = useSyncExternalStore(tilt?.subscribe ?? NO_TILT, () => tilt?.getPose());
+  // In 3D a wire's bend handles are drawn from where the 3D layer has laid it: drawn again whenever that changes.
+  // Only while one wire is selected, which is when there are handles: wires are laid again on every frame of a drag.
+  const handled = tilt !== undefined && selection.wires.length === 1 && selection.parts.length === 0;
+  useSyncExternalStore(handled ? tilt.subscribeRoutes : NO_TILT, () => (handled ? tilt.getRoutesSeen() : 0));
   const [gesture, setGesture] = useState<Gesture | undefined>(undefined);
   const [, drawAgain] = useState(0);
   const [hoverPin, setHoverPin] = useState<PinRef | undefined>(undefined);
@@ -421,6 +453,18 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const [hoverModel, setHoverModel] = useState<Picked | undefined>(undefined);
   /** Where the pointer was when it came over a pin's point in 3D, in pixels from the canvas's corner: its name goes there. */
   const [padAt, setPadAt] = useState<Point>({ x: 0, y: 0 });
+  /**
+   * With the board looked through (x-ray): where the pointer was when it came onto the piece of a model it's on, in
+   * pixels from the canvas's corner. Undefined until the pointer has moved since the board was last looked through:
+   * what was under it before that was found without looking inside anything, and isn't shown as if it had been.
+   */
+  const [pointedAt, setPointedAt] = useState<Point | undefined>(undefined);
+  const pointedHow = `${props.lens ?? ''} ${props.focus ?? ''}`;
+  const [pointedUnder, setPointedUnder] = useState(pointedHow);
+  if (pointedUnder !== pointedHow) {
+    setPointedUnder(pointedHow);
+    setPointedAt(undefined);
+  }
   const [spaceHeld, setSpaceHeld] = useState(false);
   const hovering = useRef(false);
   /** The element the 3D pointer was last shown on, and as what (see `pointAs`). */
@@ -443,6 +487,9 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const rightPress = useRef<{ x: number; y: number; moved: boolean } | undefined>(undefined);
   /** Push buttons held down, by the pointer holding each: two fingers can hold two buttons. */
   const holding = useRef(new Map<number, string>());
+  /** Says of each press on a part whether it's the second of a double press (doublePress.ts); and the same for a wire's bends. */
+  const [pressedTwice] = useState(doublePresses);
+  const [bendPressedTwice] = useState(doublePresses);
   /** Every finger on the board and where it is now, so a second finger can pinch with the first. */
   const fingers = useRef(new Map<number, Point>());
   /** A finger put down on empty board: if it lifts without moving, it was a tap, which clears the selection. */
@@ -546,6 +593,8 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     toBoard: (clientX, clientY) => {
       const rect = canvas.current?.getBoundingClientRect();
       if (!rect || clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return undefined;
+      // With a part in focus nothing is put on the board: a part carried over it has nowhere to land.
+      if (props.focus !== undefined) return undefined;
       return toDrawing({ clientX, clientY });
     },
     centre: () => fromCanvas({ x: camera.size.width / 2, y: camera.size.height / 2 }),
@@ -782,7 +831,9 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       event.preventDefault();
       const at = toDrawing(event);
       const bends = (tilt ? bentWire.bends3d : bentWire.bends) ?? bentRoute.slice(1, -1);
-      if (bending.kind === 'corner' && event.detail >= 2) {
+      // A pointer press carries no count of clicks (a mouse click does): the second press of two is worked out here.
+      const twice = bendPressedTwice({ at: event.timeStamp, x: event.clientX, y: event.clientY, on: bend ?? '' });
+      if (bending.kind === 'corner' && twice) {
         props.onBend(
           bentWire.id,
           bends.filter((_, i) => i !== bending.index),
@@ -833,6 +884,30 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       event.currentTarget.setPointerCapture(event.pointerId);
       setGesture({ type: 'camera', mode, pointer: event.pointerId, last: { x: event.clientX, y: event.clientY }, grabbed: toDrawing(event), moved: false });
     };
+
+    // A part is in focus: only it answers. Its own working piece is turned or held as ever (further down); a press
+    // on the rest of it picks the piece under the pointer; anywhere else, the press moves the view. No menu.
+    if (props.focus !== undefined) {
+      if (event.button === 1 || event.button === 2 || (event.button === 0 && spaceHeld)) {
+        rightPress.current = undefined;
+        if (tilt) cameraDrag('slide');
+        else camera.beginPan(event);
+        return;
+      }
+      if (event.button !== 0) return;
+      const model = picked?.part === props.focus && picked.pin === undefined && picked.handle === undefined ? picked : undefined;
+      const symbol = !tilt && element?.closest('[data-part]')?.getAttribute('data-part') === props.focus;
+      const works = model ? model.actuator : symbol && element?.closest('[data-actuator]')?.getAttribute('data-actuator') === props.focus;
+      if (!works) {
+        event.preventDefault();
+        if (model) props.onPiece?.(model.inside ?? model.piece);
+        else if (!symbol) {
+          if (tilt) cameraDrag('orbit');
+          else camera.beginPan(event);
+        }
+        return;
+      }
+    }
 
     // Panning: the middle button, the right button (a click there opens the menu instead), or Space+drag.
     if (event.button === 1 || event.button === 2 || (event.button === 0 && spaceHeld)) {
@@ -936,6 +1011,10 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
         props.onSelect(toggle(selection, 'part', partId));
         return;
       }
+      // The second press of a double press: if it's let go where it is, the part is looked at close up. Dragged, it
+      // moves the part like any other press (a click to pick a part and a quick drag to move it are two presses
+      // too). Not a switch's lever, which two presses flip twice.
+      const again = actuator !== partId && pressedTwice({ at: event.timeStamp, x: event.clientX, y: event.clientY, on: partId });
       const inSelection = includes(selection, 'part', partId);
       if (!inSelection) props.onSelect(only('part', partId));
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -952,6 +1031,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
         moved: false,
         collapse: inSelection && size(selection) > 1,
         flip: actuator === partId,
+        again,
         height,
       });
       return;
@@ -1092,13 +1172,22 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     }
     // In 3D, with nothing held: what's under the pointer, so it can show what a press would take hold of.
     if (tilt && !gesture && event.pointerType !== 'touch') {
-      const picked = tilt.pick(event.clientX, event.clientY);
+      const under = tilt.pick(event.clientX, event.clientY);
+      // With a part in focus, nothing else is under the pointer as far as the board goes; and the part's own pins
+      // aren't for wiring from.
+      const picked = props.focus === undefined ? under : onlyFocused(under, props.focus);
       pointAs(event.target, hoverWorkOf(picked));
-      const same = (['part', 'actuator', 'wire', 'handle', 'pin'] as const).every((key) => picked?.[key] === hoverModel?.[key]);
+      // Looked through, or on the part in focus, which piece of the model it's on counts too: that piece's card goes
+      // beside the pointer. So does whether it has been looked for since the board was last looked at that way.
+      const through = props.lens === 'xray' || props.focus !== undefined;
+      const known = !through || !picked || pointedAt !== undefined;
+      const same = known && (['part', 'actuator', 'wire', 'handle', 'pin', ...(through ? (['piece', 'inside'] as const) : [])] as const).every((key) => picked?.[key] === hoverModel?.[key]);
       if (!same) {
         setHoverModel(picked);
         const rect = canvas.current?.getBoundingClientRect();
-        if (picked?.pin !== undefined) setPadAt({ x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) });
+        const at = { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
+        if (picked?.pin !== undefined) setPadAt(at);
+        if (through && picked) setPointedAt(at);
       }
     }
     camera.onPointerMove(event);
@@ -1118,12 +1207,13 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     const tap = emptyTap.current;
     if (tap?.pointer === event.pointerId) {
       emptyTap.current = undefined;
-      if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= DRAG_SLOP) props.onSelect(NOTHING);
+      if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= DRAG_SLOP && props.focus === undefined) props.onSelect(NOTHING);
     }
     if (release(event.pointerId)) return;
     if (gesture?.type === 'camera' && gesture.pointer === event.pointerId) {
-      // A click on empty table (not a drag, and not the right button's menu) clears the selection.
-      if (!gesture.moved && gesture.mode === 'orbit') props.onSelect(NOTHING);
+      // A click on empty table (not a drag, and not the right button's menu) clears the selection. Not with a part
+      // in focus: it stays the one that's picked.
+      if (!gesture.moved && gesture.mode === 'orbit' && props.focus === undefined) props.onSelect(NOTHING);
       if (gesture.moved && rightPress.current) rightPress.current = { ...rightPress.current, moved: true };
       setGesture(undefined);
       return;
@@ -1134,7 +1224,10 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     }
     if (gesture?.type === 'move' && gesture.pointer === event.pointerId) {
       if (gesture.moved && (gesture.delta.x !== 0 || gesture.delta.y !== 0)) props.onMove(gesture.ids, gesture.delta.x, gesture.delta.y);
-      else if (!gesture.moved && gesture.flip) props.onFlip(gesture.pressed);
+      else if (!gesture.moved && gesture.again && props.onFocus) {
+        if (!(includes(selection, 'part', gesture.pressed) && size(selection) === 1)) props.onSelect(only('part', gesture.pressed));
+        props.onFocus(gesture.pressed, { x: event.clientX, y: event.clientY });
+      } else if (!gesture.moved && gesture.flip) props.onFlip(gesture.pressed);
       else if (!gesture.moved && gesture.collapse) props.onSelect(only('part', gesture.pressed));
       setGesture(undefined);
       return;
@@ -1194,6 +1287,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     const press = rightPress.current;
     rightPress.current = undefined;
     if (press?.moved) return; // that was a pan
+    if (props.focus !== undefined) return; // nothing on the board is changed while a part is in focus
     if (gesture?.type === 'wire') {
       setGesture(undefined);
       return;
@@ -1250,7 +1344,8 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   })();
   // In 3D, the one part selected gets a ring to turn it by (not while it's being dragged).
   const ringFor = (() => {
-    if (!tilt || selection.parts.length !== 1 || selection.wires.length > 0 || (gesture?.type === 'move' && gesture.moved)) return undefined;
+    // Not while a part is in focus: it stays where it is, as it's turned.
+    if (!tilt || props.focus !== undefined || selection.parts.length !== 1 || selection.wires.length > 0 || (gesture?.type === 'move' && gesture.moved)) return undefined;
     const part = parts.get(selection.parts[0]);
     return part && part.kind !== 'junction' ? part : undefined;
   })();
@@ -1271,6 +1366,15 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     }
     return hoverModel?.pin !== undefined ? { pin: { part: hoverModel.part, pin: hoverModel.pin }, at: padAt } : undefined;
   })();
+  // In 3D with the board looked through, the piece of a model the pointer is on: one inside the part, where it's on
+  // one, or else the piece of its outside. Not a pin's point, a wire or the raise handle, which say what they are;
+  // and not while something is held or dragged (a part, a wire, the view), when nothing is being pointed at.
+  const pointedPiece = (() => {
+    if (!tilt || (props.lens !== 'xray' && props.focus === undefined) || !hoverModel || !pointedAt || wiring || gesture) return undefined;
+    if (hoverModel.pin !== undefined || hoverModel.wire !== undefined || hoverModel.handle !== undefined) return undefined;
+    const piece = hoverModel.inside ?? hoverModel.piece;
+    return piece === undefined ? undefined : { part: hoverModel.part, piece, at: pointedAt };
+  })();
   const padPart = padNamed && parts.get(padNamed.pin.part);
   const classes = [
     'board',
@@ -1279,6 +1383,8 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     // In 3D the wires are 3D: the flat ones go, or, traced, show faintly under them.
     tilt && (trace ? 'traced-3d' : 'wires-3d'),
     props.lens === 'heat' && 'heat-on',
+    props.lens === 'xray' && 'xray-on',
+    props.focus !== undefined && 'focusing',
     spaceHeld && 'space',
     gesture?.type === 'move' && gesture.moved && 'moving',
     spinning && 'spinning',
@@ -1368,7 +1474,9 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
               sim={sim}
               drawn={drawnAs(part.id)}
               selected={selection.parts.includes(part.id)}
+              focused={props.focus === part.id}
               onSelect={(additive) => {
+                if (props.focus !== undefined) return;
                 props.onSelect(additive ? toggle(selection, 'part', part.id) : only('part', part.id));
               }}
             />
@@ -1436,8 +1544,10 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
         lifter: spinning ? undefined : ringFor?.id,
         trace,
         // A part's pins show where wires join it while it's pointed at or selected; every part's, while a wire's drawn.
-        pads: wiring ? 'all' : [...selection.parts, ...(hoverModel && hoverModel.wire === undefined ? [hoverModel.part] : [])],
+        // None while a part is in focus: nothing is wired then.
+        pads: props.focus !== undefined ? [] : wiring ? 'all' : [...selection.parts, ...(hoverModel && hoverModel.wire === undefined ? [hoverModel.part] : [])],
         draft: wiring && 'pin' in wiring.from ? { from: wiring.from.pin, to: wiring.target && 'pin' in wiring.target ? wiring.target.pin : undefined, at: wiring.at } : undefined,
+        pointed: pointedPiece,
       })}
 
       {padNamed && padPart && <PadTip sim={sim} part={padPart} pin={padNamed.pin.pin} at={padNamed.at} />}
@@ -1554,6 +1664,8 @@ function PartView(props: {
   /** In 3D, whether its symbol is drawn: not when its model stands for it, faintly when the 2D drawing is traced. */
   readonly drawn: Drawn;
   readonly selected: boolean;
+  /** Whether it's the part in focus: the one part that still answers while one is. */
+  readonly focused: boolean;
   /** Enter selects just this part; Shift+Enter adds it to (or takes it from) the selection. */
   readonly onSelect: (additive: boolean) => void;
 }) {
@@ -1575,7 +1687,7 @@ function PartView(props: {
 
   return (
     <g
-      className={`part ${part.kind} ${status}${selected ? ' selected' : ''}${props.drawn === 'plain' ? '' : ` ${props.drawn}`}`}
+      className={`part ${part.kind} ${status}${selected ? ' selected' : ''}${props.focused ? ' in-focus' : ''}${props.drawn === 'plain' ? '' : ` ${props.drawn}`}`}
       data-part={part.id}
       role="button"
       tabIndex={0}

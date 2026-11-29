@@ -18,6 +18,7 @@ It reads the project folder (board.json, programs/) and never writes to it: the 
 storage. With --shots, it saves a screenshot at each step, to look at: text alone can't show 3D.
 """
 import json
+import re
 import pathlib
 import sys
 
@@ -67,6 +68,26 @@ STATE = """() => ({
 failures = []
 
 
+def reading(text):
+    """A reading as a number and the words after it: "13,072 rpm" is (13072.0, "rpm"). None if it isn't a number."""
+    match = re.match(r"^\s*([-\u2212+]?[0-9][0-9,]*(?:\.[0-9]+)?)\s*(.*)$", text)
+    return (float(match.group(1).replace(",", "").replace("\u2212", "-")), match.group(2)) if match else None
+
+
+def says(row, rows):
+    """Whether the Inspector's rows say what a callout's row says. The callout reads four times a second and the
+    Inspector as the circuit runs, so a reading that's moving (a motor's speed) may be a moment older in one: the same
+    words, and a number within a hundredth of the other's, is the same reading."""
+    if row in rows:
+        return True
+    mine = reading(row[1])
+    for name, value in rows:
+        theirs = reading(value)
+        if name == row[0] and mine and theirs and mine[1] == theirs[1] and abs(mine[0] - theirs[0]) <= 0.01 * max(abs(mine[0]), abs(theirs[0])):
+            return True
+    return False
+
+
 def check(what, ok, detail=""):
     print(("ok    " if ok else "FAIL  ") + what + (f"  ({detail})" if detail else ""))
     if not ok:
@@ -77,6 +98,24 @@ def shot(page, name):
     if SHOTS:
         page.screenshot(path=str(SHOTS / f"{name}.png"))
 
+
+# A selected part's callout: its rows, where its panel and the end of its leader are, whether it's inside the board's
+# view, and whether what's under the middle of the panel is the board (the callout takes no presses).
+CALLOUT = """() => {
+  const panel = document.querySelector('.callout-panel');
+  const ring = document.querySelector('.callout-leader circle');
+  const view = document.querySelector('.canvas')?.getBoundingClientRect();
+  if (!panel || !ring || !view) return null;
+  const r = panel.getBoundingClientRect();
+  const under = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+  return {
+    rows: [...panel.querySelectorAll('dl div')].map((d) => [d.querySelector('dt')?.textContent ?? '', d.querySelector('dd')?.textContent ?? '']),
+    panel: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)],
+    ring: [Math.round(Number(ring.getAttribute('cx'))), Math.round(Number(ring.getAttribute('cy')))],
+    inside: r.x >= view.x && r.y >= view.y && r.right <= view.right && r.bottom <= view.bottom,
+    through: under !== null && !under.closest('.callout'),
+  };
+}"""
 
 with sync_playwright() as pw:
     browser = pw.firefox.launch(headless=True) if FIREFOX else pw.chromium.launch(channel="msedge", headless=True)
@@ -303,6 +342,46 @@ with sync_playwright() as pw:
             if handle:
                 break
         check("a selected model has a handle above it to raise it", handle is not None, f"selected {page.evaluate(STATE)['selected']}, handle at {handle}")
+        # Its callout: beside it, saying what the Inspector says, and only to look at (a press goes through it).
+        page.wait_for_timeout(600)
+        callout = page.evaluate(CALLOUT)
+        said = page.evaluate("() => [...document.querySelectorAll('.inspector .readings div')].map((d) => [d.querySelector('dt')?.textContent ?? '', d.querySelector('dd')?.textContent ?? ''])")
+        check(
+            "a selected model has a callout beside it, saying what the Inspector says",
+            callout is not None and len(callout["rows"]) > 0 and all(says(row, said) for row in callout["rows"]),
+            json.dumps({"callout": callout["rows"] if callout else None, "inspector": said}),
+        )
+        if callout:
+            check("…inside the view, and a press on it goes through to the board", callout["inside"] and callout["through"], json.dumps({k: callout[k] for k in ("inside", "through", "panel")}))
+            page.mouse.move(canvas["x"] + canvas["width"] / 2, canvas["y"] + canvas["height"] / 2)
+            page.mouse.wheel(0, -240)
+            page.wait_for_timeout(500)
+            closer = page.evaluate(CALLOUT)
+            check("…and it follows the part as the view moves", closer is not None and closer["ring"] != callout["ring"], json.dumps([callout["ring"], closer["ring"] if closer else None]))
+            page.mouse.wheel(0, 240)
+            page.wait_for_timeout(500)
+            # The view dragged along (the right button) until the part is out of it: its callout goes with it, and comes
+            # back when the view is dragged back to exactly where it was.
+            # From near one side of the view to near the other, away from the part: both ends of the drag are on the board.
+            grab = (0, canvas["y"] + canvas["height"] - 110)
+            sides = (canvas["x"] + canvas["width"] * 0.88, canvas["x"] + canvas["width"] * 0.12)
+            out_from, out_to = sides if callout["ring"][0] < canvas["width"] / 2 else sides[::-1]
+
+            def pan(from_x, to_x):
+                page.mouse.move(from_x, grab[1])
+                page.mouse.down(button="right")
+                for i in range(1, 21):
+                    page.mouse.move(from_x + (to_x - from_x) * i / 20, grab[1])
+                    page.wait_for_timeout(16)
+                page.mouse.up(button="right")
+                page.wait_for_timeout(400)
+
+            pan(out_from, out_to)
+            gone = page.evaluate(CALLOUT)
+            check("…and goes when the part is out of the view, not to the view's edge", gone is None, json.dumps(gone["ring"] if gone else None))
+            pan(out_to, out_from)
+            back = page.evaluate(CALLOUT)
+            check("…and comes back with it, where it was", back is not None and abs(back["ring"][0] - callout["ring"][0]) <= 2 and abs(back["ring"][1] - callout["ring"][1]) <= 2, json.dumps([callout["ring"], back["ring"] if back else None]))
         if handle:
             page.mouse.move(*handle)
             page.mouse.down()
@@ -318,6 +397,9 @@ with sync_playwright() as pw:
             check("dragging the handle up raises the part, showing how high", up > 0 and label is not None and "mm above the table" in label, f"{up} mm, label {label}")
             inspector = inspector_text(page)
             check("…and the Inspector says so", f"Raised {up} mm" in inspector, inspector[:160])
+            lifted = page.evaluate(CALLOUT)
+            rested = callout["ring"][1] if callout else None
+            check("…and its callout points at it up there", lifted is not None and rested is not None and lifted["ring"][1] < rested - 4, json.dumps([rested, lifted["ring"] if lifted else None]))
             page.keyboard.press("PageDown")
             page.wait_for_timeout(400)
             check("PgDn lowers it a step", part_now(motor).get("raised", 0) == max(up - 5, 0), f"{up} → {part_now(motor).get('raised', 0)}")
@@ -371,11 +453,21 @@ with sync_playwright() as pw:
             check("dragging the middle of a run bends the wire there (in 3D only: its 2D drawing keeps its own route), and the bend is saved", bool(bent) and "bends" not in wire_now(picked_wire) and page.evaluate(STATE)["wires3d"] == len(BOARD["wires"]), json.dumps(bent))
             shot(page, "9c-wire-bent")
             corner = page.locator(f'.bend-corner[data-bend^="{picked_wire}|"]').first.bounding_box()
+            if corner and len(bent or []) > 1:
+                # A double press on a bend takes that bend out, and leaves the others.
+                cx, cy = corner["x"] + corner["width"] / 2, corner["y"] + corner["height"] / 2
+                page.mouse.click(cx, cy)
+                page.wait_for_timeout(120)
+                page.mouse.click(cx, cy)
+                page.wait_for_timeout(500)
+                fewer = wire_now(picked_wire).get("bends3d") or []
+                check("a double press on a bend takes that bend out", len(fewer) == len(bent) - 1, f"{len(bent)} bends, then {len(fewer)}")
+                corner = page.locator(f'.bend-corner[data-bend^="{picked_wire}|"]').first.bounding_box()
             if corner:
                 page.mouse.click(corner["x"] + corner["width"] / 2, corner["y"] + corner["height"] / 2, button="right")
                 page.wait_for_timeout(250)
                 tidy = page.locator('[role=menu] [role=menuitem]', has_text="Tidy route")
-                check("right-clicking a bent wire offers to tidy its route", tidy.count() == 1)
+                check("right-clicking a bent wire offers to tidy its route", tidy.count() == 1, ", ".join(page.locator('[role=menu] [role=menuitem]').all_inner_texts()) if tidy.count() != 1 else "")
                 if tidy.count() == 1:
                     tidy.click()
                     page.wait_for_timeout(500)

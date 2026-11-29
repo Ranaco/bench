@@ -12,6 +12,11 @@ export interface Picked {
   readonly part: string;
   readonly actuator: boolean;
   readonly piece?: string;
+  /**
+   * With the board looked through (x-ray): the piece inside the part that the pointer is on, where it's on one. The
+   * outside round it is no longer in the way of pointing at it (three/board/through.ts).
+   */
+  readonly inside?: string;
   /** How high above the board the pointer meets the model, drawing units: a drag holds it at that height. */
   readonly height: number;
   /** The handle above a selected model that raises and lowers it, rather than the model itself. */
@@ -20,6 +25,16 @@ export interface Picked {
   readonly wire?: string;
   /** One of the part's pins, where a wire joins it in 3D, rather than its body: a wire starts or ends there. */
   readonly pin?: string;
+}
+
+/**
+ * The box round a part's model as it stands on the table, in drawing units: `x` and `y` along the board, `up` above
+ * it. Round all of it that's drawn: its pieces where they've risen to, if it's taken apart.
+ */
+export interface ModelBox {
+  readonly x: readonly [number, number];
+  readonly y: readonly [number, number];
+  readonly up: readonly [number, number];
 }
 
 /** Radians the view turns for a drag right across it. */
@@ -65,6 +80,81 @@ export class TableCamera {
     return this.router?.(wire);
   }
 
+  private tops: ((part: string) => number | undefined) | undefined;
+  private readonly topListeners = new Set<() => void>();
+  private topsSeen = 0;
+
+  /**
+   * How high a part's model stands above the table when it's resting on it, drawing units, once the 3D parts are
+   * there to say. It changes only when the model does (it has loaded, or another has taken its place).
+   */
+  topOf(part: string): number | undefined {
+    return this.tops?.(part);
+  }
+
+  /** The closest it goes, screen pixels to a drawing unit: the board's own limit, unless it's let closer. */
+  private closest = ZOOM.max;
+  /**
+   * Lets the camera closer than the board's own limit (for a part in focus: a small one is small even at that), or
+   * (undefined) holds it to the limit again. A camera that's closer than the limit when it's held to it again stays
+   * where it is until it's next moved.
+   */
+  setClosest(zoom: number | undefined): void {
+    this.closest = Math.max(ZOOM.max, zoom ?? ZOOM.max);
+  }
+
+  private boxes: ((part: string) => ModelBox | undefined) | undefined;
+  /** The box round a part's model as it stands now; undefined if it has none standing. */
+  boxOf(part: string): ModelBox | undefined {
+    return this.boxes?.(part);
+  }
+
+  /** The 3D parts' layer says where the models stand from now on; the function returned stops it. */
+  offerBoxes(boxes: (part: string) => ModelBox | undefined): () => void {
+    this.boxes = boxes;
+    return () => {
+      if (this.boxes === boxes) this.boxes = undefined;
+    };
+  }
+
+  /** The 3D parts' layer says how tall the models stand from now on; the function returned stops it. */
+  offerTops(tops: (part: string) => number | undefined): () => void {
+    this.tops = tops;
+    return () => {
+      if (this.tops === tops) this.tops = undefined;
+    };
+  }
+
+  /** For whoever draws from the models' heights (a part's callout): told when a model has come, gone or changed. */
+  readonly subscribeTops = (listener: () => void) => {
+    this.topListeners.add(listener);
+    return () => {
+      this.topListeners.delete(listener);
+    };
+  };
+  readonly getTopsSeen = () => this.topsSeen;
+  /** The 3D parts' layer says a model has come, gone or changed. */
+  topsMoved(): void {
+    this.topsSeen++;
+    for (const listener of this.topListeners) listener();
+  }
+
+  private readonly routeListeners = new Set<() => void>();
+  private routesSeen = 0;
+  /** For whoever draws from the wires' routes: told when they've changed, so as to draw from the new ones. */
+  readonly subscribeRoutes = (listener: () => void) => {
+    this.routeListeners.add(listener);
+    return () => {
+      this.routeListeners.delete(listener);
+    };
+  };
+  readonly getRoutesSeen = () => this.routesSeen;
+  /** The 3D parts' layer says its wires lie somewhere else than they did. */
+  routesMoved(): void {
+    this.routesSeen++;
+    for (const listener of this.routeListeners) listener();
+  }
+
   /** The 3D parts' layer says where wires run from now on; the function returned stops it. */
   offerRoutes(router: (wire: string) => readonly Point[] | undefined): () => void {
     this.router = router;
@@ -92,7 +182,7 @@ export class TableCamera {
     return {
       cx: pose.cx,
       cy: pose.cy,
-      distance: clamp(pose.distance, atZoom(ZOOM.max), atZoom(ZOOM.min)),
+      distance: clamp(pose.distance, atZoom(this.closest), atZoom(ZOOM.min)),
       polar: clamp(pose.polar, 0, MAX_POLAR),
       azimuth: pose.azimuth,
     };
@@ -162,6 +252,18 @@ export class TableCamera {
   /** The board point under a point of the view, in pixels from its corner: on the board, or on a level above it. */
   boardAt(point: Point, height = 0): Point {
     return apply(inverse(boardToScreen(this.pose, this.size, height)), point);
+  }
+
+  /**
+   * Where a board point is in the view, in pixels from its corner: a point on the board, or `height` above it.
+   * Undefined for a point behind the camera, which is nowhere in the view (the sums would put it somewhere in it,
+   * mirrored).
+   */
+  screenAt(point: Point, height = 0): Point | undefined {
+    const map = boardToScreen(this.pose, this.size, height);
+    // How far in front of the camera it is: the bottom row of the map.
+    const ahead = map[6] * point.x + map[7] * point.y + map[8];
+    return ahead > 1e-9 ? apply(map, point) : undefined;
   }
 
   /**

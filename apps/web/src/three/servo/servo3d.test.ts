@@ -7,10 +7,11 @@ import { describe, expect, it } from 'vitest';
 import { servo } from '../../kinds/servo/model';
 import type { PartReading } from '../../sim';
 import { KIND3D } from '../board/registry';
-import { boxOf } from '../core/model';
+import { centresApart, tipRadius } from '../core/gears';
+import { boxOf, isInside, outsideBox } from '../core/model';
 import { buildServo, type Servo3d } from './buildServo';
 import { SERVO_INFO, SERVO_PIECES } from './pieces';
-import { SG90, SHAPE } from './sg90';
+import { INSIDE, SERVO_TEETH, SG90, SHAPE } from './sg90';
 
 const boxOfPiece = (model: Servo3d, name: string) => {
   const piece = model.root.getObjectByName(name);
@@ -119,6 +120,79 @@ describe('the SG90 in 3D', () => {
     expect(stood.z).toBeCloseTo(shaft.z, 4);
     expect(model.axis[0]).toBeCloseTo(shaft.x, 4);
     expect(model.axis[1]).toBeCloseTo(shaft.z, 4);
+    model.dispose();
+  });
+
+  it('has its motor, gears, sensor and board inside the case, wherever the arm points, and is no bigger for them', () => {
+    const model = buildServo();
+    const outside = outsideBox(model.root);
+    const half = SG90.long.mm / 2;
+    const shaftX = half - SHAPE.shaftFromEnd.mm;
+    for (const degrees of [0, 37, 90, 151, 180]) {
+      model.setAngle(degrees);
+      model.root.updateWorldMatrix(true, true);
+      for (const piece of ['gears', 'motor', 'pot', 'board']) {
+        for (const mesh of model.pickables.filter((one) => model.pieceOf(one) === piece)) {
+          expect(isInside(mesh), piece).toBe(true);
+          const at = mesh.geometry.getAttribute('position');
+          const corner = new THREE.Vector3();
+          for (let c = 0; c < at.count; c++) {
+            // In the builder's own frame: the body is about x = 0 and z = 0, standing on y = 0.
+            corner.fromBufferAttribute(at, c).applyMatrix4(mesh.matrix);
+            // Clear of the walls and the base by half a millimetre or more, and under the flat top, or else inside
+            // the raised part round the output shaft, under the case's top.
+            expect(Math.abs(corner.x), piece).toBeLessThan(half - 0.5);
+            expect(Math.abs(corner.z), piece).toBeLessThan(SG90.wide.mm / 2 - 0.5);
+            expect(corner.y, piece).toBeGreaterThan(0.5);
+            if (corner.y > SHAPE.shoulder.mm - 0.15) {
+              expect(Math.hypot(corner.x - shaftX, corner.z), piece).toBeLessThan(SHAPE.turret.mm / 2 - 0.5);
+              expect(corner.y, piece).toBeLessThanOrEqual(SG90.caseTop.mm + 1e-6);
+            }
+          }
+        }
+      }
+      // Turning what's inside changes nothing about the box the part is measured by, but for the arm's own sweep.
+      expect(outsideBox(model.root).min.y).toBeCloseTo(outside.min.y, 9);
+      expect(outsideBox(model.root).max.y).toBeCloseTo(outside.max.y, 9);
+    }
+    for (const piece of ['case', 'shaft', 'horn', 'wires']) {
+      expect(model.pickables.filter((mesh) => model.pieceOf(mesh) === piece).some(isInside), piece).toBe(false);
+    }
+    model.dispose();
+  });
+
+  it('draws a train of gears from the motor to the arm, each pair a layer above the one that turns it, each at its own speed', () => {
+    const model = buildServo();
+    const gears = model.pickables.filter((mesh) => model.pieceOf(mesh) === 'gears');
+    // Three pairs, the last gear with the output shaft's inside, the motor's gear, and the pin.
+    expect(gears).toHaveLength(6);
+    const [first, second, third, last, motorGear] = gears;
+    const t = SERVO_TEETH;
+    const m = INSIDE.module.mm;
+    // On two shafts a meshing distance apart: the output's own, and a pin beside it; the motor a meshing distance on.
+    const shaftX = SG90.long.mm / 2 - SHAPE.shaftFromEnd.mm;
+    expect(last.position.x).toBeCloseTo(shaftX, 9);
+    expect(second.position.x).toBeCloseTo(shaftX, 9);
+    expect(shaftX - third.position.x).toBeCloseTo(centresApart(t.small, t.big, m), 9);
+    expect(first.position.x).toBeCloseTo(third.position.x, 9);
+    expect(first.position.x - motorGear.position.x).toBeCloseTo(centresApart(t.motor, t.first, m), 9);
+    // The biggest gear fits across the body.
+    expect(tipRadius(t.first, m)).toBeLessThan(SG90.wide.mm / 2 - 1);
+    const at = (degrees: number) => {
+      model.setAngle(degrees);
+      return [last, third, second, first, motorGear].map((gear) => gear.rotation.y);
+    };
+    const [from, to] = [at(90), at(91)];
+    const rates = to.map((angle, n) => (angle - from[n]) / (Math.PI / 180));
+    const step = t.big / t.small;
+    expect(rates[0]).toBeCloseTo(1, 6);
+    expect(rates[1]).toBeCloseTo(-step, 6);
+    expect(rates[2]).toBeCloseTo(step ** 2, 6);
+    expect(rates[3]).toBeCloseTo(-(step ** 3), 6);
+    expect(rates[4]).toBeCloseTo(step ** 3 * (t.first / t.motor), 6);
+    expect(model.motorTurns).toBeCloseTo(rates[4], 6);
+    // The last gear is the arm's own: it points where the arm points.
+    expect(last.rotation.y).toBeCloseTo(model.arm.rotation.y, 9);
     model.dispose();
   });
 

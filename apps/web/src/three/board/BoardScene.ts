@@ -5,24 +5,27 @@ import { cameraFrame, FOV, type Pose, type Size } from '../../builder/homography
 import type { Lens } from '../../builder/lens';
 import { DEFAULT_LIGHT, towardsSun, type Light } from '../../builder/light';
 import { pinFacing } from '../../builder/route';
-import type { Picked } from '../../builder/tilt';
+import type { ModelBox, Picked } from '../../builder/tilt';
 import { flowSpeed } from '../../flow';
 import { HEAT_COLD_LINE, heatStep } from '../../heat/palette';
 import type { BoardSnapshot } from '../../sim';
 import type { BoardHeat } from '../../sim/heat';
-import type { Model3d } from '../core/model';
+import { isInside, outsideBox, type Model3d } from '../core/model';
 import { reducedMotion } from '../stage/tween';
 import { studioEnvironment } from '../stage/studio';
 import { HeatLook, wireColour, type Picking } from './heatLook';
+import { XRAY_WIRE, XrayLook } from './xrayLook';
 import type { Kind3d } from './kind3d';
+import { pieceSteps } from './pieceSteps';
+import { insideUnder } from './through';
 import { isLight, isOverlay, isTwoSided, KindBatch, piecesOf } from './kindBatch';
-import { pinDirectionsInWorld, pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, type Pose3d, type Stem } from './place';
+import { pinDirectionsInWorld, pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, turnTowards, type Pose3d, type Stem } from './place';
 import { KIND3D, NO_MODEL_NEEDED } from './registry';
 import { UNITS_PER_MM } from './scale';
 import { putOn, takeOff, type Worn } from './wear';
 import { tableRoute, type TableEnd } from '../../builder/tableRoute';
 import type { Point } from '../../geometry';
-import { dotsAlong, HOLE, LYING, roundedCurve, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, WireLayout, wirePoints, type Tube } from './wires3d';
+import { CORE_RADIUS, dotsAlong, HOLE, LYING, roundedCurve, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, WireLayout, wirePoints, type Tube } from './wires3d';
 
 /** The arc-reactor blue every glow in the 3D view is drawn in. */
 export const GLOW = '#64d2ff';
@@ -105,8 +108,10 @@ interface Entry {
   /** Where its model is drawn now, and where it's gliding to (the same object once it's there). */
   shown: Pose3d;
   target: Pose3d;
-  /** The top of its model above its group's origin, drawing units: where the raise handle stands. */
-  readonly top: number;
+  /** The top of its model above its group's origin, drawing units: where the raise handle stands. Higher, taken apart. */
+  top: number;
+  /** Its top as it stands put together. */
+  readonly closedTop: number;
   /** Its model's pins in the world, and which way each points, wherever it's drawn now; and the box round it. */
   pins: ReadonlyMap<string, THREE.Vector3>;
   dirs: ReadonlyMap<string, THREE.Vector3>;
@@ -155,7 +160,7 @@ interface Wire3d {
    * Its own mesh, while it's changing (an end of it is on a part being moved): undefined once it's settled, and drawn
    * in the one mesh with every other settled wire.
    */
-  own: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial | THREE.MeshMatcapMaterial> | undefined;
+  own: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial | THREE.MeshMatcapMaterial | THREE.MeshBasicMaterial> | undefined;
   /** Drawn once more, glowing, while it's selected. */
   glow: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | undefined;
 }
@@ -241,6 +246,21 @@ export class BoardScene {
   private readonly handle = raiseHandle();
   private handleFor: string | undefined;
   private handleScale = 1;
+  /**
+   * The part in focus (docs/3d.md §12), if one is: it's drawn from its own model, without the glow of a picked part,
+   * and it's the one part that comes apart, where it stands. `apart` is how far (0 together, 1 apart), and `marks`
+   * which of its pieces are hidden, pointed at and picked.
+   */
+  private focus: string | undefined;
+  private apart = 0;
+  /**
+   * The box round all of the focused part's model while it's bigger than its outside: taken apart (its pieces where
+   * they've risen to), or with something of its own out beside it (`extended`: a capacitor's foil unrolled, a
+   * transistor's chip sketched in layers).
+   */
+  private openBox: THREE.Box3 | undefined;
+  private extended = false;
+  private marks: { hidden: ReadonlySet<string>; hovered: string | undefined; selected: string | undefined } = { hidden: new Set(), hovered: undefined, selected: undefined };
   private handling: Handling = {
     selected: new Set(),
     hovered: undefined,
@@ -273,8 +293,9 @@ export class BoardScene {
   private readonly solderFinish = materialOf('#c9cdd1', 1, 0.35);
   /** How the board is looked at (setLens). */
   private lens: Lens = 'normal';
-  /** The heat lens's finishes, once it's first been looked through. */
+  /** The heat lens's finishes, once it's first been looked through; and the x-ray lens's. */
   private heatLook: HeatLook | undefined;
+  private xrayLook: XrayLook | undefined;
   /** The heat the models and wires were last coloured for. */
   private heatSeen: BoardHeat | undefined;
   /** Under the heat lens, the step of the scale each wire is drawn at (none: cold). */
@@ -395,6 +416,7 @@ export class BoardScene {
       }
       if (before) this.drop(before);
       this.entries.set(part.id, this.stand(part, kind));
+      this.modelsMoved++;
     }
     for (const entry of [...this.entries.values()]) if (!seen.has(entry.part.id)) this.drop(entry);
     this.handling = handling;
@@ -416,23 +438,38 @@ export class BoardScene {
    */
   setLens(lens: Lens): void {
     if (lens === this.lens) return;
+    const thick = this.wireRadius();
     this.lens = lens;
     const look = lens === 'heat' ? this.look() : undefined;
-    for (const batch of this.batches.values()) batch.setLook(look?.copies);
+    const xray = lens === 'xray' ? this.xray() : undefined;
+    for (const batch of this.batches.values()) batch.setLook(look?.copies ?? xray?.copies, xray !== undefined);
     this.heatSeen = this.readings?.heat;
-    for (const entry of this.entries.values()) this.dress(entry);
-    this.settled.material = look ? look.wires : this.settledFinish;
-    this.blobs.material = look ? look.solder : this.solderFinish;
+    for (const entry of this.entries.values()) {
+      this.showInsides(entry);
+      this.dress(entry);
+    }
+    this.settled.material = look?.wires ?? xray?.wire ?? this.settledFinish;
+    this.blobs.material = look?.solder ?? xray?.wire ?? this.solderFinish;
     // The stems under the models (with the 2D drawing traced) take a cold wire's colour, and everything that
     // glows (current's dots, pins' points, the raise handle, a wire being drawn) goes white: the glow's own blue
     // is a colour of the scale, and faint on the table's.
     (this.stems.material as THREE.LineBasicMaterial).color.set(look ? HEAT_COLD_LINE : STEM);
     this.paintGlows();
-    this.catcher.visible = !look;
+    // Shadows are for the board as it is: heat has no sun in it, and a see-through shell casts none.
+    this.catcher.visible = lens === 'normal';
     this.shadowsStale = true;
     this.wireSteps.clear();
     if (look) for (const id of this.wire3d.keys()) this.wireSteps.set(id, this.heatStepOfWire(id));
+    // Through x-ray a wire is only the copper in it, as thick as that and no thicker (an X-ray hardly shows a
+    // plastic sleeve): every wire's tube is made again at that size, going in and coming out.
+    const rethick = this.wireRadius() !== thick;
     for (const drawn of this.wire3d.values()) {
+      if (rethick) drawn.tube = tubeThrough(drawn.points, this.wireRadius());
+      for (const mesh of [drawn.own, drawn.glow]) {
+        if (!mesh || !rethick) continue;
+        mesh.geometry.dispose();
+        mesh.geometry = tubeGeometry(drawn.tube);
+      }
       if (!drawn.own) continue;
       drawn.own.material.dispose();
       drawn.own.material = this.wireFinish();
@@ -442,9 +479,12 @@ export class BoardScene {
     this.redraw();
   }
 
-  /** The colour of everything that glows: the glow's blue, or white while the board's looked at for heat. */
+  /**
+   * The colour of everything that glows: the glow's blue, or white while the board's looked at for heat (where that
+   * blue is a colour of the scale) or through x-ray (which has no colour in it at all).
+   */
   private glowColour(): string {
-    return this.lens === 'heat' ? HEAT_GLOW : GLOW;
+    return this.lens === 'normal' ? GLOW : HEAT_GLOW;
   }
 
   /** Puts everything that glows in the colour it glows in now. (Dots and points are made anew as they grow.) */
@@ -458,6 +498,138 @@ export class BoardScene {
       const ink: unknown = (material as { color?: unknown }).color;
       if (ink instanceof THREE.Color) ink.set(colour);
     }
+  }
+
+  /**
+   * What's inside a part is drawn only when the board is looked through, or when the part is the one in focus and
+   * is taken apart: otherwise its outside covers it.
+   */
+  private insidesShow(part: string): boolean {
+    return this.lens === 'xray' || (part === this.focus && this.apart > 0);
+  }
+
+  private showInsides(entry: Entry): void {
+    const show = this.insidesShow(entry.part.id);
+    for (const mesh of entry.meshes) if (isInside(mesh)) mesh.visible = show;
+  }
+
+  /** Puts a part in focus, or (undefined) lets go of the one that is: that one goes back together, as it was. */
+  setFocus(part: string | undefined): void {
+    if (part === this.focus) return;
+    const was = this.focus === undefined ? undefined : this.entries.get(this.focus);
+    this.focus = part;
+    this.apart = 0;
+    this.extended = false;
+    this.openBox = undefined;
+    this.marks = { hidden: new Set(), hovered: undefined, selected: undefined };
+    if (was) this.refocus(was);
+    this.applyHandling();
+    this.redraw();
+  }
+
+  /** Takes the part in focus apart where it stands, `amount` of the way: 0 is together, 1 apart. */
+  setApart(amount: number): void {
+    const entry = this.focus === undefined ? undefined : this.entries.get(this.focus);
+    if (this.apart === amount) return;
+    this.apart = amount;
+    if (!entry) return;
+    this.refocus(entry);
+    this.redraw();
+  }
+
+  /**
+   * The focused part's model has changed shape by its kind's own doing (focusExtras.ts): `extended` says whether it
+   * now reaches past its outside. Its box, and what's measured from it, follow.
+   */
+  reshape(extended: boolean): void {
+    this.extended = extended;
+    const entry = this.focus === undefined ? undefined : this.entries.get(this.focus);
+    if (!entry) return;
+    this.refocus(entry);
+    this.modelsMoved++;
+    this.redraw();
+  }
+
+  /** Which of the focused part's pieces are hidden, pointed at and picked. */
+  markPieces(hidden: ReadonlySet<string>, hovered: string | undefined, selected: string | undefined): void {
+    this.marks = { hidden, hovered, selected };
+    const entry = this.focus === undefined ? undefined : this.entries.get(this.focus);
+    if (!entry) return;
+    this.refocus(entry);
+    this.redraw();
+  }
+
+  /**
+   * The box round a part's model as it stands: its outside, or, for the part in focus while it's taken apart, all of
+   * it, wherever its pieces have risen to. From the table up: what's below the table isn't drawn.
+   */
+  readonly boxOf = (part: string): ModelBox | undefined => {
+    const entry = this.entries.get(part);
+    if (!entry?.model) return undefined;
+    const box = part === this.focus && this.openBox ? this.openBox : entry.box;
+    if (box.isEmpty()) return undefined;
+    return { x: [box.min.x, box.max.x], y: [box.min.z, box.max.z], up: [Math.max(box.min.y, 0), Math.max(box.max.y, 0)] };
+  };
+
+  /** The model standing for a part, if one is: for whoever works on the part in focus (FocusPieces.tsx). */
+  readonly modelOf = (part: string): Model3d | undefined => this.entries.get(part)?.model;
+
+  private readonly anchored = new THREE.Vector3();
+  /**
+   * Where one of a model's label points is now: along the board, and how far up from it. It moves with its piece,
+   * so it's read where the piece is drawn (lifted away, if the part is taken apart). Undefined if the model has no
+   * such point, or isn't standing.
+   */
+  anchorAt(part: string, key: string): { readonly x: number; readonly y: number; readonly up: number } | undefined {
+    const anchors: Readonly<Partial<Record<string, THREE.Object3D>>> | undefined = this.entries.get(part)?.model?.anchors;
+    const anchor = anchors?.[key];
+    if (!anchor) return undefined;
+    anchor.updateWorldMatrix(true, false);
+    const at = anchor.getWorldPosition(this.anchored);
+    return { x: at.x, y: at.z, up: at.y };
+  }
+
+  /**
+   * How far round its own upright a part's model has to turn something that points along its own x (a foil pulled
+   * out of a roll, a sketch stood beside it) for it to point across the view instead, to the right as the board is
+   * seen now: its front, then, is towards the camera. However the part is turned on the board, and from whichever
+   * side it's looked at. Zero if the part has no model standing.
+   */
+  turnAcross(part: string): number {
+    const model = this.entries.get(part)?.model;
+    if (!model) return 0;
+    this.camera.updateMatrixWorld();
+    // The camera never rolls: its own x is level, along the table.
+    return turnTowards(model.root, new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0));
+  }
+
+  /**
+   * Brings a part's model in line with the focus: taken apart as far as it is if it's the one in focus, with its
+   * pieces hidden and lit as they're marked; together, whole and unlit if it isn't.
+   */
+  private refocus(entry: Entry): void {
+    const model = entry.model;
+    if (!model) return;
+    const focused = entry.part.id === this.focus;
+    model.setExplode(focused ? this.apart : 0);
+    model.setHidden(focused ? this.marks.hidden : new Set());
+    if (focused) model.setHighlight(this.marks.hovered, this.marks.selected);
+    this.showInsides(entry);
+    // Taken apart it stands taller: what's measured from its top (its callout, the place kept sharp round it) follows.
+    entry.group.updateMatrixWorld(true);
+    if (focused) this.openBox = this.apart > 0 || this.extended ? new THREE.Box3().setFromObject(entry.group, true) : undefined;
+    const top = focused && this.openBox ? this.openBox.max.y - entry.group.position.y : entry.closedTop;
+    if (Math.abs(top - entry.top) > 1e-6) {
+      entry.top = Math.max(top, entry.closedTop);
+      this.modelsMoved++;
+    }
+    this.shadowsStale = true;
+  }
+
+  /** The x-ray lens's finishes: made the first time they're wanted. */
+  private xray(): XrayLook {
+    this.xrayLook ??= new XrayLook();
+    return this.xrayLook;
   }
 
   /** The heat lens's finishes: made the first time they're wanted. */
@@ -475,29 +647,31 @@ export class BoardScene {
   private dress(entry: Entry): boolean {
     const model = entry.model;
     if (!model) return false;
-    if (this.lens !== 'heat') {
+    if (this.lens === 'normal') {
       if (!entry.worn) return false;
       takeOff(entry.worn);
       entry.worn = undefined;
       this.redrawResting(entry);
       return true;
     }
-    const id = entry.part.id;
-    const heat = this.heatSeen && id in this.heatSeen.parts ? this.heatSeen.parts[id] : undefined;
-    const whole = heat ? heatStep(heat.watts) : 0;
-    // Each hot spot's pieces, at the spot's own step: every other piece is cold.
-    const spots = heat?.spots && entry.kind?.spots ? new Map<string, number>() : undefined;
-    if (spots && heat?.spots && entry.kind?.spots) {
-      for (const [spot, pieces] of Object.entries(entry.kind.spots)) for (const piece of pieces) spots.set(piece, heatStep(heat.spots[spot] ?? 0));
+    if (this.lens === 'xray') {
+      // Every piece see-through white, metal brighter than the rest; its light and its prints not drawn.
+      if (entry.worn?.wearing === 'xray') return false;
+      const xray = this.xray();
+      entry.worn = putOn(entry.meshes, entry.worn, 'xray', (_mesh, own) => xray.for(own, isOverlay(own)));
+      this.redrawResting(entry);
+      return true;
     }
+    const id = entry.part.id;
+    // Each hot spot's pieces at the spot's own step and every other piece cold, or all of it at one (pieceSteps.ts).
+    const steps = pieceSteps(this.heatSeen && id in this.heatSeen.parts ? this.heatSeen.parts[id] : undefined, entry.kind?.spots);
     const picking: Picking = this.handling.selected.has(id) ? 'picked' : this.handling.hovered === id ? 'pointed' : 'none';
-    const wearing = `${picking} ${spots ? [...spots.values()].join(' ') : String(whole)}`;
+    const wearing = `${picking} ${steps.key}`;
     if (entry.worn?.wearing === wearing) return false;
     const look = this.look();
     entry.worn = putOn(entry.meshes, entry.worn, wearing, (mesh, own) => {
       if (isOverlay(own)) return look.nothing;
-      const step = spots ? (spots.get(model.pieceOf(mesh) ?? '') ?? 0) : whole;
-      return look.finish(step, isTwoSided(own), picking);
+      return look.finish(steps.of(model.pieceOf(mesh)), isTwoSided(own), picking);
     });
     this.redrawResting(entry);
     return true;
@@ -533,15 +707,25 @@ export class BoardScene {
     return wires && id in wires ? heatStep(wires[id]) : 0;
   }
 
-  /** A wire's colour: its signal's, or under the heat lens the scale's for the heat it's giving off. */
+  /**
+   * A wire's colour: its signal's; under the heat lens the scale's for the heat it's giving off; through x-ray,
+   * a plain grey.
+   */
   private wireColourOf(id: string): string {
     if (this.lens === 'heat') return wireColour(this.wireSteps.get(id) ?? 0);
+    if (this.lens === 'xray') return XRAY_WIRE;
     return this.colours.get(id) ?? WIRE_COLOURS.signals[0];
   }
 
-  /** A finish for a wire drawn on its own: plastic, or under the heat lens the lens's plain one. */
-  private wireFinish(): THREE.MeshStandardMaterial | THREE.MeshMatcapMaterial {
+  /** A finish for a wire drawn on its own: plastic; under the heat lens the lens's plain one; through x-ray, grey. */
+  private wireFinish(): THREE.MeshStandardMaterial | THREE.MeshMatcapMaterial | THREE.MeshBasicMaterial {
+    if (this.lens === 'xray') return this.xray().wire.clone();
     return this.lens === 'heat' ? this.look().wire('#ffffff') : materialOf(WIRE_COLOURS.signals[0], 0, 0.45);
+  }
+
+  /** How thick a wire is drawn: its insulation, or through x-ray only the copper inside it. */
+  private wireRadius(): number {
+    return this.lens === 'xray' ? CORE_RADIUS : WIRE_RADIUS;
   }
 
   /** How many wires are drawn in 3D: for checks. */
@@ -555,8 +739,11 @@ export class BoardScene {
     this.selected = handling.selected;
     for (const entry of this.entries.values()) {
       const id = entry.part.id;
-      for (const material of entry.glow) material.emissiveIntensity = handling.selected.has(id) ? SELECTED_GLOW : handling.hovered === id ? HOVER_GLOW : 0;
+      // The part in focus doesn't glow as a picked part does: it's seen as it is, its pieces lit one at a time.
+      const lit = id === this.focus ? 0 : handling.selected.has(id) ? SELECTED_GLOW : handling.hovered === id ? HOVER_GLOW : 0;
+      for (const material of entry.glow) material.emissiveIntensity = lit;
       if (!entry.model) continue;
+      if (id === this.focus) entry.model.setHighlight(this.marks.hovered, this.marks.selected);
       // Under the heat lens its own finishes aren't what's drawn: the rim round it says it's pointed at or picked.
       if (this.lens === 'heat') this.dress(entry);
       const target = { ...poseOf(entry.part), lift: raisedBy(entry.part) + (handling.held.has(id) ? LIFT : 0) };
@@ -586,7 +773,7 @@ export class BoardScene {
       const batch = entry.batch;
       if (!batch) continue;
       const id = entry.part.id;
-      const rest = entry.shown === entry.target && !selected.has(id) && hovered !== id && !held.has(id);
+      const rest = entry.shown === entry.target && !selected.has(id) && hovered !== id && !held.has(id) && id !== this.focus;
       if (rest === entry.resting) continue;
       if (rest) {
         // Unless a piece of it has a shape of its own just now: then it stays as it is, drawn from its own model.
@@ -658,8 +845,10 @@ export class BoardScene {
       this.wireLayer.add(this.dots);
     }
     const matrix = new THREE.Matrix4();
+    // A dot is a little wider than the wire it rides: through x-ray, than the copper (and nearly twice it, to be seen).
+    const size = this.lens === 'xray' ? (CORE_RADIUS * 1.8) / DOT_RADIUS : 1;
     points.forEach((point, i) => {
-      this.dots.setMatrixAt(i, matrix.makeTranslation(point));
+      this.dots.setMatrixAt(i, matrix.makeScale(size, size, size).setPosition(point));
     });
     this.dots.count = points.length;
     this.dots.instanceMatrix.needsUpdate = true;
@@ -682,24 +871,35 @@ export class BoardScene {
       if (grip) return { part: this.handleFor, actuator: false, handle: 'lift', height: grip.point.y };
     }
     // Only the models whose box the pointer's ray goes through: on a big board, nearly all of them are elsewhere.
+    // What's inside a part is pointed at only while the board is looked through: otherwise it isn't drawn.
+    const through = this.lens === 'xray';
     const meshes: THREE.Mesh[] = [];
-    for (const entry of this.entries.values()) if (entry.model && ray.ray.intersectsBox(entry.box)) meshes.push(...entry.model.pickables);
+    for (const entry of this.entries.values()) {
+      if (!entry.model) continue;
+      // The part in focus, taken apart: its pieces are up out of its box, and what was inside is out in the open.
+      const open = entry.part.id === this.focus && this.apart > 0;
+      if (!open && !ray.ray.intersectsBox(entry.box)) continue;
+      for (const mesh of entry.model.pickables) if (through || open || !isInside(mesh)) meshes.push(mesh);
+    }
     // Below the table nothing is drawn (the ends of leads that go into it).
     const at = { x: clientX - rect.left, y: clientY - rect.top };
     const hits = ray.intersectObjects(meshes, false).filter((h) => h.point.y >= -1e-3);
     const hit = hits.find((h) => this.owner.get(h.object)?.model);
     const entry = hit && this.owner.get(hit.object);
+    // Looked through: the piece inside that part the pointer is on, if it's on one (through.ts).
+    const within = through && entry ? insideUnder(hits.filter((h) => isInside(h.object) && this.owner.get(h.object) === entry)) : undefined;
+    const inside = within && entry?.model?.pieceOf(within);
     // In order: a working piece (a shaft), a pin's point, the model itself (or, a model too small to point at, the
     // few pixels round it), a wire. A press on a pin's point starts a wire and never moves the part; over a model the
     // pointer has to be right on the point, so a small part can still be taken hold of. A model wins over a wire
     // across it: a wire can be clicked anywhere else along it.
     const near = this.workingPieceNear(at);
-    if (near && (!entry || entry === near.entry)) return { part: near.entry.part.id, actuator: true, piece: near.piece, height: near.height };
+    if (near && (!entry || entry === near.entry)) return { part: near.entry.part.id, actuator: true, piece: near.piece, inside, height: near.height };
     const pad = this.padNear(at, hit ? PAD_ON_MODEL : PAD_REACH);
     if (pad) return { part: pad.part, pin: pad.pin, actuator: false, height: Math.max(pad.at.y, 0) };
     if (hit && entry?.model) {
       const piece = entry.model.pieceOf(hit.object);
-      return { part: entry.part.id, actuator: piece !== undefined && (entry.kind?.actuators?.has(piece) ?? false), piece, height: Math.max(hit.point.y, 0) };
+      return { part: entry.part.id, actuator: piece !== undefined && (entry.kind?.actuators?.has(piece) ?? false), piece, inside, height: Math.max(hit.point.y, 0) };
     }
     const small = this.smallModelNear(at);
     if (small) return { part: small.entry.part.id, actuator: false, height: small.height };
@@ -826,7 +1026,8 @@ export class BoardScene {
       if (!model || !kind?.actuators) continue;
       for (const mesh of model.pickables) {
         const piece = model.pieceOf(mesh);
-        if (piece === undefined || !kind.actuators.has(piece)) continue;
+        // What's worked is on the outside: the part of a cap or a slider that's inside the body isn't what's reached for.
+        if (piece === undefined || !kind.actuators.has(piece) || isInside(mesh)) continue;
         box.setFromObject(mesh).getBoundingSphere(sphere);
         const middle = this.onCanvas(sphere.center);
         if (!middle) continue;
@@ -852,8 +1053,9 @@ export class BoardScene {
   render(): void {
     // Counted over the whole frame, the shadows' pass and the picture's together.
     this.renderer.info.reset();
-    // Looked at for heat there's no sun, so no shadows: they're drawn again when the board's looked at as it is.
-    const shadows = this.lens !== 'heat';
+    // Looked at for heat there's no sun, and through x-ray the shells are see-through: no shadows either way. They're
+    // drawn again when the board's looked at as it is.
+    const shadows = this.lens === 'normal';
     this.renderer.shadowMap.needsUpdate = shadows && this.shadowsStale;
     if (shadows) this.shadowsStale = false;
     this.renderer.render(this.scene, this.camera);
@@ -906,6 +1108,7 @@ export class BoardScene {
     this.settledFinish.dispose();
     this.solderFinish.dispose();
     this.heatLook?.dispose();
+    this.xrayLook?.dispose();
     this.blobs.geometry.dispose();
     this.dots.geometry.dispose();
     (this.dots.material as THREE.Material).dispose();
@@ -949,16 +1152,21 @@ export class BoardScene {
       material.emissive.set(GLOW);
       material.emissiveIntensity = 0;
     }
-    const top = new THREE.Box3().setFromObject(placement.group).max.y;
-    const meshes: THREE.Mesh[] = [];
+    const top = outsideBox(placement.group).max.y;
+    // Every mesh of the model: those in it now, and any piece that's out of it for the moment (a transistor's chip
+    // in layers, sketched beside it only when asked for), so that one shown later is already in the lens's finish.
+    const all = new Set<THREE.Mesh>(model.pickables);
     placement.group.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        const solid = !isLight((object as THREE.Mesh).material);
-        object.castShadow = solid;
-        object.receiveShadow = solid;
-        meshes.push(object as THREE.Mesh);
-      }
+      if (object instanceof THREE.Mesh) all.add(object as THREE.Mesh);
     });
+    const meshes = [...all];
+    for (const mesh of meshes) {
+      // What's inside is under what casts the part's shadow, and is drawn only when the board is looked through.
+      const solid = !isLight(mesh.material) && !isInside(mesh);
+      mesh.castShadow = solid;
+      mesh.receiveShadow = solid;
+      if (isInside(mesh)) mesh.visible = this.insidesShow(part.id);
+    }
     const pose = { ...poseOf(part), lift: raisedBy(part) };
     const entry: Entry = {
       part,
@@ -972,6 +1180,7 @@ export class BoardScene {
       shown: pose,
       target: pose,
       top,
+      closedTop: top,
       pins: new Map(),
       dirs: new Map(),
       box: new THREE.Box3(),
@@ -982,6 +1191,8 @@ export class BoardScene {
     for (const mesh of model.pickables) this.owner.set(mesh, entry);
     // Its batch has taken its own finishes by now: only then does it put on the lens's.
     this.dress(entry);
+    // Built again while it's the one in focus (a setting changed its shape): as far apart as the one before it.
+    if (part.id === this.focus) this.refocus(entry);
     return entry;
   }
 
@@ -999,6 +1210,7 @@ export class BoardScene {
     if (!of) {
       of = new KindBatch(this.batchLayer, pieces);
       if (this.lens === 'heat') of.setLook(this.look().copies);
+      if (this.lens === 'xray') of.setLook(this.xray().copies, true);
       this.batches.set(key, of);
     }
     return of.pieces === pieces.length ? { of, key, place: of.take(), pieces } : undefined;
@@ -1025,6 +1237,7 @@ export class BoardScene {
         if (entry.part.kind !== part.kind || entry.model) continue;
         this.drop(entry);
         this.entries.set(entry.part.id, this.stand(entry.part, entry.kind));
+        this.modelsMoved++;
       }
       this.applyHandling();
       this.redraw();
@@ -1045,7 +1258,7 @@ export class BoardScene {
     group.name = part.id;
     this.scene.add(group);
     const pose = poseOf(part);
-    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], meshes: [], shown: pose, target: pose, top: 0, resting: false, ...NO_PINS() };
+    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], meshes: [], shown: pose, target: pose, top: 0, closedTop: 0, resting: false, ...NO_PINS() };
   }
 
   /** The same model, for a part that moved, turned, or changed in a way that doesn't change its shape (a knob turned). */
@@ -1066,7 +1279,7 @@ export class BoardScene {
     setPose(entry.group, pose);
     entry.pins = pinsInWorld(entry.part, entry.kind, entry.model);
     entry.dirs = pinDirectionsInWorld(entry.part, entry.kind, entry.model);
-    entry.box = new THREE.Box3().setFromObject(entry.group);
+    entry.box = outsideBox(entry.group);
     entry.stems = stemsOf(entry.part, { pins: entry.pins });
     this.redrawResting(entry);
   }
@@ -1132,7 +1345,7 @@ export class BoardScene {
     group.add(outline, label);
     this.scene.add(group);
     const pose = poseOf(part);
-    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], meshes: [], shown: pose, target: pose, top: 0, resting: false, ...NO_PINS() };
+    return { part, build: buildOf(part, kind), group, kind, model: undefined, stems: [], glow: [], meshes: [], shown: pose, target: pose, top: 0, closedTop: 0, resting: false, ...NO_PINS() };
   }
 
   private drop(entry: Entry): void {
@@ -1162,6 +1375,7 @@ export class BoardScene {
       });
     }
     this.entries.delete(entry.part.id);
+    this.modelsMoved++;
   }
 
   /** The stems, with the 2D drawing traced: two sets of lines, a selected part's glowing. None without it. */
@@ -1180,6 +1394,23 @@ export class BoardScene {
 
   /** Where a wire runs along the table, end to end, as it's drawn now. */
   readonly routeOf = (wire: string): readonly Point[] | undefined => this.routes.get(wire);
+
+  /** How high a part's model stands above the table at rest, drawing units: undefined while it has no model. */
+  readonly topOf = (part: string): number | undefined => {
+    const entry = this.entries.get(part);
+    return entry?.model ? entry.top : undefined;
+  };
+
+  /** Goes up each time a model comes, goes or is built again: whoever draws from the models' heights drew from old ones. */
+  private modelsMoved = 0;
+  readonly modelsVersion = (): number => this.modelsMoved;
+
+  /**
+   * Goes up each time a wire comes to lie somewhere else, or goes: whoever draws from the routes (a selected wire's
+   * bend handles, on the 2D board) drew from the old ones if this has changed since.
+   */
+  private routesMoved = 0;
+  readonly routesVersion = (): number => this.routesMoved;
 
   /**
    * Where a wire meets a pin. A model's pin that goes down into the table can't be reached from above (its part is
@@ -1250,10 +1481,11 @@ export class BoardScene {
       const { lying, hops } = pass.lay(wire.id, route, wire.bends3d !== undefined);
       this.routes.set(wire.id, lying);
       if (same && drawn && samePoints(drawn.lying, lying) && sameHops(drawn.hops, hops)) continue;
+      if (!drawn || !samePoints(drawn.lying, lying)) this.routesMoved++;
       const curve = roundedCurve(wirePoints(a.lead, lying, b.lead, hops));
       const points = tubePoints(curve);
       const box = new THREE.Box3().setFromPoints(points).expandByScalar(WIRE_RADIUS);
-      const laidOut = { from, a, b, route, lying, hops, curve, length: curve.getLength(), points, tube: tubeThrough(points, WIRE_RADIUS), box, changed: true };
+      const laidOut = { from, a, b, route, lying, hops, curve, length: curve.getLength(), points, tube: tubeThrough(points, this.wireRadius()), box, changed: true };
       if (drawn) Object.assign(drawn, laidOut);
       else this.wire3d.set(wire.id, { ...laidOut, own: undefined, glow: undefined });
     }
@@ -1261,6 +1493,7 @@ export class BoardScene {
       if (seen.has(id)) continue;
       this.shadowsStale = true;
       this.routes.delete(id);
+      this.routesMoved++;
       this.unsettle(drawn);
       this.undraw(drawn);
       this.wire3d.delete(id);

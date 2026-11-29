@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PinRef, PlacedPart, WireDoc } from '../../builder/board';
 import type { Point } from '../../geometry';
 import type { Lens } from '../../builder/lens';
@@ -6,6 +6,8 @@ import type { Light } from '../../builder/light';
 import type { TableCamera } from '../../builder/tilt';
 import type { BoardSim } from '../../sim';
 import { BoardScene } from './BoardScene';
+import { FocusPieces, type FocusOn } from './FocusPieces';
+import { PieceTip } from './PieceTip';
 
 interface Board3dProps {
   readonly tilt: TableCamera;
@@ -32,6 +34,13 @@ interface Board3dProps {
   readonly pads: readonly string[] | 'all';
   /** A wire being drawn in 3D. */
   readonly draft: { readonly from: PinRef; readonly to: PinRef | undefined; readonly at: Point } | undefined;
+  /**
+   * The piece of a model the pointer is on, and where the pointer came onto it: looked through, or on the part in
+   * focus. Its card goes there.
+   */
+  readonly pointed: { readonly part: string; readonly piece: string; readonly at: Point } | undefined;
+  /** The part in focus, if one is: taken apart and gone through piece by piece where it stands. */
+  readonly focus: FocusOn | undefined;
   /** Told which parts' models stand on the table, whenever that changes: their 2D symbols make way for them. */
   readonly onStanding: (ids: readonly string[]) => void;
 }
@@ -44,7 +53,7 @@ const idsOf = (joined: string): Set<string> => new Set(joined === '' ? [] : join
  * comes with it. It draws only when the camera, the parts, the live circuit or the selection change, never in a loop.
  */
 export default function Board3d(props: Board3dProps) {
-  const { tilt, sim, parts, wires, selected, selectedWires, hovered, held, lifter, trace, light, lens, pads, draft, onStanding } = props;
+  const { tilt, sim, parts, wires, selected, selectedWires, hovered, held, lifter, trace, light, lens, pads, draft, pointed, focus, onStanding } = props;
   const holder = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<BoardScene | undefined>(undefined);
   const draw = useRef<() => void>(() => undefined);
@@ -73,9 +82,21 @@ export default function Board3d(props: Board3dProps) {
     };
     const made = new BoardScene(canvas, later);
     let told = '';
+    let routes = made.routesVersion();
+    let models = made.modelsVersion();
     const now = () => {
       made.setView(tilt.getPose(), tilt.getSize());
       made.render();
+      // A model has come, gone or been built again: a part's callout stands by how tall its model is.
+      if (made.modelsVersion() !== models) {
+        models = made.modelsVersion();
+        tilt.topsMoved();
+      }
+      // The wires lie somewhere else than they did: a selected wire's bend handles are drawn from where they lie.
+      if (made.routesVersion() !== routes) {
+        routes = made.routesVersion();
+        tilt.routesMoved();
+      }
       canvas.dataset.frames = String(made.frames());
       canvas.dataset.wires = String(made.wireCount());
       const cost = made.cost();
@@ -93,12 +114,16 @@ export default function Board3d(props: Board3dProps) {
     const unsubscribe = tilt.subscribe(later);
     const unpick = tilt.offerPicker(made.pick);
     const unroute = tilt.offerRoutes(made.routeOf);
+    const untop = tilt.offerTops(made.topOf);
+    const unbox = tilt.offerBoxes(made.boxOf);
     made.setView(tilt.getPose(), tilt.getSize());
     setScene(made);
     return () => {
       unsubscribe();
       unpick();
       unroute();
+      untop();
+      unbox();
       tell.current([]);
       draw.current = () => undefined;
       made.dispose();
@@ -160,5 +185,17 @@ export default function Board3d(props: Board3dProps) {
     draw.current();
   }, [scene, lens]);
 
-  return <div ref={holder} className="board-3d-layer" />;
+  const pointedPart = pointed && parts.find((part) => part.id === pointed.part);
+  const redraw = useCallback(() => {
+    draw.current();
+  }, []);
+  return (
+    <>
+      <div ref={holder} className="board-3d-layer" />
+      {pointed && pointedPart && <PieceTip key={`${pointed.part} ${pointed.piece}`} part={pointedPart} piece={pointed.piece} at={pointed.at} />}
+      {scene && focus && (
+        <FocusPieces key={focus.part.id} scene={scene} tilt={tilt} sim={sim} lens={lens} redraw={redraw} {...focus} pointed={pointed?.part === focus.part.id ? pointed.piece : undefined} />
+      )}
+    </>
+  );
 }

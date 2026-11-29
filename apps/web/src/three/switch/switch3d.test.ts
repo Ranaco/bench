@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { slideSwitch } from '../../kinds/switch/model';
 import { KIND3D } from '../board/registry';
 import { buildSwitch, type Switch3d } from './buildSwitch';
-import { EG1218 } from './eg1218';
+import { EG1218, INSIDE } from './eg1218';
 import { SWITCH_INFO, SWITCH_PIECES } from './pieces';
 
 const boxOfPiece = (model: Switch3d, name: string) => {
@@ -76,6 +76,38 @@ describe('the slide switch in 3D', () => {
       expect(slider.min.x).toBeGreaterThan(housing.min.x);
       expect(slider.max.x).toBeLessThan(housing.max.x);
     }
+    model.dispose();
+  });
+
+  it('carries a bridge inside that joins common to the side the slider is at, and to neither on the way across', () => {
+    const model = buildSwitch();
+    const housing = boxOfPiece(model, 'housing');
+    const touches = (name: string) => {
+      const terminal = boxOfPiece(model, name);
+      const bridge = boxOfPiece(model, 'bridge');
+      // Resting on the terminal's top, and over all of it.
+      return Math.abs(bridge.min.y - terminal.max.y) < 1e-6 && bridge.min.x <= terminal.min.x + 1e-6 && bridge.max.x >= terminal.max.x - 1e-6;
+    };
+    model.setSide('a');
+    expect([touches('terminalA'), touches('common'), touches('terminalB')]).toEqual([true, true, false]);
+    expect(middleOf(boxOfPiece(model, 'bridge')).x).toBeCloseTo(middleOf(boxOfPiece(model, 'slider')).x, 6);
+    model.setSide('b');
+    expect([touches('terminalA'), touches('common'), touches('terminalB')]).toEqual([false, true, true]);
+    expect(middleOf(boxOfPiece(model, 'bridge')).x).toBeCloseTo(middleOf(boxOfPiece(model, 'slider')).x, 6);
+    // Inside the body either way, clear of its walls, with the slider's stem reaching down to it.
+    for (const side of ['a', 'b'] as const) {
+      model.setSide(side);
+      const bridge = boxOfPiece(model, 'bridge');
+      expect(housing.containsBox(bridge)).toBe(true);
+      expect(sizeOf(bridge).z).toBeLessThan(EG1218.wide.mm - 1);
+      expect(boxOfPiece(model, 'slider').min.y).toBeCloseTo(bridge.max.y, 6);
+    }
+    // Non-shorting: half way across, it would have let go of one side before reaching the other.
+    const half = INSIDE.bridge.mm / 2;
+    const midway = EG1218.pitch.mm;
+    expect(midway - half).toBeGreaterThan(EG1218.terminalWide.mm / 2);
+    expect(midway + half).toBeLessThan(2 * EG1218.pitch.mm - EG1218.terminalWide.mm / 2);
+    expect(model.pieceOf(model.bridge)).toBe('bridge');
     model.dispose();
   });
 

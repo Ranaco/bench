@@ -1,0 +1,133 @@
+import { useEffect, useRef } from 'react';
+import type { PlacedPart } from '../builder/board';
+import { CATALOG } from '../builder/catalog';
+import type { TableCamera } from '../builder/tilt';
+import { UNITS_PER_MM } from '../three/board/scale';
+import { middleOf } from './focusDive';
+
+/**
+ * Focus, in place (docs/3d.md §12): the part stays where it is on the board, and everything else on the board goes
+ * a little out of focus round it. Nothing is lifted out, covered or put in a box: the board is all still there, and
+ * still works.
+ */
+
+/** The least the sharp place round a part is across, in pixels: a part far off or tiny still has room round it. */
+const LEAST_SPOT = 44;
+
+/**
+ * Where the part is drawn in the board's view, and how far round it is kept sharp: a circle, in pixels from the
+ * view's corner. In 3D it's round the model as it stands (from the table up to its top); in 2D, round its symbol.
+ * Undefined if the part isn't in front of the camera, or isn't drawn.
+ */
+function spotOf(part: PlacedPart, tilt: TableCamera | undefined, layer: HTMLElement): { readonly x: number; readonly y: number; readonly r: number } | undefined {
+  if (tilt) {
+    const box = tilt.boxOf(part.id);
+    if (box) {
+      // Round the model as it's drawn: the eight corners of its box, wherever each is in the view. A corner behind
+      // the camera (the top of a part taken apart, for the moment before the view has backed off) isn't in the view
+      // at all: round the rest.
+      let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const x of box.x) {
+        for (const y of box.y) {
+          for (const up of box.up) {
+            const at = tilt.screenAt({ x, y }, up);
+            if (!at) continue;
+            left = Math.min(left, at.x);
+            right = Math.max(right, at.x);
+            top = Math.min(top, at.y);
+            bottom = Math.max(bottom, at.y);
+          }
+        }
+      }
+      if (left > right) return undefined;
+      return { x: (left + right) / 2, y: (top + bottom) / 2, r: Math.max(Math.hypot(right - left, bottom - top) * 0.55, LEAST_SPOT) };
+    }
+    // No model of it standing: round its symbol on the table.
+    const symbol = CATALOG[part.kind].box;
+    const middle = middleOf(part);
+    const lifted = (part.raised ?? 0) * UNITS_PER_MM;
+    const foot = tilt.screenAt(middle, lifted);
+    const side = tilt.screenAt({ x: middle.x + Math.max(symbol.width, symbol.height) / 2, y: middle.y }, lifted);
+    if (!foot || !side) return undefined;
+    return { x: foot.x, y: foot.y, r: Math.max(Math.hypot(side.x - foot.x, side.y - foot.y) * 1.2, LEAST_SPOT) };
+  }
+  const symbol = document.querySelector(`.part[data-part="${CSS.escape(part.id)}"] .part-hit`)?.getBoundingClientRect();
+  if (!symbol || symbol.width === 0) return undefined;
+  const around = layer.getBoundingClientRect();
+  return { x: symbol.x + symbol.width / 2 - around.x, y: symbol.y + symbol.height / 2 - around.y, r: Math.max(Math.hypot(symbol.width, symbol.height) * 0.6, LEAST_SPOT) };
+}
+
+interface FocusBlurProps {
+  readonly part: PlacedPart;
+  /** The 3D camera, in 3D. */
+  readonly tilt: TableCamera | undefined;
+  /** On its way out: it fades as the view goes back to where it was. */
+  readonly leaving: boolean;
+}
+
+/**
+ * The board going out of focus round the part that's focused on: a little blurred and a little darker everywhere
+ * but a soft-edged circle round the part, which is as sharp and as bright as ever. It's over the board's drawing
+ * and under everything said about it (the part's callout, a pin's name), and nothing a press can land on.
+ *
+ * The sharp place follows the part: as the view goes down to it, as the view is turned, as the part is moved.
+ */
+export function FocusBlur({ part, tilt, leaving }: FocusBlurProps) {
+  const layer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    let last = '';
+    const place = () => {
+      const element = layer.current;
+      if (element) {
+        // Nowhere in the view just now (all of it behind the camera, for a moment): the place stays where it was.
+        const spot = spotOf(part, tilt, element);
+        const next = spot ? `${spot.x.toFixed(1)} ${spot.y.toFixed(1)} ${spot.r.toFixed(1)}` : last;
+        if (spot && next !== last) {
+          last = next;
+          element.style.setProperty('--focus-x', `${String(spot.x)}px`);
+          element.style.setProperty('--focus-y', `${String(spot.y)}px`);
+          element.style.setProperty('--focus-r', `${String(spot.r)}px`);
+        }
+      }
+      frame = requestAnimationFrame(place);
+    };
+    place();
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [part, tilt]);
+  return <div ref={layer} className={leaving ? 'focus-blur leaving' : 'focus-blur'} aria-hidden="true" data-part={part.id} />;
+}
+
+interface FocusBarProps {
+  readonly part: PlacedPart;
+  /** Whether it's taken apart, where it stands. */
+  readonly apart: boolean;
+  /** Takes it apart, or puts it back together: only where there's a model of it standing (in 3D). */
+  readonly onApart: (() => void) | undefined;
+  readonly onLeave: () => void;
+  /** Told the place in the row where the part's kind puts buttons of its own (unroll a capacitor's foil). */
+  readonly toolsRef: (place: HTMLElement | null) => void;
+}
+
+/** While a part is in focus: which one, taking it apart where it stands, what its kind adds, and the way back. */
+export function FocusBar({ part, apart, onApart, onLeave, toolsRef }: FocusBarProps) {
+  return (
+    <div className="focus-bar" role="toolbar" aria-label={`${part.label} is in focus`}>
+      <p>
+        <strong>{part.label}</strong>
+        <span>in focus</span>
+      </p>
+      {onApart && (
+        <button type="button" className={apart ? 'chip on' : 'chip'} aria-pressed={apart} onClick={onApart}>
+          {apart ? 'Put it together' : 'Take it apart'}
+        </button>
+      )}
+      <span ref={toolsRef} className="focus-bar-tools" />
+      <button type="button" className="chip" aria-keyshortcuts="Escape" onClick={onLeave}>
+        Back
+      </button>
+    </div>
+  );
+}

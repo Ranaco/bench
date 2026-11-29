@@ -5,10 +5,11 @@
 import * as THREE from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { diode } from '../../kinds/diode/model';
+import { materialFor } from '../core/materials';
 import { shellOf } from '../shells/forTests';
 import { shellBox, type Shell } from '../shells/load';
 import { buildDiode } from './buildDiode';
-import { DO41, DO41_RANGES, FITTED, KICAD } from './do41';
+import { DO41, DO41_RANGES, FITTED, INSIDE, KICAD } from './do41';
 import { DIODE_INFO, DIODE_PIECES } from './pieces';
 
 let shell: Shell;
@@ -57,11 +58,43 @@ describe('KiCad’s DO-41 diode, as a Vishay 1N4007', () => {
 });
 
 describe('the diode’s model', () => {
-  it('has a piece for the body, the band and the leads, each with a card and one mesh', () => {
+  it('has a piece for the body, the band, the leads and what the body is moulded round, each with a card', () => {
     const model = buildDiode(shell);
     expect(model.pieces).toEqual(DIODE_PIECES);
     expect(Object.keys(DIODE_INFO).sort()).toEqual([...DIODE_PIECES].sort());
-    expect(model.pickables).toHaveLength(3);
+    // One mesh each, and two for the silicon: its N-type layer and its P-type one.
+    expect(model.pickables).toHaveLength(DIODE_PIECES.length + 1);
+    for (const piece of DIODE_PIECES) expect(model.pickables.some((mesh) => model.pieceOf(mesh) === piece), piece).toBe(true);
+    model.dispose();
+  });
+
+  it('has its silicon at the middle of the body between the two leads’ heads, P-type towards the anode, all inside the body', () => {
+    const model = buildDiode(shell);
+    model.root.updateWorldMatrix(true, true);
+    const boxOf = (piece: string) => {
+      const group = model.root.getObjectByName(piece);
+      if (!group) throw new Error(`no ${piece}`);
+      return new THREE.Box3().setFromObject(group);
+    };
+    const body = boxOf('body');
+    for (const piece of ['heads', 'die']) {
+      expect(body.containsBox(boxOf(piece)), piece).toBe(true);
+      // Clear of the body's wall by a quarter of a millimetre or more.
+      expect(sizeOf(boxOf(piece)).y, piece).toBeLessThan(sizeOf(body).y - 0.5);
+    }
+    expect(middleOf(boxOf('die')).x).toBeCloseTo(middleOf(body).x, 4);
+    expect(sizeOf(boxOf('die')).x).toBeCloseTo(INSIDE.dieThick.mm, 4);
+    // The heads reach from one face of the body to the other, with the silicon between them.
+    expect(boxOf('heads').min.x).toBeCloseTo(body.min.x, 4);
+    expect(boxOf('heads').max.x).toBeCloseTo(body.max.x, 4);
+    // The P-type layer, in its own finish, is the one on the anode's side: further from pin 1.
+    const layers = model.pickables.filter((mesh) => model.pieceOf(mesh) === 'die');
+    expect(layers).toHaveLength(2);
+    const pType = materialFor('pSilicon');
+    const p = layers.find((mesh) => (mesh.material as THREE.MeshStandardMaterial).color.equals(pType.color));
+    pType.dispose();
+    if (!p) throw new Error('no P-type layer');
+    expect(middleOf(new THREE.Box3().setFromObject(p)).x).toBeGreaterThan(middleOf(body).x);
     model.dispose();
   });
 

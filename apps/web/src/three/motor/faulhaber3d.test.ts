@@ -56,6 +56,40 @@ describe('the FAULHABER 1516 … SR in 3D', () => {
     model.dispose();
   });
 
+  it('keeps what’s inside it inside: the magnet, coil, commutator and brushes are all within the housing', () => {
+    const model = buildFaulhaber();
+    const housing = boxOfPiece(model.root, 'housing');
+    for (const piece of ['magnet', 'coil', 'commutator', 'brushes']) {
+      const inside = boxOfPiece(model.root, piece);
+      expect(housing.containsBox(inside), piece).toBe(true);
+      // Clear of the wall all round, not just inside the box round it.
+      expect(sizeOf(inside).x, piece).toBeLessThan(OUTSIDE.housing.mm - 1);
+    }
+    // The coil is a cup round the magnet, with room between them to turn in.
+    expect(sizeOf(boxOfPiece(model.root, 'coil')).x).toBeGreaterThan(sizeOf(boxOfPiece(model.root, 'magnet')).x + 1);
+    // And the outside is as it was: the whole motor is no bigger for having an inside.
+    expect(sizeOf(boxOf(model)).z, 'overall').toBeCloseTo(4.2 + 15.8 + 8.1, 4);
+    model.dispose();
+  });
+
+  it('turns its coil and commutator with its shaft, and leaves the magnet where it is', () => {
+    const model = buildFaulhaber();
+    const turned = (name: string) => {
+      let angle = 0;
+      model.root.getObjectByName(name)?.traverse((object) => {
+        if (object.rotation.z !== 0) angle = object.rotation.z;
+      });
+      return angle;
+    };
+    model.setShaft(1.25);
+    expect(turned('shaft')).toBeCloseTo(1.25, 9);
+    expect(turned('coil')).toBeCloseTo(1.25, 9);
+    expect(turned('commutator')).toBeCloseTo(1.25, 9);
+    expect(turned('magnet')).toBe(0);
+    expect(turned('brushes')).toBe(0);
+    model.dispose();
+  });
+
   it('explains every piece, says where its shape comes from, and has something to point at for each', () => {
     const model = buildFaulhaber();
     for (const piece of FAULHABER_PIECES) {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { CanvasApi } from '../builder/BoardCanvas';
+import type { FlatView } from '../builder/homography';
 import { boardMayTake } from '../builder/keys';
 import type { Lens } from '../builder/lens';
 import { cleanLight, DEFAULT_LIGHT, type Light } from '../builder/light';
@@ -71,7 +72,7 @@ function storedTrace(): boolean {
 
 /** Shown the first time the board goes 3D: what can be done there. */
 const HINT_3D =
-  'Drag a part to move it. Click one, then drag its blue ring to turn it. Point at a part to see its pins: drag from one to another to wire them. Drag empty table to look around. T shows the 2D drawing.';
+  'Drag a part to move it. Click one, then drag its blue ring to turn it. Point at a part to see its pins: drag from one to another to wire them. Drag empty table to look around. Double-click a part to focus on it. T shows the 2D drawing.';
 
 /** Loads the 3D parts' code ahead of time: when the pointer heads for the 3D button. */
 export const preload3d = () => import('../three/board/Board3d');
@@ -80,8 +81,12 @@ export const preload3d = () => import('../three/board/Board3d');
  * The Board window's 2D/3D switch (docs/3d.md). Going 3D, the board starts straight down at exactly the 2D view and
  * leans back; going 2D, it turns back to straight down and lands on the 2D view of what it was looking at. Nothing on
  * the board changes either way: no undo step, no save. Keys: 2 and 3.
+ *
+ * `beforeSwitch` is called just before the board goes from one to the other, while the view is still the old one's:
+ * for whoever has moved the view meanwhile and should put it back first (a part in focus, focusDive.ts). If it has
+ * just put the 2D view somewhere, it says where: the 2D view itself only moves when the page is next drawn.
  */
-export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
+export function useBoardView(canvas: RefObject<CanvasApi | null>, beforeSwitch?: RefObject<(() => FlatView | undefined) | undefined>): BoardView {
   const [camera] = useState(() => new TableCamera());
   const [space, setSpace] = useState<Space>('2d');
   const [tilted, setTilted] = useState(false);
@@ -126,11 +131,16 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
     }
   };
 
+  // X-ray is a way of looking at the 3D board only: in 2D (or sent back to it) the board is looked at as it is.
+  const shownLens: Lens = lens === 'xray' && space !== '3d' ? 'normal' : lens;
   const choose = (to: Space) => {
     const api = canvas.current;
     if (to === space || !api) return;
+    // An x-ray left behind by a board that went back to 2D doesn't come back with the next look in 3D.
+    if (lens === 'xray' && space !== '3d') setLens('normal');
     if (to === '2d') {
       setNote(undefined);
+      beforeSwitch?.current?.();
       flatten(true);
       return;
     }
@@ -140,8 +150,9 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
       setNote(reason);
       return;
     }
+    const from = beforeSwitch?.current?.() ?? api.view();
     camera.resize(api.size());
-    camera.lookDown(api.view());
+    camera.lookDown(from);
     setTilted(true);
     setSpace('3d');
     if (!hinted.current) {
@@ -194,6 +205,12 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
     });
   };
 
+  /** Chooses how the board is looked at. X-ray takes the board to 3D first, if it can go. */
+  const chooseLens = (to: Lens) => {
+    if (to === 'xray' && space !== '3d') choose('3d');
+    setLens(to);
+  };
+
   // The note goes after a while.
   useEffect(() => {
     if (!note) return;
@@ -205,17 +222,21 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
     };
   }, [note]);
 
-  // 2 and 3, wherever focus is, as the board's other keys; T, in 3D; H for the heat map.
+  // 2 and 3, wherever focus is, as the board's other keys; T, in 3D; H for the heat map; X for x-ray.
   const chooseRef = useRef(choose);
   const traceRef = useRef<() => void>(() => undefined);
   const heatRef = useRef<() => void>(() => undefined);
+  const xrayRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     chooseRef.current = choose;
     traceRef.current = () => {
       if (space === '3d') setTrace(!trace);
     };
     heatRef.current = () => {
-      setLens(lens === 'heat' ? 'normal' : 'heat');
+      setLens(shownLens === 'heat' ? 'normal' : 'heat');
+    };
+    xrayRef.current = () => {
+      chooseLens(shownLens === 'xray' ? 'normal' : 'xray');
     };
   });
   useEffect(() => {
@@ -230,6 +251,10 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
         heatRef.current();
         return;
       }
+      if (event.key === 'x' || event.key === 'X') {
+        xrayRef.current();
+        return;
+      }
       if (event.key !== '2' && event.key !== '3') return;
       event.preventDefault();
       chooseRef.current(event.key === '2' ? '2d' : '3d');
@@ -240,5 +265,5 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>): BoardView {
     };
   }, [offered]);
 
-  return { space, tilt: tilted ? camera : undefined, blocked, offered, note, choose, trace, setTrace, lens, setLens, light, setLight };
+  return { space, tilt: tilted ? camera : undefined, blocked, offered, note, choose, trace, setTrace, lens: shownLens, setLens: chooseLens, light, setLight };
 }

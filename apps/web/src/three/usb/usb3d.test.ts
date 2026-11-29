@@ -6,8 +6,8 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { battery } from '../../kinds/battery/model';
 import { boxOf } from '../core/model';
-import { buildUsb, type UsbModel } from './buildUsb';
-import { CABLE, MICRO_B, WIRE_PAINT } from './microb';
+import { buildUsb, CONDUCTOR_MM, type UsbModel } from './buildUsb';
+import { CABLE, INSIDE, MICRO_B, WIRE_PAINT } from './microb';
 import { USB_INFO, USB_PIECES } from './pieces';
 
 const boxOfPiece = (model: UsbModel, name: string) => {
@@ -61,6 +61,53 @@ describe('the USB plug in 3D', () => {
     };
     expect(paintOf('plusWire')).toBe(new THREE.Color(WIRE_PAINT.plus).getHexString());
     expect(paintOf('minusWire')).toBe(new THREE.Color(WIRE_PAINT.minus).getHexString());
+    model.dispose();
+  });
+
+  it('has five contacts inside the plug’s shell, and each power wire’s copper inside its wire, through to its contact', () => {
+    const model = buildUsb();
+    const plug = boxOfPiece(model, 'plug');
+    const mould = boxOfPiece(model, 'overmould');
+    const contacts = boxOfPiece(model, 'contacts');
+    // Across and up, the contacts are inside the shell; along, they run from inside the moulding to short of the tip.
+    expect(contacts.min.x).toBeGreaterThan(plug.min.x + 1);
+    expect(contacts.max.x).toBeLessThan(plug.max.x - 1);
+    expect(contacts.min.y).toBeGreaterThan(plug.min.y);
+    expect(contacts.max.y).toBeLessThan(plug.max.y);
+    expect(contacts.max.z).toBeLessThan(plug.max.z);
+    expect(contacts.min.z).toBeGreaterThan(mould.min.z);
+    expect(sizeOf(contacts).x).toBeCloseTo((INSIDE.contacts - 1) * INSIDE.contactPitch.mm + INSIDE.contactWide.mm, 5);
+    // 28 AWG copper is 0.32 mm across.
+    expect(CONDUCTOR_MM).toBeCloseTo(0.321, 3);
+    const copper = boxOfPiece(model, 'conductors');
+    expect(sizeOf(copper).y).toBeCloseTo(CONDUCTOR_MM, 5);
+    // Each core is inside its own wire's insulation, as far as the wire's bared end.
+    const cores = model.pickables.find((mesh) => model.pieceOf(mesh) === 'conductors');
+    if (!cores) throw new Error('no copper');
+    const corners = cores.geometry.getAttribute('position');
+    for (const piece of ['plusWire', 'minusWire']) {
+      const wire = boxOfPiece(model, piece);
+      const core = new THREE.Box3();
+      const corner = new THREE.Vector3();
+      for (let c = 0; c < corners.count; c++) {
+        corner.fromBufferAttribute(corners, c).applyMatrix4(cores.matrixWorld);
+        if (Math.sign(corner.x - middleOf(copper).x) === Math.sign(middleOf(wire).x - middleOf(copper).x)) core.expandByPoint(corner);
+      }
+      expect(core.min.z, piece).toBeCloseTo(wire.min.z, 5);
+      expect(core.min.x, piece).toBeGreaterThan(wire.min.x);
+      expect(core.max.x, piece).toBeLessThan(wire.max.x);
+      expect(core.min.y, piece).toBeGreaterThan(wire.min.y);
+      expect(core.max.y, piece).toBeLessThan(wire.max.y);
+    }
+    expect(copper.max.z).toBeGreaterThan(contacts.min.z);
+    expect(copper.min.y).toBeGreaterThan(mould.min.y);
+    expect(copper.max.y).toBeLessThan(mould.max.y);
+    // The outer two contacts are the ones the cores meet: 1, the 5 V, on the red wire's side.
+    expect(contacts.min.x + INSIDE.contactWide.mm / 2).toBeCloseTo(middleOf(boxOfPiece(model, 'plusWire')).x, 5);
+    expect(contacts.max.x - INSIDE.contactWide.mm / 2).toBeCloseTo(middleOf(boxOfPiece(model, 'minusWire')).x, 5);
+    expect(Math.sign(middleOf(boxOfPiece(model, 'plusWire')).x - middleOf(boxOfPiece(model, 'minusWire')).x)).toBe(-1);
+    // And it's no bigger outside for any of it.
+    expect(sizeOf(plug).x).toBeCloseTo(MICRO_B.shellWide.mm, 5);
     model.dispose();
   });
 

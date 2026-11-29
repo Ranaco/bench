@@ -289,5 +289,5 @@ export const KIND3D: Partial<Readonly<Record<PartKind, Kind3d>>> = {
   },
 };
 
-/** Kinds that never stand anything on the table: their symbols are all there is. */
-export const NO_MODEL_NEEDED: ReadonlySet<PartKind> = new Set(['ground', 'junction']);
+// Kinds that never stand anything on the table are listed with the board, where asking loads no three.js.
+export { NO_MODEL_NEEDED } from '../../builder/modelled';

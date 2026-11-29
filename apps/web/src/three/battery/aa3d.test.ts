@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { battery } from '../../kinds/battery/model';
 import { boxOf } from '../core/model';
 import { buildAaPack, cellPlaces, type AaPackModel } from './buildAaPack';
-import { E91, E91_RANGES, PACK } from './e91';
+import { CELL, CELL_INSIDE, E91, E91_RANGES, PACK } from './e91';
 import { AA_INFO, AA_PIECES } from './pieces';
 
 const within = (value: number, [least, most]: readonly [number, number]) => value >= least - 1e-4 && value <= most + 1e-4;
@@ -107,6 +107,32 @@ describe.each([2, 4] as const)('a pack of %i AA cells', (count) => {
     model.dispose();
   });
 
+  it('has a cathode ring, an anode and a collector in every cell, inside its can, the collector in from the flat end', () => {
+    const model = buildAaPack(count);
+    const can = E91.across.mm / 2 - CELL.label.mm;
+    // Near enough a cell's axis to be that cell's, and not its neighbour's.
+    const reach = E91.across.mm / 2 + 0.01;
+    for (const place of places) {
+      const [cell, cathode, anode, collector] = ['cells', 'cathode', 'anode', 'collector'].map((piece) => boxRound(model, piece, place.x, place.y, reach));
+      for (const [name, inside] of [['cathode', cathode], ['anode', anode], ['collector', collector]] as const) {
+        expect(cell.containsBox(inside), name).toBe(true);
+        // Inside the can's steel, not just the label.
+        expect((inside.max.x - inside.min.x) / 2, name).toBeLessThanOrEqual(can - CELL_INSIDE.canWall.mm + 1e-4);
+      }
+      // The anode is inside the cathode's hole, with room for the separator.
+      expect((anode.max.x - anode.min.x) / 2).toBeLessThan(CELL_INSIDE.cathodeHole.mm / 2);
+      // The collector's head is just under the flat end's cover: the end away from the nub.
+      const nubAt = place.plusNear ? cell.min.z : cell.max.z;
+      const flatAt = place.plusNear ? cell.max.z : cell.min.z;
+      const headAt = place.plusNear ? collector.max.z : collector.min.z;
+      expect(Math.abs(headAt - flatAt)).toBeCloseTo(CELL_INSIDE.cover.mm, 4);
+      expect(Math.abs(headAt - nubAt)).toBeGreaterThan(E91.long.mm - 1);
+      // And it runs most of the way down the anode, without reaching the + end.
+      expect(collector.max.z - collector.min.z).toBeCloseTo(CELL_INSIDE.collectorLong.mm - CELL_INSIDE.cover.mm, 4);
+    }
+    model.dispose();
+  });
+
   it('explains every piece, says where its shape comes from, and has something to point at for each', () => {
     const model = buildAaPack(count);
     expect(model.pieces).toEqual(AA_PIECES);
@@ -116,7 +142,8 @@ describe.each([2, 4] as const)('a pack of %i AA cells', (count) => {
       expect(meshesOf(model, piece).length, piece).toBeGreaterThan(0);
     }
     // Few meshes, however many cells: what's drawn together is drawn in few goes.
-    expect(model.pickables).toHaveLength(6);
+    // The labels and the cans, the holder, the strips, the two terminals; then the cathodes, the anodes, the collectors.
+    expect(model.pickables).toHaveLength(9);
     model.dispose();
   });
 });

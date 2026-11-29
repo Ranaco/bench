@@ -178,6 +178,51 @@ BO1, VMOT, GND.
 8.5 thick (figure 4-5). A USB cable's power wires are red (VBUS) and black (ground): USB 2.0 specification, table 6-1.
 Adafruit's model of a Micro-B cable (CAD Parts 592) is one solid 10.8 wide at its overmould: not reused.
 
+## Wires
+A jumper wire in 3D is 1.47 mm across its insulation. The simulator's jumper is 22 AWG solid copper (engine:
+`JUMPER`, its core from ASTM B258), and solid 22 AWG hook-up wire to UL 1007 is printed as 0.058 inch outside
+diameter, with 0.015 inch of PVC: Remington Industries' UL1007 hook-up wire data sheet
+(https://www.remingtonindustries.com/content/UL1007%20Hook%20Up%20Wire%20Data%20Sheet.pdf), and the same 0.058 inch
+on Allied Wire & Cable's listing for the solid tinned 22 AWG (https://www.awcwire.com/product/07-22-1t). Read from
+search results on 2026-11-28, not from the PDFs themselves; 0.058 inch is 1.47 mm. It was drawn at 1.6 mm, a guess,
+until then. [printed]
+
+Through x-ray a wire is drawn as only the copper in it, 0.644 mm across: 22 AWG by ASTM B258 (0.127 mm ×
+92^(14/39)), worked out from the gauge of the engine's own jumper, the same number its resistance comes from.
+It's drawn in a plain grey: an X-ray has no colour in it. [worked out; the grey is drawn]
+
+The ready-made breadboard leads with moulded pins are thinner wire: Pololu's are 26 AWG stranded
+(https://www.pololu.com/category/68/male-male-premium-jumper-wires). No maker's figure for their outside diameter
+was found, and Bench doesn't model them: its jumper is the 22 AWG one, in resistance and in size. Current's dots are
+drawn a quarter wider than the wire, to be seen. [drawn]
+
+## What's inside each part
+A datasheet draws a part's outside. So nearly every size inside a part is `drawn`: an illustration, fitted inside the
+printed outside, in each model's sizes file under `INSIDE`. What each one rests on, and what is only a drawing:
+
+| Part | What's drawn inside | Printed somewhere | Only a drawing |
+|---|---|---|---|
+| Resistor | ceramic rod, carbon film with its groove, two end caps | "a homogeneous film of pure carbon on high grade ceramic rods", "a helical groove", leads "welded to the end-caps" (the carbon film sheet hosted by Farnell); a tighter spiral gives a higher resistance (eepower.com's resistor guide, "Carbon film resistor", read from search results on 2026-11-28) | every size; the caps' metal; the groove has the same six turns for every value |
+| LED | anvil with its cup, post, chip, bond wire | the names and the layout (Wikipedia, "Light-emitting diode", its drawing of a 5 mm LED, read from search results on 2026-11-28); Kingbright's own package drawing shows the outside only (looked at); the chip's material, "Gallium Arsenide Phosphide on Gallium Phosphide" (Kingbright) | every size; that the anvil is the cathode's lead (usual, not universal, and Kingbright doesn't say); the chip's colour |
+| Diode | silicon in two layers, between the two leads' heads | "molded epoxy body" (Vishay). P-type is on the anode's side by what the words mean | how the silicon is held (no maker's drawing of the inside was found); every size; the layers' colours |
+| Push button | a strip through the body joining each pair of legs, a dome, a pad under its middle, the cap's stem | "Reliable dome contact technology", the schematic joining each pair, 0.25 mm of travel (E-Switch) | everything else: which pair the dome's rim rests on, every size, the dome's metal |
+| Slide switch | a bridge carried by the slider, resting on two terminals | the circuit, "NON SHORTING", the contacts' silver-plated copper alloy (E-Switch) | the bridge itself and how the slider carries it |
+| 9 V battery | six round cells and their straps | that a 9 V is six 1.5 V cells; most alkaline ones hold six round LR61 cells, some a flat stack (Wikipedia, "Nine-volt battery") | which kind the 522 holds isn't printed; every size |
+| AA cell | cathode ring, anode, current collector | the parts and their order (Energizer's "Alkaline Cylindrical Cross Section", which calls itself a general representation); "electrolytic manganese dioxide and carbon", "a gelled mixture of zinc powder and electrolyte" (Energizer's alkaline handbook, read from search results on 2026-11-28) | every size; the collector's metal; the separator is left out as too thin to draw |
+| Faulhaber motor | magnet, coil, commutator, brushes | the layout: a coil that turns round a magnet that doesn't (faulhaber.com, DC motors) | every size |
+| TT gear motor | three steps of gears with a crown gear first; a rotor of three poles; two magnets | "Gear Ratio: 1:48" (Adafruit) | everything else. The teeth (8 to 24, then 10 to 40 twice) are chosen to multiply to 48, so each gear turns at the right speed; none is a real TT gear's size |
+| Servo | motor, four steps of gears on two shafts, a potentiometer under the output shaft, a board | "Gear type: POM gear set" (TowerPro); the layout follows published teardowns of SG90s (read from search results on 2026-11-28) | every size and every tooth. The gears drawn give about 59 turns of the motor for one of the arm: the drawing's number, not TowerPro's |
+| USB plug | five contacts; the copper of the two power wires | contacts numbered 1 VBUS, 2 D−, 3 D+, 4 ID, 5 GND (the Micro-USB specification); 28 AWG copper is 0.32 mm across (ASTM B258) | where the contacts sit, their size and spacing (0.6 mm here, to line the outer two up with the wires), which side contact 1 is on |
+| Motor driver | the chip's silicon on its pad, 24 bond wires | 24 leads (Toshiba) | every size; one straight wire to each lead |
+
+Two finishes were added for these, both illustrations and marked as stand-ins: `zincGel` (an AA cell's anode) and
+`ledChip` (an LED's chip).
+
+The knob, the capacitor, the transistor and the ESP32 board aren't in this table: their insides were drawn with
+their models, before x-ray, and what each rests on is in its own sizes file (`knob3d.ts`, `cap3d.ts`, `to92.ts`,
+`devkitc.ts`, under `INSIDE`) and on each piece's card. Nothing about them was redrawn for x-ray: the pieces their
+outsides cover were only marked as inside (docs/3d.md §11).
+
 ## Reused models that were measured and turned down
 Recorded with their reasons in `tools/models/sources.json` (`rejected`). Adafruit 1321 (9 V battery): terminals 14.4
 apart. Adafruit 770 (2 × AA holder): a closed box with a switch, 68 × 49 × 19. Adafruit 830 (4 × AA holder): the

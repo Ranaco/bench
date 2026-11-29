@@ -1,33 +1,19 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
-import type { ChipPin } from '../../sim';
 import { formatSI } from '../../format';
 import { PartStage, type StageHandle, type StageLabel } from '../stage/PartStage';
 import { CommonTools, Shell } from '../stage/Shell';
 import { usePart } from '../stage/usePart';
 import { buildDevKitC } from './buildDevKitC';
+import { activePins, pinsNow, type DevKitCLive } from './pinLabels';
 import { DK_INFO, DK_PIECES } from './pieces';
 
-/** What the ESP32 selected on the board is doing, once your pin model is written. */
-export interface DevKitCLive {
-  /** By Bench's pin id ("gpio2"). */
-  readonly pins: Readonly<Record<string, ChipPin>>;
-  readonly supplyAmps: number;
-}
+export type { DevKitCLive } from './pinLabels';
 
 export interface DevKitCViewProps {
   readonly label: string | undefined;
   readonly note?: string;
   readonly live: DevKitCLive | undefined;
   readonly chooser?: ReactNode;
-}
-
-/** A pin's state in a few words, for its label: driving, reading, or nothing worth saying (undefined). */
-function pinState(pin: ChipPin): string | undefined {
-  if (pin.mode === 'output') return pin.high ? 'driving HIGH' : 'driving LOW';
-  if (pin.floating && pin.mode === 'input') return undefined;
-  if (pin.level === 'high') return 'HIGH';
-  if (pin.level === 'low') return 'LOW';
-  return pin.level === 'unknown' ? '?' : undefined;
 }
 
 /** The ESP32-DevKitC in 3D: its pins as on the real board, its module, and the chip under the can. */
@@ -45,13 +31,9 @@ export function DevKitCView({ label, note, live, chooser }: DevKitCViewProps) {
     labels.push({ key: 'v3', anchor: model.anchors.v3, text: '3V3' });
     labels.push({ key: 'gnd', anchor: model.anchors.gnd, text: 'GND' });
   }
-  const active: string[] = [];
-  for (const [pinId, pin] of Object.entries(live?.pins ?? {})) {
-    const state = pinState(pin);
-    if (!state || !Object.hasOwn(model.anchors, pinId)) continue;
-    active.push(`GPIO${String(pin.gpio)} ${state}`);
-    labels.push({ key: pinId, anchor: model.anchors[pinId], text: `GPIO${String(pin.gpio)} · ${state}` });
-  }
+  const pins = activePins(live, (id) => Object.hasOwn(model.anchors, id));
+  for (const pin of pins) labels.push({ key: pin.id, anchor: model.anchors[pin.id], text: `GPIO${String(pin.gpio)} · ${pin.state}` });
+  const active = pins.map((pin) => `GPIO${String(pin.gpio)} ${pin.state}`);
 
   return (
     <Shell
@@ -82,9 +64,7 @@ export function DevKitCView({ label, note, live, chooser }: DevKitCViewProps) {
       cardExtra={
         live &&
         (part.selected === 'chip' || part.selected === 'can' || part.selected === 'module') && (
-          <p className="viewer-live">
-            {active.length > 0 ? `Right now: ${active.join(', ')}.` : 'Right now: no pin set up by your program yet.'}
-          </p>
+          <p className="viewer-live">{pinsNow(pins)}</p>
         )
       }
       readout={

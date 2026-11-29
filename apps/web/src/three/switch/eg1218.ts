@@ -27,3 +27,16 @@ export const SHAPE = {
   slot: drawn(0.02, 'the slot the slider runs in, drawn as a dark strip on the top'),
   into: drawn(1, 'how far the slider and the terminals reach into the body'),
 } as const satisfies Record<string, Size>;
+
+/**
+ * What's in the body. The drawing shows only a circuit: common joined to one side or the other. So this is an
+ * illustration of how a slide switch does that: the slider reaches down inside and carries a strip of springy metal,
+ * the bridge, which rests on the tops of two terminals at once, common and the side the slider is at. Every size is
+ * drawn. The bridge is short enough to let go of one side before it reaches the other, as the drawing's "non
+ * shorting" says.
+ */
+export const INSIDE = {
+  bridge: drawn(3.1, 'the bridge, long: one terminal spacing and one terminal’s width'),
+  bridgeWide: drawn(1.6, 'the bridge, wide'),
+  bridgeThick: drawn(0.25, 'the bridge, thick'),
+} as const satisfies Record<string, Size>;

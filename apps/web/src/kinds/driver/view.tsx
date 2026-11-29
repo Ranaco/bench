@@ -32,6 +32,7 @@ export const driverView: KindView = {
     if (d.uncertain) return 'An input is between LOW and HIGH: the chip keeps what it read there last';
     return 'Awake';
   },
+  callout: ['Channel A', 'Channel B', 'Motor supply', 'Drawn from VMOT'],
   rows: (_part, reading) => {
     const d = reading.driver;
     return [

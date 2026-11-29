@@ -34,6 +34,17 @@ export const motorView: KindView = {
     </div>
     </>
   ),
+  // Its speed, of the fastest it's built to turn (its spec's `maxRpm`: printed for the Faulhaber; for the TT, the
+  // free speed its seller measured on 6 V and the tenth more that seller allows): at its output, for a gear motor.
+  // A motor running free on a fresh battery is near the end of it; past the end, it's being run too fast.
+  dial: (part, reading) => {
+    const m = reading.motor;
+    if (!m) return undefined;
+    const { spec } = motorModelFor(part.props);
+    const gears = spec.gearRatio ?? 1;
+    const most = spec.maxRpm / gears;
+    return { text: rpm(m.rpm / gears), share: Math.abs(m.rpm / gears) / most, full: `of ${rpm(most)}${gears === 1 ? '' : ' at its output'}, the fastest it’s made for` };
+  },
   state: (reading, part) => {
     const m = reading.motor;
     if (!m) return undefined;

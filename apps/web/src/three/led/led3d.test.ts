@@ -14,7 +14,7 @@ import { shellOf, withShellsServed } from '../shells/forTests';
 import { shellBox, type Shell } from '../shells/load';
 import { buildLed, type Led3d } from './buildLed';
 import { LED_INFO, LED_PIECES } from './pieces';
-import { FITTED, KICAD, LED_LIGHT, LIGHT_BIGGER, WP7113, WP7113_RANGES } from './wp7113';
+import { FITTED, INSIDE, KICAD, LED_LIGHT, LIGHT_BIGGER, WP7113, WP7113_RANGES } from './wp7113';
 
 let shell: Shell;
 beforeAll(async () => {
@@ -91,13 +91,86 @@ describe('KiCad’s 5 mm LED, as a Kingbright WP7113ID', () => {
 });
 
 describe('the LED’s model', () => {
-  it('has a piece for the lens and each lead, each with a card', () => {
+  it('has a piece for the lens, each lead and each thing sealed in the lens, each with a card', () => {
     const model = buildLed(shell);
     expect(model.pieces).toEqual(LED_PIECES);
     expect(Object.keys(LED_INFO).sort()).toEqual([...LED_PIECES].sort());
-    // The lens, its light, and the two leads.
-    expect(model.pickables).toHaveLength(4);
+    // The lens, its light, and the two leads; then the anvil and its cup, the post, the chip and the wire.
+    expect(model.pickables).toHaveLength(9);
     expect(model.pieceOf(model.light)).toBe('lens');
+    for (const piece of LED_PIECES) expect(model.pickables.some((mesh) => model.pieceOf(mesh) === piece), piece).toBe(true);
+    model.dispose();
+  });
+
+  it('has its lead frame, chip and wire sealed inside the lens, the chip on the lens’s axis in the cathode’s cup', () => {
+    const model = buildLed(shell);
+    model.root.updateWorldMatrix(true, true);
+    const boxOf = (piece: string) => {
+      const group = model.root.getObjectByName(piece);
+      if (!group) throw new Error(`no ${piece}`);
+      return new THREE.Box3().setFromObject(group);
+    };
+    const axis = WP7113.spacing.mm / 2;
+    const lens = shellBox(shell, ['lens']);
+    for (const piece of ['anvil', 'post', 'die', 'bondWire']) {
+      const inside = boxOf(piece);
+      expect(lens.containsBox(inside), piece).toBe(true);
+      // Inside the lens's straight side, with more than half a millimetre of epoxy round it.
+      const side = KICAD.lens.mm / 2;
+      for (const x of [inside.min.x, inside.max.x]) for (const z of [inside.min.z, inside.max.z]) expect(Math.hypot(x - axis, z), piece).toBeLessThan(side - 0.6);
+      // Below where the dome starts to close in.
+      expect(inside.max.y, piece).toBeLessThan(lens.max.y - KICAD.lens.mm / 2);
+    }
+    // The chip is on the lens's axis, standing on the anvil's top, inside the cup.
+    const chip = boxOf('die');
+    expect(middleOf(chip).x).toBeCloseTo(axis, 4);
+    expect(middleOf(chip).z).toBeCloseTo(0, 4);
+    expect(chip.min.y).toBeCloseTo(INSIDE.anvilTop.mm, 4);
+    expect(Math.hypot(INSIDE.die.mm, INSIDE.die.mm) / 2).toBeLessThan(INSIDE.cupFloor.mm / 2);
+    // The anvil is the cathode's lead carried on, the post the anode's: each starts where its lead stops.
+    const cathode = shellBox(shell, ['cathode']);
+    const anode = shellBox(shell, ['anode']);
+    expect(boxOf('anvil').min.y).toBeCloseTo(cathode.max.y, 4);
+    expect(boxOf('anvil').min.x).toBeLessThanOrEqual(cathode.min.x + 1e-4);
+    expect(boxOf('post').min.y).toBeCloseTo(anode.max.y, 4);
+    expect(boxOf('post').max.x).toBeCloseTo(anode.max.x, 4);
+    // They don't touch: the wire is the only way across, from the chip's top onto the post.
+    expect(boxOf('post').min.x - boxOf('anvil').max.x).toBeGreaterThan(0.1);
+    const wire = boxOf('bondWire');
+    expect(wire.min.x).toBeLessThan(chip.max.x);
+    expect(wire.max.x).toBeGreaterThan(boxOf('post').min.x);
+    // And it clears the cup's rim on the way.
+    expect(wire.max.y).toBeGreaterThan(INSIDE.anvilTop.mm + INSIDE.cupHigh.mm + 0.1);
+    model.dispose();
+  });
+
+  it('draws the cup the right way out: its floor facing up and its outside facing away from the lens’s axis', () => {
+    const model = buildLed(shell);
+    const cup = model.pickables.filter((mesh) => model.pieceOf(mesh) === 'anvil')[1];
+    const at = cup.geometry.getAttribute('position');
+    const corners = cup.geometry.getIndex();
+    if (!corners) throw new Error('the cup has no faces');
+    const axis = WP7113.spacing.mm / 2;
+    const rim = INSIDE.cup.mm / 2;
+    let floors = 0;
+    let outsides = 0;
+    for (let t = 0; t < corners.count; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((n) => new THREE.Vector3().fromBufferAttribute(at, corners.getX(t + n)));
+      // The way a face looks is the way its corners go round.
+      const looks = b.clone().sub(a).cross(c.clone().sub(a));
+      if (looks.lengthSq() < 1e-12) continue;
+      const middle = a.clone().add(b).add(c).divideScalar(3);
+      if ([a, b, c].every((p) => Math.abs(Math.hypot(p.x - axis, p.z) - rim) < 1e-3)) {
+        expect(looks.x * (middle.x - axis) + looks.z * middle.z).toBeGreaterThan(0);
+        outsides++;
+      }
+      if ([a, b, c].every((p) => Math.abs(p.y - INSIDE.anvilTop.mm) < 1e-3)) {
+        expect(looks.y).toBeGreaterThan(0);
+        floors++;
+      }
+    }
+    expect(floors).toBeGreaterThan(0);
+    expect(outsides).toBeGreaterThan(0);
     model.dispose();
   });
 

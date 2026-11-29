@@ -45,6 +45,19 @@ export const CHIP = {
   dot: drawn(0.8, 'the dot by pin 1, across: drawn as a circle, its size not printed'),
 } as const satisfies Record<string, Size>;
 
+/**
+ * What's inside the chip's black body: a small slab of silicon, the circuit itself, on a metal pad, with a fine wire
+ * from it out to each lead. That is how a package like this is built; the datasheet draws only its outside, so
+ * every size here is drawn, to fit inside the printed body.
+ */
+export const INSIDE = {
+  pad: drawn(3.4, 'the metal pad the silicon sits on, across and along'),
+  padThick: drawn(0.15, 'that pad, thick: the leads’ own thickness'),
+  die: drawn(2.6, 'the silicon, across and along'),
+  dieThick: drawn(0.25, 'the silicon, thick'),
+  wire: drawn(0.05, 'each wire, thick: far finer in the real thing, drawn to be seen'),
+} as const satisfies Record<string, Size>;
+
 /** The plastic and pins of KiCad's header, as the reused model has them: here, to place the board on it. */
 export const HEADER = {
   tall: printed(2.54, 'the plastic strip, tall (KiCad’s model)'),

@@ -9,8 +9,8 @@ import { resistor } from '../../kinds/resistor/model';
 import { RESISTOR_VALUES } from '../../kinds/resistor/model';
 import { shellOf } from '../shells/forTests';
 import { shellBox, type Shell } from '../shells/load';
-import { bandPlaces, buildResistor, paintOf, type Resistor3d } from './buildResistor';
-import { BANDS, BODY, CFR25, CFR25_RANGES, FITTED } from './cfr25';
+import { bandPlaces, buildResistor, paintOf, woundStrip, type Resistor3d } from './buildResistor';
+import { BANDS, BODY, CFR25, CFR25_RANGES, FITTED, GROOVE_TURNS, INSIDE } from './cfr25';
 import { RESISTOR_INFO, RESISTOR_PIECES } from './pieces';
 
 let shell: Shell;
@@ -91,13 +91,69 @@ describe('KiCad’s axial resistor, as a ¼ W carbon film resistor', () => {
 });
 
 describe('the resistor’s model', () => {
-  it('has a piece for the body, the bands and the leads, each with a card and one mesh', () => {
+  it('has a piece for the body, the bands, the leads and each thing the body covers, each with a card and one mesh', () => {
     const model = buildResistor(shell, 330);
     expect(model.pieces).toEqual(RESISTOR_PIECES);
     expect(Object.keys(RESISTOR_INFO).sort()).toEqual([...RESISTOR_PIECES].sort());
-    expect(model.pickables).toHaveLength(3);
+    expect(model.pickables).toHaveLength(RESISTOR_PIECES.length);
     for (const piece of RESISTOR_PIECES) expect(model.pieceOf(meshOf(model, piece))).toBe(piece);
     model.dispose();
+  });
+
+  it('has its rod, its carbon and its caps inside the body, clear of the lacquer, and is no bigger outside for them', () => {
+    const model = buildResistor(shell, 330);
+    model.root.updateWorldMatrix(true, true);
+    const boxOf = (piece: string) => new THREE.Box3().setFromObject(meshOf(model, piece));
+    const body = boxOf('body');
+    for (const piece of ['rod', 'film', 'caps']) {
+      expect(body.containsBox(boxOf(piece)), piece).toBe(true);
+      // Clear of the waist, the narrowest the body gets, by a tenth of a millimetre or more.
+      expect(sizeOf(boxOf(piece)).y / 2, piece).toBeLessThan(BODY.waist.mm - 0.05);
+    }
+    // Each cap sits where the body is full width, not out in its rounded end.
+    const corners = meshOf(model, 'caps').geometry.getAttribute('position');
+    const capReach = INSIDE.cap.mm / 2;
+    const bodyAt = shell.body.getAttribute('position');
+    for (let c = 0; c < corners.count; c++) {
+      const out = Math.hypot(corners.getY(c) - BODY.axis.mm, corners.getZ(c));
+      if (out < capReach - 1e-3) continue;
+      // The body's own surface at that place along it, no further in than the cap.
+      let surface = Infinity;
+      for (let b = 0; b < bodyAt.count; b++) {
+        if (Math.abs(bodyAt.getX(b) - corners.getX(c)) < 0.12) surface = Math.min(surface, Math.hypot(bodyAt.getY(b) - BODY.axis.mm, bodyAt.getZ(b)));
+      }
+      if (surface !== Infinity) expect(surface).toBeGreaterThan(capReach);
+    }
+    // The carbon lies on the rod, between the caps.
+    expect(boxOf('film').min.x).toBeCloseTo(INSIDE.capFrom.mm + INSIDE.capLong.mm, 3);
+    expect(sizeOf(boxOf('film')).y / 2).toBeCloseTo(INSIDE.rod.mm / 2 + INSIDE.film.mm, 3);
+    // The outside is KiCad's still.
+    expect(sizeOf(boxOf('body')).x).toBeCloseTo(sizeOf(shellBox(shell, ['body'])).x, 4);
+    model.dispose();
+  });
+
+  it('winds the carbon’s strip round the rod the number of turns it says, its face looking outward, with a groove between turns', () => {
+    const strip = woundStrip(0, 4, 1, GROOVE_TURNS, INSIDE.groove.mm);
+    const at = strip.getAttribute('position');
+    const facing = strip.getAttribute('normal');
+    let turned = 0;
+    let before = Math.atan2(at.getZ(0), at.getY(0) - BODY.axis.mm);
+    for (let c = 0; c < at.count; c++) {
+      const radial = new THREE.Vector3(0, at.getY(c) - BODY.axis.mm, at.getZ(c)).normalize();
+      const normal = new THREE.Vector3(facing.getX(c), facing.getY(c), facing.getZ(c));
+      expect(normal.dot(radial)).toBeGreaterThan(0.9);
+      if (c % 2 === 0) {
+        const angle = Math.atan2(at.getZ(c), at.getY(c) - BODY.axis.mm);
+        turned += Math.atan2(Math.sin(angle - before), Math.cos(angle - before));
+        before = angle;
+      }
+    }
+    expect(turned / (Math.PI * 2)).toBeCloseTo(GROOVE_TURNS, 3);
+    // The strip is as wide as leaves the groove between one turn and the next.
+    const wide = at.getX(1) - at.getX(0);
+    const perTurn = (4 - wide) / GROOVE_TURNS;
+    expect(perTurn - wide).toBeCloseTo(INSIDE.groove.mm, 4);
+    strip.dispose();
   });
 
   it('leaves KiCad’s shapes as they were for the next resistor built from them', () => {

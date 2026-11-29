@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { centresApart, meshedWith, onShaftOf, spurGear, turnOf, type Turning } from '../core/gears';
 import { box, cylinder } from '../core/geometry';
-import type { FinishName } from '../core/materials';
+import { materialFor, type FinishName } from '../core/materials';
 import { kit, type Model3d } from '../core/model';
 import type { PinDecl } from '../core/units';
 import { SERVO_PIECES, type ServoPiece } from './pieces';
-import { SG90, SHAPE } from './sg90';
+import { INSIDE, SERVO_TEETH, SG90, SHAPE } from './sg90';
 
 /**
  * The SG90 as three.js meshes (docs/3d.md), one group per piece, built from the sizes on TowerPro's page (sg90.ts).
@@ -19,6 +20,8 @@ export interface Servo3d extends Model3d<ServoPiece> {
   readonly arm: THREE.Mesh;
   /** Where the output shaft's axis is, in the model's own frame: what the arm turns about. */
   readonly axis: readonly [x: number, z: number];
+  /** How many times the motor's gear turns for one turn of the arm, as the gears drawn work out. */
+  readonly motorTurns: number;
 }
 
 /** What each piece is made of (docs/3d.md §4): stand-ins. */
@@ -27,16 +30,33 @@ const MADE_OF: Readonly<Record<ServoPiece, FinishName>> = {
   shaft: 'whiteBody',
   horn: 'whiteBody',
   wires: 'blackBody',
+  // Plastic gears, drawn white; a steel can; a dark body for the sensor; a board the green of Bench's others.
+  gears: 'whiteBody',
+  motor: 'steel',
+  pot: 'greyBody',
+  board: 'greenMask',
 };
+
+/** A gear built flat in x–y, stood up: its axis along y from `y`, a tooth pointing along +x. */
+const stood = (gear: THREE.BufferGeometry, y: number) => gear.rotateX(-Math.PI / 2).translate(0, y, 0);
+
+/** A big gear with a small one on top of it, as one shape: the pair turns as one. */
+function pair(big: number, small: number, module: number, thick: number, smallLong: number, bore: number): THREE.BufferGeometry {
+  const parts = [spurGear(big, module, thick, bore), spurGear(small, module, smallLong, bore).translate(0, 0, thick)];
+  const whole = mergeGeometries(parts);
+  for (const part of parts) part.dispose();
+  return whole;
+}
 
 /** The three wires' colours, as the one-page SG90 sheet names them: ground, supply, signal. Paint, by eye. */
 export const WIRE_PAINT = { gnd: '#6b4a2b', vcc: '#c8372d', signal: '#e8862a' } as const;
 
 export function buildServo(): Servo3d {
-  // Taken apart: the arm lifts off the shaft, and the shaft out of the case.
-  const lift: Record<ServoPiece, number> = { case: 0, wires: 0, shaft: 6, horn: 12 };
+  // Taken apart: what's in the case lifts out above it, the board lowest and the gears highest, then the shaft and
+  // the arm above them.
+  const lift: Record<ServoPiece, number> = { case: 0, wires: 0, board: 27, motor: 28, pot: 28, gears: 31, shaft: 33, horn: 36 };
   const k = kit(SERVO_PIECES, MADE_OF, lift);
-  const { add } = k;
+  const { add, addInside } = k;
   const s = SG90;
   const half = s.long.mm / 2;
   const shaftX = half - SHAPE.shaftFromEnd.mm;
@@ -60,6 +80,56 @@ export function buildServo(): Servo3d {
   hub.dispose();
   blade.dispose();
   arm.position.set(shaftX, s.shaftTop.mm, 0);
+
+  // What's in the case (sg90.ts, INSIDE). The gears: the output shaft's own at the top, and below it three pairs,
+  // each a big gear with a small one on it, by turns on a pin beside the output shaft and loose on the shaft itself;
+  // the motor's gear turns the lowest. Each pair is a layer higher than the one that turns it.
+  const i = INSIDE;
+  const t = SERVO_TEETH;
+  const m = i.module.mm;
+  const pinX = shaftX - centresApart(t.small, t.big, m);
+  const motorX = pinX - centresApart(t.motor, t.first, m);
+  const layer = (n: number) => i.gearsFrom.mm + n * (i.gearThick.mm + i.gearGap.mm);
+  const bore = i.outputInside.mm;
+  const firstPair = addInside('gears', stood(pair(t.first, t.small, m, i.gearThick.mm, i.smallLong.mm, i.pin.mm), layer(0)));
+  const secondPair = addInside('gears', stood(pair(t.big, t.small, m, i.gearThick.mm, i.smallLong.mm, bore), layer(1)));
+  const thirdPair = addInside('gears', stood(pair(t.big, t.small, m, i.gearThick.mm, i.smallLong.mm, i.pin.mm), layer(2)));
+  // The last gear, and the output shaft inside the case: up from the sensor, through the loose pair, to the case's top.
+  const potTop = i.potFrom.mm + i.potHigh.mm;
+  const last = [stood(spurGear(t.big, m, i.gearThick.mm), layer(3)), cylinder(bore / 2, potTop, s.caseTop.mm, 0, 0, 24).toNonIndexed()];
+  const lastGear = addInside('gears', mergeGeometries(last));
+  for (const part of last) part.dispose();
+  const motorGear = addInside('gears', stood(spurGear(t.motor, m, i.gearThick.mm + 2 * i.gearGap.mm), layer(0) - i.gearGap.mm));
+  for (const onPin of [firstPair, thirdPair]) onPin.position.x = pinX;
+  for (const onShaft of [secondPair, lastGear]) onShaft.position.x = shaftX;
+  motorGear.position.x = motorX;
+  // The pin the first and third pairs turn on: it doesn't turn.
+  addInside('gears', cylinder(i.pin.mm / 2, layer(0) - 0.7, layer(2) + i.gearThick.mm + i.smallLong.mm + 0.3, pinX, 0, 12), k.own(materialFor('steel')));
+
+  // How each turns for a turn of the arm. Angles go round as the arm's do: from +x towards −z. The pin is back
+  // along the body (−x) from the output shaft, and the motor further back still.
+  const lastTurning: Turning = { teeth: t.big, rest: 0, rate: 1 };
+  const thirdTurning = meshedWith(lastTurning, t.small, Math.PI);
+  const secondTurning = meshedWith(onShaftOf(thirdTurning, t.big), t.small, 0);
+  const firstTurning = meshedWith(onShaftOf(secondTurning, t.big), t.small, Math.PI);
+  const motorTurning = meshedWith(onShaftOf(firstTurning, t.first), t.motor, Math.PI);
+
+  // The motor, standing at the end away from the shaft, its own shaft up to its gear.
+  const motorTop = i.motorFrom.mm + i.motorHigh.mm;
+  const motor = [cylinder(i.motor.mm / 2, i.motorFrom.mm, motorTop, motorX, 0, 32), cylinder(i.motorShaft.mm / 2, motorTop, layer(0) + i.gearThick.mm, motorX, 0, 12)];
+  addInside('motor', mergeGeometries(motor));
+  for (const part of motor) part.dispose();
+
+  // The position sensor under the output shaft, on three legs down to the board.
+  const boardTop = i.board.mm + i.boardThick.mm;
+  addInside('pot', cylinder(i.pot.mm / 2, i.potFrom.mm, potTop, shaftX, 0, 32));
+  const legs = [-1, 0, 1].map((n) => box(i.potLeg.mm, i.potFrom.mm - boardTop, i.potLeg.mm, shaftX + i.pot.mm / 2 - i.potLeg.mm, (i.potFrom.mm + boardTop) / 2, n * i.potLegsApart.mm));
+  addInside('pot', mergeGeometries(legs), k.own(materialFor('tin')));
+  for (const leg of legs) leg.dispose();
+
+  // The board across the bottom, with its chip, under the motor.
+  addInside('board', box(s.long.mm - 2 * i.boardInset.mm, i.boardThick.mm, s.wide.mm - 2 * i.boardInset.mm, 0, i.board.mm + i.boardThick.mm / 2, 0));
+  addInside('board', box(i.chip.mm, i.chipHigh.mm, i.chip.mm, motorX + 2, boardTop + i.chipHigh.mm / 2, 0), k.own(materialFor('blackBody')));
 
   // The three wires, out of the end away from the shaft, low down: ground, supply, signal, each in its own colour.
   // They leave the case side by side and spread out to their ends, so each end can be pointed at on its own.
@@ -86,8 +156,14 @@ export function buildServo(): Servo3d {
   const origin = [out, SHAPE.wireUp.mm, wireAt(0)] as const;
   const base = k.model(origin, [pin('gnd', 'GND (brown)', 0), pin('vcc', 'V+ (red)', 1), pin('signal', 'signal (orange)', 2)], anchors);
   const setAngle = (degrees: number) => {
-    arm.rotation.y = (degrees * Math.PI) / 180;
+    const turned = (degrees * Math.PI) / 180;
+    arm.rotation.y = turned;
+    lastGear.rotation.y = turnOf(lastTurning, turned);
+    thirdPair.rotation.y = turnOf(thirdTurning, turned);
+    secondPair.rotation.y = turnOf(secondTurning, turned);
+    firstPair.rotation.y = turnOf(firstTurning, turned);
+    motorGear.rotation.y = turnOf(motorTurning, turned);
   };
   setAngle(90);
-  return { ...base, setAngle, arm, axis: [shaftX - origin[0], -origin[2]] };
+  return { ...base, setAngle, arm, axis: [shaftX - origin[0], -origin[2]], motorTurns: motorTurning.rate };
 }

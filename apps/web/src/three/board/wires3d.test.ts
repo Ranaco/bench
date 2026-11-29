@@ -457,3 +457,19 @@ describe('wire colours', () => {
     expect(signal).not.toBe(other);
   });
 });
+
+describe('a wire’s two sizes', () => {
+  it('are its sleeve, as printed for 22 AWG hook-up wire, and the copper in it, from the engine’s own jumper', async () => {
+    const { CORE_MM, CORE_RADIUS, WIRE_MM, WIRE_RADIUS } = await import('./wires3d');
+    const { UNITS_PER_MM } = await import('./scale');
+    // 0.058 inch outside, printed (docs/3d-sizes.md).
+    expect(WIRE_MM).toBeCloseTo(0.058 * 25.4, 2);
+    // 22 AWG by ASTM B258: 0.127 mm × 92^(14/39). Through x-ray this is all of a wire that's drawn.
+    expect(CORE_MM).toBeCloseTo(0.127 * 92 ** ((36 - 22) / 39), 9);
+    expect(CORE_MM).toBeCloseTo(0.644, 3);
+    expect(CORE_RADIUS).toBeCloseTo((CORE_MM / 2) * UNITS_PER_MM, 12);
+    expect(WIRE_RADIUS).toBeCloseTo((WIRE_MM / 2) * UNITS_PER_MM, 12);
+    // The copper is well inside its sleeve: under half as thick.
+    expect(CORE_MM / WIRE_MM).toBeLessThan(0.5);
+  });
+});

@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { box, cylinder } from '../core/geometry';
+import { box, cylinder, tube } from '../core/geometry';
 import type { FinishName } from '../core/materials';
 import { kit, type Model3d } from '../core/model';
 import type { PinDecl } from '../core/units';
-import { OUTSIDE } from './faulhaber';
+import { INSIDE, OUTSIDE } from './faulhaber';
 import { FAULHABER_PIECES, type FaulhaberPiece } from './pieces';
 
 export interface FaulhaberModel extends Model3d<FaulhaberPiece> {
@@ -18,14 +18,35 @@ const FINISH: Readonly<Record<FaulhaberPiece, FinishName>> = {
   endCap: 'blackBody',
   plusTerminal: 'tin',
   minusTerminal: 'tin',
+  // No magnet's finish is measured, nor the precious metals': steel and gold stand in, and their cards say so.
+  magnet: 'steel',
+  coil: 'copper',
+  commutator: 'gold',
+  brushes: 'gold',
 };
 /** Taken apart, how far each piece lifts clear of the housing, mm. */
-const LIFT: Readonly<Record<FaulhaberPiece, number>> = { housing: 0, frontBoss: 8, shaft: 16, endCap: -8, plusTerminal: -14, minusTerminal: -14 };
+const LIFT: Readonly<Record<FaulhaberPiece, number>> = {
+  housing: 0,
+  frontBoss: 8,
+  shaft: 16,
+  endCap: -8,
+  plusTerminal: -14,
+  minusTerminal: -14,
+  magnet: 26,
+  coil: 38,
+  commutator: 50,
+  brushes: -22,
+};
 
 /** A cylinder along the motor's axis (z), from `z0` to `z1`. */
 function along(radius: number, z0: number, z1: number): THREE.BufferGeometry {
   // Built standing up, then laid over: what was up (y) now points along z.
   return cylinder(radius, z0, z1).rotateX(Math.PI / 2);
+}
+
+/** A tube along the axis, likewise. */
+function tubeAlong(outer: number, inner: number, z0: number, z1: number): THREE.BufferGeometry {
+  return tube(outer, inner, z0, z1).rotateX(Math.PI / 2);
 }
 
 /**
@@ -50,7 +71,26 @@ export function buildFaulhaber(): FaulhaberModel {
   const tip = front + o.shaftEnd.mm;
   const rod = k.add('shaft', along(radius, front + o.bearingEnd.mm, tip));
   const line = k.add('shaft', box(0.5, 0.1, 3, 0, radius, tip - 2), k.own(new THREE.MeshStandardMaterial({ color: '#1c1c1e', roughness: 0.6 })));
-  shaft.add(rod, line);
+  // Inside, it runs on back through the magnet to the commutator.
+  const i = INSIDE;
+  const inner = k.addInside('shaft', along(radius, i.shaftFrom.mm, front + o.bearingEnd.mm));
+  shaft.add(rod, line, inner);
+
+  // What's inside (faulhaber.ts, INSIDE). The magnet stays still, fixed at the front; the coil is a cup round it,
+  // carried at the back by a plate on the shaft, with the commutator behind that; a brush from each terminal rests
+  // on the commutator. The coil and the commutator turn with the shaft: each in a group of its own that does.
+  const magnetEnd = front - o.stepThick.mm - i.wall.mm;
+  k.addInside('magnet', tubeAlong(i.magnet.mm / 2, i.magnetBore.mm / 2, magnetEnd - i.magnetLong.mm, magnetEnd));
+  const plateEnd = i.plateFrom.mm + i.plate.mm;
+  const coilTurns = new THREE.Group();
+  k.groups.coil.add(coilTurns);
+  coilTurns.add(k.addInside('coil', tubeAlong(i.coil.mm / 2, i.coil.mm / 2 - i.coilWall.mm, plateEnd, plateEnd + i.coilLong.mm)));
+  const commutatorTurns = new THREE.Group();
+  k.groups.commutator.add(commutatorTurns);
+  commutatorTurns.add(
+    k.addInside('commutator', along(i.coil.mm / 2, i.plateFrom.mm, plateEnd), k.own(new THREE.MeshStandardMaterial({ color: '#262525', roughness: 0.55 }))),
+    k.addInside('commutator', along(i.commutator.mm / 2, i.plateFrom.mm - i.commutatorLong.mm, i.plateFrom.mm)),
+  );
 
   k.add('endCap', along(o.capAcross.mm / 2, -o.cap.mm, 0));
   // The terminals: flat tabs out of the back, one each side of the axis.
@@ -59,6 +99,9 @@ export function buildFaulhaber(): FaulhaberModel {
   const tab = (x: number) => box(o.terminalThick.mm, o.terminalWide.mm, o.terminalEnd.mm - o.cap.mm, x, 0, (back - o.cap.mm) / 2);
   k.add('plusTerminal', tab(-half));
   k.add('minusTerminal', tab(half));
+  // A brush from each terminal in to the commutator.
+  const reach = half - i.commutator.mm / 2;
+  for (const side of [-1, 1]) k.addInside('brushes', box(reach, i.brushWide.mm, i.brush.mm, side * (i.commutator.mm / 2 + reach / 2), 0, i.brushFrom.mm));
 
   const pins: PinDecl[] = [
     { id: 'plus', name: '+', at: [0, 0, 0], direction: [0, 0, -1], widthMm: o.terminalWide.mm },
@@ -73,7 +116,7 @@ export function buildFaulhaber(): FaulhaberModel {
   return {
     ...base,
     setShaft(angle) {
-      shaft.rotation.z = angle;
+      for (const turning of [shaft, coilTurns, commutatorTurns]) turning.rotation.z = angle;
     },
   };
 }

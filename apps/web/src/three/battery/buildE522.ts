@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { cylinder, extrudeUp, tube } from '../core/geometry';
+import { box, cylinder, extrudeUp, tube } from '../core/geometry';
 import type { FinishName } from '../core/materials';
 import { kit, type Model3d } from '../core/model';
 import type { PinDecl } from '../core/units';
-import { CASE_HIGH, OUTSIDE } from './e522';
+import { CASE_HIGH, INSIDE, OUTSIDE } from './e522';
 import { E522_PIECES, type E522Piece } from './pieces';
 
 const FINISH: Readonly<Record<E522Piece, FinishName>> = {
@@ -11,9 +11,15 @@ const FINISH: Readonly<Record<E522Piece, FinishName>> = {
   top: 'blackBody',
   plusSnap: 'steel',
   minusSnap: 'steel',
+  // Each cell is a small steel can.
+  sixCells: 'steel',
+  straps: 'tin',
 };
-/** Taken apart, how far each piece lifts clear of the one below, mm. */
-const LIFT: Readonly<Record<E522Piece, number>> = { jacket: 0, top: 10, plusSnap: 18, minusSnap: 18 };
+/**
+ * Taken apart, how far each piece lifts clear of the one below, mm. The straps go with the cells they're welded to:
+ * half of them are under the cells, and would be lifted up through them otherwise.
+ */
+const LIFT: Readonly<Record<E522Piece, number>> = { jacket: 0, top: 62, plusSnap: 70, minusSnap: 70, sixCells: 46, straps: 46 };
 
 /** A rectangle with rounded corners, centred, for extrudeUp. */
 function rounded(halfX: number, halfY: number, r: number): THREE.Shape {
@@ -47,6 +53,23 @@ export function buildE522(): Model3d<E522Piece> {
   const minusX = o.apart.mm / 2;
   k.add('plusSnap', cylinder(o.stud.mm / 2, CASE_HIGH, o.high.mm, plusX, 0));
   k.add('minusSnap', tube(o.socket.mm / 2, o.socket.mm / 2 - o.socketWall.mm, CASE_HIGH, o.high.mm, minusX, 0));
+
+  // What's inside (e522.ts, INSIDE): six cells standing three by two, strapped top and bottom into one chain.
+  const i = INSIDE;
+  const across = [-i.cell.mm, 0, i.cell.mm];
+  const deep = [-i.cell.mm / 2, i.cell.mm / 2];
+  const feet = i.cellFrom.mm;
+  const heads = feet + i.cellHigh.mm;
+  for (const x of across) for (const z of deep) k.addInside('sixCells', cylinder(i.cell.mm / 2, feet, heads, x, z, 24));
+  // On top, each front cell to the one behind it; underneath, each pair to the next along; and up to the snaps.
+  for (const x of across) k.addInside('straps', box(i.strapWide.mm, i.strap.mm, i.cell.mm, x, heads + i.strap.mm / 2, 0));
+  for (const [x, z] of [
+    [-i.cell.mm / 2, deep[0]],
+    [i.cell.mm / 2, deep[1]],
+  ] as const) {
+    k.addInside('straps', box(i.cell.mm, i.strap.mm, i.strapWide.mm, x, feet - i.strap.mm / 2, z));
+  }
+  for (const x of [plusX, minusX]) k.addInside('straps', box(i.strapWide.mm, below - heads - i.strap.mm, i.strap.mm, x, (heads + i.strap.mm + below) / 2, 0));
 
   const pins: PinDecl[] = [
     { id: 'plus', name: '+', at: [0, 0, 0], direction: [0, 1, 0], widthMm: o.stud.mm },

@@ -83,6 +83,21 @@ describe('Pololu’s TB6612FNG carrier', () => {
     expect(new Set(Object.values(CARRIER_PINS)).size).toBe(16);
   });
 
+  it('has its silicon and bond wires inside the chip’s body, and is no taller for them', () => {
+    const body = model.root.getObjectByName('chip')?.children[0];
+    if (!body) throw new Error('no chip body');
+    model.root.updateWorldMatrix(true, true);
+    const shell = new THREE.Box3().setFromObject(body);
+    expect(sizeOf(shell).x).toBeCloseTo(CHIP.wide.mm, 4);
+    for (const piece of ['die', 'wires']) expect(shell.containsBox(boxOf(piece)), piece).toBe(true);
+    // The silicon is well inside: under half the body across.
+    expect(sizeOf(boxOf('die')).x).toBeLessThan(CHIP.wide.mm * 0.65);
+    // One mesh of 24 wires: a lead's worth each side.
+    const wires = model.pickables.filter((mesh) => model.pieceOf(mesh) === 'wires');
+    expect(wires).toHaveLength(1);
+    expect(sizeOf(boxOf('chip')).y).toBeLessThanOrEqual(1.6 + 0.01);
+  });
+
   it('says what every piece is and where its shape comes from', () => {
     for (const piece of CARRIER_PIECES) {
       expect(CARRIER_INFO[piece].name.length).toBeGreaterThan(0);

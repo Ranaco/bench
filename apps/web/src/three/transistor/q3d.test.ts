@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { boxOf } from '../core/model';
+import { boxOf, isInside } from '../core/model';
 import { buildTransistor } from './buildTransistor';
 import { Q_INFO, Q_PIECES } from './pieces';
 import { CASE } from './to92';
@@ -53,6 +53,12 @@ describe('the transistor in 3D', () => {
       const inside = boxOfPiece(model.root, name);
       expect(body.containsBox(inside), name).toBe(true);
     }
+    // What's marked as inside the part (drawn on the board only when it's looked through): those three, and the
+    // collector's flag the chip sits on. The legs themselves come out of the body, so they aren't.
+    const marked = model.pickables.filter(isInside);
+    expect([...new Set(marked.map((mesh) => model.pieceOf(mesh)))].sort()).toEqual(['baseWire', 'chip', 'collectorLeg', 'emitterWire']);
+    expect(marked.filter((mesh) => model.pieceOf(mesh) === 'collectorLeg')).toHaveLength(1);
+    for (const mesh of marked) expect(body.containsBox(new THREE.Box3().setFromObject(mesh)), model.pieceOf(mesh)).toBe(true);
     model.dispose();
   });
 
@@ -79,6 +85,31 @@ describe('the transistor in 3D', () => {
     expect(bottom('emitterLayer')).toBeGreaterThan(bottom('baseLayer'));
     model.setLayers(false);
     expect(boxOf(model).max.x).toBeCloseTo(without.max.x, 9);
+    model.dispose();
+  });
+
+  it('stands the sketch at whichever side of the body it’s asked to, its labels with it, and at its own +x when it isn’t', () => {
+    const model = buildTransistor();
+    const at = (id: string) => {
+      const anchor = model.anchors[id];
+      anchor.updateWorldMatrix(true, false);
+      return anchor.getWorldPosition(new THREE.Vector3());
+    };
+    const body = boxOfPiece(model.root, 'body');
+    const middle = { x: (body.min.x + body.max.x) / 2 };
+    model.setLayers(true);
+    const beside = at('baseLayer');
+    expect(beside.x).toBeGreaterThan(body.max.x);
+    // Half-way round: at the other side of the body, as far from its upright, at the same height.
+    model.setLayers(true, Math.PI);
+    const other = at('baseLayer');
+    expect(other.x - middle.x).toBeCloseTo(-(beside.x - middle.x), 6);
+    expect(other.y).toBeCloseTo(beside.y, 9);
+    expect(boxOfPiece(model.root, 'collectorLayer').max.x).toBeLessThan(body.min.x);
+    // Hidden and shown again with nothing said: back at its own +x.
+    model.setLayers(false);
+    model.setLayers(true);
+    expect(at('baseLayer').x).toBeCloseTo(beside.x, 9);
     model.dispose();
   });
 

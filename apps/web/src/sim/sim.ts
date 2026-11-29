@@ -39,6 +39,8 @@ function message(error: unknown): string {
 const MAX_BACKLOG = 0.25;
 /** How much asked-for time the pace is worked out over, s. */
 const PACE_SECONDS = 0.5;
+/** The slowest the board can be asked to run, of full speed: slow motion, never a standstill. */
+const SLOWEST = 0.02;
 
 /** How often, at most, a board that's catching up tells its listeners where it's got to, ms: about once a frame. */
 const SHOWN_EVERY_MS = 12;
@@ -82,6 +84,8 @@ export class BoardSim {
   private asked = 0;
   private moved = 0;
   private pace = 1;
+  /** How fast the circuit's time passes against the clock's (see `setSpeed`). */
+  private speed = 1;
   /** How far each wire's flow dots have travelled, by wire id. */
   private readonly flows = new Map<string, number>();
   /** Each part's average current over the last frame's ticks: what the flow dots show. */
@@ -264,11 +268,29 @@ export class BoardSim {
   }
 
   /**
-   * Advances the circuit by `dt` seconds and tells every listener. With a program on the board, time that moves goes
-   * through advance(), so the program keeps up; a step that doesn't move time (an edit, a button pressed) re-solves
-   * right away, without running it.
+   * Slow motion: how fast the circuit's time passes against the clock's, 1 as it happens, less to slow the whole
+   * board down (while a part is looked at close up). Everything on it slows together, because all of it runs on the
+   * circuit's time: currents' dots, a motor's shaft, a program's delays, what's printed to Serial. Nothing is worked
+   * out differently, so every reading is what it was; and `pace` still says how well the board keeps up with what
+   * it's asked for, which is now less.
    */
-  step(dt: number): void {
+  setSpeed(speed: number): void {
+    this.speed = Math.min(1, Math.max(SLOWEST, speed));
+  }
+
+  /** How fast the circuit's time passes against the clock's now: 1 unless it's in slow motion. */
+  getSpeed(): number {
+    return this.speed;
+  }
+
+  /**
+   * A frame of the clock's time, `seconds` long: the circuit moves on by that much at full speed, by less in slow
+   * motion (`setSpeed`), and every listener is told. With a program on the board, time that moves goes through
+   * advance(), so the program keeps up; a step that doesn't move time (an edit, a button pressed) re-solves right
+   * away, without running it.
+   */
+  step(seconds: number): void {
+    const dt = seconds > 0 ? seconds * this.speed : seconds;
     if (this.programs.active && dt > 0) {
       void this.advance(dt);
       return;

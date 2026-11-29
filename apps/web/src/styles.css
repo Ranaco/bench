@@ -155,6 +155,8 @@ input {
   position: absolute;
   top: 12px;
   right: 12px;
+  /* Over the layer that puts the board out of focus round a part (Focus): these still work then. */
+  z-index: 1;
   display: flex;
   gap: 2px;
   padding: 2px;
@@ -206,10 +208,21 @@ input {
   background: var(--surface);
 }
 
+/* Through x-ray nothing on the board is in colour: what glows blue as a rule (a picked part's ring) is white. */
+.board.xray-on {
+  --holo: #ffffff;
+}
+
+/* How the board is looked at: three choices where 2D/3D has two, so half as wide again. */
+.view-switch .segmented[aria-label='Look'] {
+  width: 186px;
+}
+
 .view-switch .segmented button {
   padding: 5px 8px;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .view-trace {
@@ -250,12 +263,6 @@ input {
 .view-trace[aria-expanded='true'] {
   border-color: color-mix(in srgb, var(--holo) 45%, transparent);
   color: var(--holo);
-}
-
-/* The heat map's toggle, lit in the scale's own orange while it's on. */
-.view-heat[aria-pressed='true'] {
-  border-color: color-mix(in srgb, #ff8f1f 60%, transparent);
-  color: #ffb14d;
 }
 
 /*
@@ -536,6 +543,11 @@ input {
   pointer-events: none;
 }
 
+/* With a part in focus, the row that says so is where the note would be: the note goes under it. */
+.pane-board:has(.focus-bar) .pace-note {
+  top: 58px;
+}
+
 /* The 3D parts, over the tilted board and under the meter: they take no pointer events (the board asks them). */
 .board-3d-layer,
 .board-3d {
@@ -627,6 +639,229 @@ input {
 
 .pad-volts {
   color: var(--holo);
+}
+
+/* Looked through, in 3D: what the piece under the pointer is, beside the pointer (three/board/PieceTip.tsx). It is
+   moved to where the pointer is, not laid out there. Only to look at: a press goes through it to the board. It has
+   no colour in it, as nothing looked through has. */
+.piece-tip {
+  --holo: #ffffff;
+
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 264px;
+  padding: 7px 10px 8px;
+  border: 1px solid color-mix(in srgb, var(--holo) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+.piece-tip p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.piece-tip-name {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.piece-tip-name strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.piece-tip-name span {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.piece-tip-does {
+  margin-top: 3px;
+  color: var(--muted);
+}
+
+/* The callout: beside the one part selected in 3D, what it's doing right now, with a line to it (docs/3d.md §13).
+   Only to look at: presses go through it to the board. */
+.callout {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Looked at for heat or through x-ray, what glows blue as a rule is white: that blue is a colour of the heat scale. */
+.callout.plain {
+  --holo: #ffffff;
+}
+
+.callout-leader {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.callout-leader polyline {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+  opacity: 0.9;
+}
+
+.callout-leader circle {
+  fill: var(--bg);
+  stroke: var(--holo);
+  stroke-width: 1.5;
+}
+
+.callout-panel {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 8px 11px 9px;
+  border: 1px solid color-mix(in srgb, var(--holo) 50%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  backdrop-filter: blur(6px);
+}
+
+.callout-title {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.callout-title strong {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.callout-title span {
+  color: var(--muted);
+}
+
+.callout-flag {
+  margin: 0 0 4px;
+  color: var(--hot);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+/* A dial: an arc that fills as far as the thing has turned of its printed range, the reading in words beside it. */
+.callout-dial {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  margin: 0 0 8px;
+}
+
+.callout-dial svg {
+  flex: none;
+  overflow: visible;
+}
+
+.callout-dial path {
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.callout-dial .track {
+  stroke: var(--fill-raised);
+}
+
+.callout-dial .value {
+  stroke: var(--holo);
+  transition: stroke-dasharray 250ms linear;
+}
+
+.callout-dial.past .value {
+  stroke: var(--hot);
+}
+
+.callout-dial .target {
+  stroke: var(--text);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.callout-dial p {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  margin: 0 0 1px;
+}
+
+.callout-dial strong {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.callout-dial span {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .callout-dial .value {
+    transition: none;
+  }
+}
+
+.callout dl {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+}
+
+.callout dl div {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.callout dt {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.callout dd {
+  flex: none;
+  margin: 0;
+  color: var(--text);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* While a part is raised or lowered in 3D: its height, beside the pointer. */
@@ -2391,7 +2626,7 @@ kbd {
 
 /* On a touch screen, everything you tap is at least 44 px tall (docs/3d.md §6). */
 @media (pointer: coarse) {
-  .viewer .chip {
+  :is(.viewer, .focus-bar, .focus-pieces) .chip {
     min-height: 44px;
   }
 
@@ -2400,7 +2635,7 @@ kbd {
   }
 }
 
-.viewer .chip {
+:is(.viewer, .focus-bar, .focus-pieces) .chip {
   padding: 4px 10px;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -2415,23 +2650,23 @@ kbd {
     transform 120ms var(--ease-out);
 }
 
-.viewer .chip:active {
+:is(.viewer, .focus-bar, .focus-pieces) .chip:active {
   transform: scale(0.97);
 }
 
-.viewer .chip.on {
+:is(.viewer, .focus-bar, .focus-pieces) .chip.on {
   border-color: var(--faint);
   background: var(--fill-raised);
   color: var(--text);
 }
 
-.viewer .chip.off {
+:is(.viewer, .focus-bar, .focus-pieces) .chip.off {
   text-decoration: line-through;
   opacity: 0.6;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .viewer .chip:hover {
+  :is(.viewer, .focus-bar, .focus-pieces) .chip:hover {
     border-color: var(--faint);
     color: var(--text);
   }
@@ -3088,6 +3323,136 @@ kbd {
   margin: 8px 16px 16px;
   color: var(--muted);
   font-size: 14px;
+}
+
+/* Focus (docs/3d.md §12): the board a little out of focus everywhere but round the part (workspace/FocusInPlace.tsx).
+   Where the part is, and how far round it stays sharp, are set as the view moves. Nothing a press can land on. */
+.focus-blur {
+  position: absolute;
+  inset: 0;
+  background: rgb(5 6 9 / 0.42);
+  backdrop-filter: blur(4px);
+  /* Sharp to the part's own reach, then soft over half as far again. */
+  mask-image: radial-gradient(circle calc(var(--focus-r, 0px) * 1.5) at var(--focus-x, 50%) var(--focus-y, 50%), transparent 0, transparent 66%, #000 100%);
+  pointer-events: none;
+  animation: focus-dim 560ms ease-out;
+  transition: opacity 560ms ease-out;
+}
+
+.focus-blur.leaving {
+  opacity: 0;
+}
+
+/* While a part is in focus, nothing else on the board answers the pointer: presses go through the other parts, the
+   wires and the pins to the board behind them, which moves the view. */
+.board.focusing .part:not(.in-focus),
+.board.focusing .wire-line,
+.board.focusing .pin-group,
+.board.focusing [data-tool],
+.board.focusing [data-bend] {
+  pointer-events: none;
+}
+
+/* The focused part's pieces, along the bottom of the board, with the picked one's card above them. Laid out as
+   they are close up in the Part in 3D window (the same classes). */
+.focus-pieces {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 26px 12px 12px;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.8), transparent);
+  pointer-events: none;
+}
+
+.focus-pieces .viewer-card,
+.focus-pieces .viewer-pieces {
+  pointer-events: auto;
+}
+
+/* Labels on the part in focus, where its model's own label points are (three/board/FocusLabels.tsx): over the
+   layer that puts the rest of the board out of focus, as the part's callout is. Each is moved to its place. */
+.focus-labels {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.focus-labels .viewer-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* What's in focus, and the way back: one small row at the top of the board. */
+.focus-bar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 6px 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter: blur(6px);
+  transform: translateX(-50%);
+  animation: focus-dim 320ms ease-out;
+}
+
+/* The part's kind's own buttons, between Take it apart and Back: no room taken while there are none. */
+.focus-bar-tools {
+  display: contents;
+}
+
+.focus-bar p {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0 4px 0 0;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.focus-bar p strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.focus-bar p span {
+  color: var(--muted);
+}
+
+.focus-view {
+  position: absolute;
+  inset: 0;
+}
+
+@keyframes focus-dim {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-blur,
+  .focus-bar {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* A view with no readings of its own leaves no gap where they'd be. */
+.viewer-readout:empty {
+  display: none;
 }
 
 .viewer-loading {

@@ -3,9 +3,11 @@ import * as THREE from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { PartKind, PlacedPart, Rotation } from '../../builder/board';
 import { CATALOG, GRID, rotate } from '../../builder/catalog';
-import { pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf } from './place';
+import { cameraFrame } from '../../builder/homography';
+import { pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, turnTowards } from './place';
 import { MOTOR_MODELS } from '../../kinds/motor/model';
 import { SUPPLIES } from '../../kit';
+import { outsideBox } from '../core/model';
 import { withShellsServed } from '../shells/forTests';
 import { KIND3D, NO_MODEL_NEEDED } from './registry';
 
@@ -134,7 +136,8 @@ describe('models on the board', () => {
           const model = kind3d.build(part.props);
           if (!model) throw new Error(`${kind} builds nothing by default`);
           const placement = place(part, kind3d, model);
-          const box = new THREE.Box3().setFromObject(placement.group);
+          // The box the board measures a part by: its outside, whatever is turning inside it.
+          const box = outsideBox(placement.group);
           const intoBoard = model.pins.every((pin) => pin.direction[1] === -1);
           if (intoBoard) {
             // Its pins where they go into the table, and its leads' ends below it.
@@ -162,6 +165,32 @@ describe('models on the board', () => {
     });
   }
 
+  it('turns what a model stands beside itself across the view, front to the camera, however the part is turned and wherever it’s seen from', () => {
+    for (const rotation of [0, 90, 180, 270] as const) {
+      for (const azimuth of [0, 0.6, -2.2, Math.PI]) {
+        const frame = cameraFrame({ cx: 0, cy: 0, distance: 900, polar: 0.9, azimuth });
+        const group = new THREE.Group();
+        const model = new THREE.Group();
+        group.add(model);
+        setPose(group, poseOf({ id: 'p', kind: 'capacitor', label: 'C1', x: 120, y: -40, rotation, props: CATALOG.capacitor.defaults }));
+        // Something of the model's that points along its own x, and faces along its own z: turned as asked.
+        const extra = new THREE.Group();
+        model.add(extra);
+        extra.rotation.y = turnTowards(model, new THREE.Vector3(...frame.right));
+        extra.updateWorldMatrix(true, false);
+        const turn = extra.getWorldQuaternion(new THREE.Quaternion());
+        const along = new THREE.Vector3(1, 0, 0).applyQuaternion(turn);
+        const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(turn);
+        const said = `part turned ${String(rotation)}, seen from ${String(azimuth)}`;
+        // It points to the right of the view...
+        expect(along.dot(new THREE.Vector3(...frame.right)), said).toBeCloseTo(1, 9);
+        // ...and its front is towards the camera, as far as anything upright can be.
+        const level = new THREE.Vector3(frame.back[0], 0, frame.back[2]).normalize();
+        expect(facing.dot(level), said).toBeCloseTo(1, 9);
+      }
+    }
+  });
+
   it('turns a part a quarter clockwise on the board as a quarter turn about −y', () => {
     const kind3d = KIND3D.motor;
     if (!kind3d) throw new Error('no motor');
@@ -171,6 +200,30 @@ describe('models on the board', () => {
     const plus = (placement: typeof plain) => placement.pins.get('plus') ?? new THREE.Vector3();
     expect(plus(plain).z).toBeLessThan(200);
     expect(plus(turned).x).toBeGreaterThan(100);
+  });
+
+  it('has a card for every piece of every model, and no piece id shared by two different models of one kind: a kind’s cards are looked up by piece', () => {
+    const settings: readonly (readonly [PartKind, PlacedPart['props']])[] = [
+      ...modelled.map((kind) => [kind, CATALOG[kind].defaults] as const),
+      ...SUPPLIES.map((supply) => ['battery', { supply: supply.id }] as const),
+      ...MOTOR_MODELS.map((motor) => ['motor', { model: motor.id }] as const),
+    ];
+    const owner = new Map<string, string>();
+    for (const [kind, props] of settings) {
+      const kind3d = KIND3D[kind];
+      const model = kind3d?.build(props);
+      if (!kind3d || !model) throw new Error(`${kind} builds nothing`);
+      // Two models with the very same pieces are one model twice over (a pack of two cells, and of four): they share
+      // their cards rightly. Two that differ mustn't share a piece's id, or one of them shows the other's card.
+      const which = model.pieces.join(' ');
+      for (const piece of model.pieces) {
+        expect(Object.hasOwn(kind3d.info, piece), `${kind} ${kind3d.key(props)}: ${piece} has no card`).toBe(true);
+        const before = owner.get(`${kind} ${piece}`);
+        expect(before === undefined || before === which, `${kind}: ${piece} is a piece of two different models (${String(before)}; ${which})`).toBe(true);
+        owner.set(`${kind} ${piece}`, which);
+      }
+      model.dispose();
+    }
   });
 
   it('has a model for every supply and every motor in the kit: none shows a marker', () => {

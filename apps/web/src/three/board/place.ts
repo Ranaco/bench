@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { PlacedPart } from '../../builder/board';
 import { pinAt } from '../../builder/catalog';
 import type { Point } from '../../geometry';
-import type { Model3d } from '../core/model';
+import { outsideBox, type Model3d } from '../core/model';
 import type { Kind3d } from './kind3d';
 import { UNITS_PER_MM } from './scale';
 
@@ -35,7 +35,7 @@ export function place(part: PlacedPart, kind: Kind3d, model: Model3d): Placement
   const holder = new THREE.Group();
   holder.add(stance);
   holder.updateWorldMatrix(true, true);
-  const box = new THREE.Box3().setFromObject(stance);
+  const box = outsideBox(stance);
   const at = how.at ? new THREE.Vector3(...how.at).applyEuler(stance.rotation) : box.getCenter(new THREE.Vector3());
   stance.position.set(-at.x, -seatOf(model, stance, box), -at.z);
   holder.remove(stance);
@@ -67,6 +67,18 @@ export function setPose(group: THREE.Group, pose: Pose3d): void {
   group.position.set(pose.x, pose.lift, pose.y);
   group.rotation.y = -pose.angle;
   group.updateWorldMatrix(true, true);
+}
+
+/**
+ * How far round its own upright a standing model has to turn something that points along its own x (a foil pulled
+ * out of a roll, a sketch stood beside it) for it to point along `across` instead: a level direction in the world,
+ * the right-hand side of the view. Its front (its own z) is then towards whoever is looking. Turning by t about the
+ * upright takes x to (cos t, 0, -sin t).
+ */
+export function turnTowards(model: THREE.Object3D, across: THREE.Vector3): number {
+  model.updateWorldMatrix(true, false);
+  const own = across.clone().applyQuaternion(model.getWorldQuaternion(new THREE.Quaternion()).invert());
+  return Math.atan2(-own.z, own.x);
 }
 
 /** Which way each of the model's pins points in the world (along it, towards its end), by the part's own pin ids. */

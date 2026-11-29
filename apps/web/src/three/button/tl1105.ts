@@ -30,3 +30,23 @@ export const LEG = {
   up: drawn(1, 'how far up the body’s side a leg shows'),
   straight: drawn(2.6, 'how far below the board a leg is straight again, after its bow'),
 } as const satisfies Record<string, Size>;
+
+/**
+ * What's in the body. The datasheet says only "dome contact technology" and, in its schematic, that the two legs of
+ * a pair are joined; it draws nothing inside. So this is an illustration of how a switch like this works: each pair's
+ * legs are one strip of metal through the body, a springy dome's rim rests on one strip, and the other strip has a
+ * tongue out to a pad under the dome's middle. Pressing the cap pushes the middle of the dome down onto that pad.
+ * Every size is drawn, to fit inside the body, and which pair is which is drawn too.
+ */
+export const INSIDE = {
+  strip: drawn(0.3, 'each strip through the body, thick: the legs’ own thickness'),
+  dome: drawn(3.6, 'the dome, across'),
+  domeHigh: drawn(0.35, 'the dome’s middle, above its rim'),
+  rest: drawn(1.6, 'the tab the dome’s rim rests on, long'),
+  restWide: drawn(0.65, 'that tab, wide'),
+  tongue: drawn(0.6, 'the tongue out to the middle contact, wide'),
+  tongueUnder: drawn(0.2, 'how far the tongue passes under the dome’s rim, so they never touch'),
+  pad: drawn(0.9, 'the middle contact, across'),
+  stem: drawn(1.8, 'the cap’s stem, across'),
+  stemClear: drawn(0.05, 'the gap between the stem and the dome, at rest'),
+} as const satisfies Record<string, Size>;

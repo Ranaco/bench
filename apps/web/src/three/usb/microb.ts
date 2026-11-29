@@ -31,3 +31,21 @@ export const CABLE = {
 
 /** The two power wires' colours: the USB 2.0 specification's, table 6-1 (VBUS red, ground black). Paint, by eye. */
 export const WIRE_PAINT = { plus: '#c8372d', minus: '#2b2b2e' } as const;
+
+/**
+ * What's inside. A Micro-B plug has five contacts, numbered 1 to 5: VBUS (the 5 V), D−, D+, ID and ground (the
+ * Micro-USB specification's contact numbering). Bench's cable uses only the two power ones, so those are the two
+ * that have a wire: a copper conductor from each bared end, through the cable and the moulding, to its contact.
+ * The specification's drawings of the contacts aren't taken here: where they sit, their size and their spacing are
+ * drawn, to fit inside the printed shell, and so is which side contact 1 is on (the red wire's).
+ */
+export const INSIDE = {
+  contacts: 5,
+  contactPitch: drawn(0.6, 'from one contact to the next: drawn, so that the outer two line up with the wires'),
+  contactWide: drawn(0.35, 'each contact, wide'),
+  contactThick: drawn(0.15, 'each contact, thick'),
+  contactBack: drawn(3, 'how far each contact runs back into the moulding'),
+  contactShort: drawn(0.6, 'how far each contact stops short of the plug’s tip'),
+  contactBelow: drawn(0.3, 'the contacts, below the middle of the shell’s height'),
+  conductorGauge: 28,
+} as const;

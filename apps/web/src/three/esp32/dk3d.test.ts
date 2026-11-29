@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { ESP32_PINS } from '../../kinds/esp32/board';
+import { isInside } from '../core/model';
 import { buildDevKitC } from './buildDevKitC';
 import { BACK_ROW, BOARD, BOARD_PINS, FRONT_ROW, MODULE } from './devkitc';
 import { DK_INFO, DK_PIECES } from './pieces';
+import { besidePin } from './pinLabels';
 
 const boxOfPiece = (root: THREE.Object3D, name: string) => {
   const piece = root.getObjectByName(name);
@@ -54,6 +56,29 @@ describe('the ESP32-DevKitC in 3D', () => {
     }
   });
 
+  it('has a label point beside every pin: level with the board’s top, just off its edge on the pin’s own side', () => {
+    const model = buildDevKitC();
+    const board = boxOfPiece(model.root, 'board');
+    const at = (id: string) => {
+      const anchor = model.anchors[id];
+      anchor.updateWorldMatrix(true, false);
+      return anchor.getWorldPosition(new THREE.Vector3());
+    };
+    for (const [id, place] of Object.entries(BOARD_PINS)) {
+      const beside = at(besidePin(id));
+      const tip = at(id);
+      // Opposite its own pin along the row, not a neighbour's: they're 2.54 mm apart.
+      expect(beside.x, id).toBeCloseTo(tip.x, 9);
+      expect(beside.y, id).toBeCloseTo(board.max.y, 6);
+      // Off the edge the pin is at, by less than a pin's spacing; its tip's own point is below the board.
+      const off = place.row === 'front' ? beside.z - board.max.z : board.min.z - beside.z;
+      expect(off, id).toBeGreaterThan(0);
+      expect(off, id).toBeLessThan(BOARD.pitch.mm);
+      expect(tip.y, id).toBeLessThan(board.min.y);
+    }
+    model.dispose();
+  });
+
   it('lays the 2D symbol out in the board’s own order: down each side as down each row', () => {
     for (const pin of ESP32_PINS) {
       const place = BOARD_PINS[pin.id];
@@ -70,6 +95,15 @@ describe('the ESP32-DevKitC in 3D', () => {
     expect(y('module')).toBeGreaterThan(0);
     expect(y('chip')).toBe(y('module'));
     expect(y('can')).toBeGreaterThan(y('module') + MODULE.tall.mm);
+    model.dispose();
+  });
+
+  it('keeps the chip and its flash memory under the shield can, and counts nothing else as inside', () => {
+    const model = buildDevKitC();
+    const can = boxOfPiece(model.root, 'can');
+    const inside = model.pickables.filter(isInside);
+    expect([...new Set(inside.map((mesh) => model.pieceOf(mesh)))].sort()).toEqual(['chip', 'flash']);
+    for (const mesh of inside) expect(can.containsBox(new THREE.Box3().setFromObject(mesh)), model.pieceOf(mesh)).toBe(true);
     model.dispose();
   });
 

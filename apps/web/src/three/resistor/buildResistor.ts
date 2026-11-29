@@ -4,8 +4,8 @@ import { bandsFor } from '../../bands';
 import type { FinishName } from '../core/materials';
 import { kit, type Model3d } from '../core/model';
 import type { PinDecl } from '../core/units';
-import type { Shell } from '../shells/load';
-import { BANDS, BODY, FITTED } from './cfr25';
+import { shellBox, type Shell } from '../shells/load';
+import { BANDS, BODY, FITTED, GROOVE_TURNS, INSIDE } from './cfr25';
 import { RESISTOR_PIECES, type ResistorPiece } from './pieces';
 
 /**
@@ -20,6 +20,10 @@ const MADE_OF: Readonly<Record<ResistorPiece, FinishName>> = {
   body: 'tanLacquer',
   bands: 'tanLacquer',
   leads: 'tin',
+  // Ceramic is white: KiCad's "white body", for want of a measured one.
+  rod: 'whiteBody',
+  film: 'carbon',
+  caps: 'tin',
 };
 
 /** A band's colour as paint: the one Bench's value picker shows, kept inside 30–240 like every non-metal (docs/3d.md §4). */
@@ -54,11 +58,44 @@ function band(at: number, radius: number, colour: THREE.Color): THREE.BufferGeom
   return ring;
 }
 
+/** A round bar along the body's axis, from one x to another. */
+function bar(radius: number, from: number, to: number): THREE.BufferGeometry {
+  const made = new THREE.CylinderGeometry(radius, radius, to - from, 32);
+  made.rotateZ(Math.PI / 2); // its axis along the body's
+  made.translate((from + to) / 2, BODY.axis.mm, 0);
+  return made;
+}
+
+/**
+ * The carbon that's left once the groove is cut: one strip wound round the body's axis from `from` to `to`, `turns`
+ * times round, with the groove's width between one turn and the next. Its face looks outward.
+ */
+export function woundStrip(from: number, to: number, radius: number, turns: number, groove: number): THREE.BufferGeometry {
+  const wide = (to - from - turns * groove) / (turns + 1);
+  const perTurn = 32;
+  const steps = turns * perTurn;
+  const at: number[] = [];
+  const corners: number[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const angle = (i / perTurn) * Math.PI * 2;
+    const x = from + (i / steps) * (to - from - wide);
+    const y = BODY.axis.mm + radius * Math.cos(angle);
+    const z = radius * Math.sin(angle);
+    at.push(x, y, z, x + wide, y, z);
+    if (i < steps) corners.push(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3);
+  }
+  const strip = new THREE.BufferGeometry();
+  strip.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  strip.setIndex(corners);
+  strip.computeVertexNormals();
+  return strip;
+}
+
 export function buildResistor(shell: Shell, ohms: number): Resistor3d {
-  // Taken apart, the body lifts off its leads and the paint off the body.
-  const lift: Record<ResistorPiece, number> = { leads: 0, body: 4, bands: 7 };
+  // Taken apart, the body lifts off what it covers, and the paint off the body.
+  const lift: Record<ResistorPiece, number> = { leads: 0, rod: 0, film: 0, caps: 0, body: 4, bands: 7 };
   const k = kit(RESISTOR_PIECES, MADE_OF, lift);
-  const { add } = k;
+  const { add, addInside } = k;
 
   // KiCad's outside, as it is: pin 1 already at the origin, the leads along x.
   add('body', shell.body.clone());
@@ -73,7 +110,24 @@ export function buildResistor(shell: Shell, ohms: number): Resistor3d {
   add('bands', mergeGeometries(rings));
   for (const ring of rings) ring.dispose();
 
+  // What the body covers (cfr25.ts, INSIDE): the rod from cap to cap, the film's strip wound round it between them,
+  // and each cap with the end of its lead, which KiCad's stops at the body's face.
   const pitch = FITTED.pitch.mm;
+  const i = INSIDE;
+  const ends = shellBox(shell, ['body']);
+  const leftCap = [i.capFrom.mm, i.capFrom.mm + i.capLong.mm] as const;
+  const rightCap = [pitch - leftCap[1], pitch - leftCap[0]] as const;
+  addInside('rod', bar(i.rod.mm / 2, leftCap[0] + i.capEnd.mm, rightCap[1] - i.capEnd.mm));
+  addInside('film', woundStrip(leftCap[1], rightCap[0], i.rod.mm / 2 + i.film.mm, GROOVE_TURNS, i.groove.mm));
+  const capped = [
+    bar(i.cap.mm / 2, ...leftCap),
+    bar(i.cap.mm / 2, ...rightCap),
+    bar(BODY.lead.mm / 2, ends.min.x, leftCap[0]),
+    bar(BODY.lead.mm / 2, rightCap[1], ends.max.x),
+  ];
+  addInside('caps', mergeGeometries(capped));
+  for (const one of capped) one.dispose();
+
   const anchors = {
     a: k.anchor('leads', -1.5, BODY.axis.mm, 0),
     b: k.anchor('leads', pitch + 1.5, BODY.axis.mm, 0),

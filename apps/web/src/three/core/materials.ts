@@ -56,6 +56,10 @@ export const FINISHES = {
   phenolic: { color: '#6e4b2c', metalness: 0, roughness: 0.75, standIn: true, source: 'an illustration: no board material is measured' },
   greenMask: { color: '#003700', metalness: 0, roughness: 0.45, standIn: true, source: 'Pololu’s 3D model of its TB6612FNG carrier, the board’s colour' },
   ceramic: { color: '#ff9d36', metalness: 0, roughness: 0.6, standIn: true, source: 'Pololu’s 3D model of its TB6612FNG carrier, its capacitors’ colour' },
+  // An alkaline cell's anode is zinc powder in a gel, which nothing measures: a grey to tell it from the cathode.
+  zincGel: { color: '#9aa0a6', metalness: 0, roughness: 0.8, standIn: true, source: 'an illustration: zinc powder in gel, in no measured colour' },
+  // What an LED's chip looks like isn't measured or printed: a colour to tell it from the metal it sits on.
+  ledChip: { color: '#d98a2b', metalness: 0, roughness: 0.4, standIn: true, source: 'an illustration: an LED’s chip, in no measured colour' },
   // N and P silicon look alike: these only tell a transistor's layers apart.
   nSilicon: { color: '#5d7fa3', metalness: 0, roughness: 0.6, standIn: true, source: 'an illustration: N-type silicon, coloured to tell it from P' },
   pSilicon: { color: '#b08a5e', metalness: 0, roughness: 0.6, standIn: true, source: 'an illustration: P-type silicon, coloured to tell it from N' },

@@ -43,6 +43,25 @@ describe('the 9 V battery in 3D', () => {
     model.dispose();
   });
 
+  it('holds six cells and their straps, all inside the jacket, and is no bigger outside for it', () => {
+    const model = buildE522();
+    const cells = model.pickables.filter((mesh) => model.pieceOf(mesh) === 'sixCells');
+    expect(cells).toHaveLength(6);
+    const jacket = boxOfPiece(model.root, 'jacket');
+    const top = boxOfPiece(model.root, 'top');
+    const shell = jacket.clone().union(top);
+    for (const piece of ['sixCells', 'straps']) {
+      const inside = boxOfPiece(model.root, piece);
+      expect(shell.containsBox(inside), piece).toBe(true);
+      // Clear of the jacket's faces, not just touching them.
+      expect(sizeOf(inside).x, piece).toBeLessThan(sizeOf(jacket).x - 0.5);
+      expect(sizeOf(inside).z, piece).toBeLessThan(sizeOf(jacket).z - 0.5);
+    }
+    const all = sizeOf(boxOf(model));
+    expect(within(all.x, 24.5, 26.5) && within(all.z, 15.5, 17.5) && within(all.y, 46.5, 48.5)).toBe(true);
+    model.dispose();
+  });
+
   it('explains every piece, says where its shape comes from, and has something to point at for each', () => {
     const model = buildE522();
     for (const piece of E522_PIECES) {

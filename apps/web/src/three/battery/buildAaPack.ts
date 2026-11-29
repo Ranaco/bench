@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { box } from '../core/geometry';
+import { box, tube } from '../core/geometry';
 import { materialFor, type FinishName } from '../core/materials';
 import { kit, type Model3d } from '../core/model';
 import type { PinDecl } from '../core/units';
-import { CELL, E91, PACK } from './e91';
+import { CELL, CELL_INSIDE, E91, PACK } from './e91';
 import { AA_PIECES, type AaPiece } from './pieces';
 
 /**
@@ -20,9 +20,13 @@ const FINISH: Readonly<Record<AaPiece, FinishName>> = {
   links: 'steel',
   plusTerminal: 'tin',
   minusTerminal: 'tin',
+  // Manganese dioxide with carbon in it is black; the zinc's grey is an illustration; the pin is drawn as brass.
+  cathode: 'carbon',
+  anode: 'zincGel',
+  collector: 'brass',
 };
 /** Taken apart, the cells lift out of the holder; the strips stay in its ends. */
-const LIFT: Readonly<Record<AaPiece, number>> = { holder: 0, links: 0, plusTerminal: 0, minusTerminal: 0, cells: 24 };
+const CELLS_LIFT = 24;
 
 /** A cell in the pack: where its axis is, and which way round it lies. */
 export interface CellPlace {
@@ -69,12 +73,32 @@ function along(radius: number, z0: number, z1: number, x: number, y: number, seg
   return geometry;
 }
 
+/** A ring lying along z, from z0 to z1, its axis at (x, y). */
+function ringAlong(outer: number, inner: number, z0: number, z1: number, x: number, y: number): THREE.BufferGeometry {
+  const geometry = tube(outer, inner, z0, z1);
+  geometry.rotateX(Math.PI / 2); // what stood up now lies along z
+  geometry.translate(x, y, 0);
+  return geometry;
+}
+
 export function buildAaPack(count: 2 | 4): AaPackModel {
-  const k = kit(AA_PIECES, FINISH, LIFT);
-  const { add } = k;
-  const steel = k.own(materialFor('steel'));
   const places = cellPlaces(count);
   const rows = count / 2;
+  // Taken apart, what's in the cells lifts clear of them in turn, each by the height of the cells' rows and a gap.
+  const clear = rows * P + 3;
+  const lift: Record<AaPiece, number> = {
+    holder: 0,
+    links: 0,
+    plusTerminal: 0,
+    minusTerminal: 0,
+    cells: CELLS_LIFT,
+    cathode: CELLS_LIFT + clear,
+    anode: CELLS_LIFT + 2 * clear,
+    collector: CELLS_LIFT + 3 * clear,
+  };
+  const k = kit(AA_PIECES, FINISH, lift);
+  const { add, addInside } = k;
+  const steel = k.own(materialFor('steel'));
   const strip = PACK.strip.mm;
   const far = INSIDE;
 
@@ -82,6 +106,11 @@ export function buildAaPack(count: 2 | 4): AaPackModel {
   const labels: THREE.BufferGeometry[] = [];
   const cans: THREE.BufferGeometry[] = [];
   const springs: THREE.BufferGeometry[] = [];
+  const cathodes: THREE.BufferGeometry[] = [];
+  const anodes: THREE.BufferGeometry[] = [];
+  const collectors: THREE.BufferGeometry[] = [];
+  const c = CELL_INSIDE;
+  const between = (a: number, b: number) => [Math.min(a, b), Math.max(a, b)] as const;
   for (const { x, y, plusNear } of places) {
     // From its nub's tip to its flat end, towards +z if the nub is at the near end.
     const way = plusNear ? 1 : -1;
@@ -91,13 +120,26 @@ export function buildAaPack(count: 2 | 4): AaPackModel {
     const [from, to] = [Math.min(shoulder, flat), Math.max(shoulder, flat)];
     cans.push(along(R - CELL.label.mm, from, to, x, y), along(E91.nubAcross.mm / 2, Math.min(tip, shoulder), Math.max(tip, shoulder), x, y, 24));
     labels.push(along(R, from + CELL.bare.mm, to - CELL.bare.mm, x, y));
+    // What's in it (e91.ts, CELL_INSIDE): the cathode's ring against the can, the anode down its middle, and the
+    // collector in from the flat end, its head under that end's cover.
+    const filled = between(shoulder + way * c.fromShoulder.mm, flat - way * c.fromFlat.mm);
+    cathodes.push(ringAlong(R - CELL.label.mm - c.canWall.mm, c.cathodeHole.mm / 2, ...filled, x, y));
+    anodes.push(along(c.anode.mm / 2, ...filled, x, y));
+    const under = flat - way * c.cover.mm;
+    collectors.push(
+      along(c.collector.mm / 2, ...between(under, flat - way * c.collectorLong.mm), x, y, 16),
+      along(c.collectorHead.mm / 2, ...between(under, under - way * c.collectorHeadThick.mm), x, y, 24),
+    );
     // The spring that presses on its flat end, from the end wall.
     const wall = plusNear ? far : 0;
     springs.push(along(PACK.springAcross.mm / 2, Math.min(flat, wall), Math.max(flat, wall), x, y, 16));
   }
   add('cells', mergeGeometries(labels));
   add('cells', mergeGeometries(cans), steel);
-  for (const geometry of [...labels, ...cans]) geometry.dispose();
+  addInside('cathode', mergeGeometries(cathodes));
+  addInside('anode', mergeGeometries(anodes));
+  addInside('collector', mergeGeometries(collectors));
+  for (const geometry of [...labels, ...cans, ...cathodes, ...anodes, ...collectors]) geometry.dispose();
 
   // The holder: a floor and two end walls, a little wider than the cells.
   const wide = 2 * P + 2;

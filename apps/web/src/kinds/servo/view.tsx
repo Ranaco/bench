@@ -21,6 +21,19 @@ function signalText(signal: ServoSignal): string {
 }
 
 export const servoView: KindView = {
+  callout: ['Arm', 'V+ to GND', 'Drawing'],
+  // Where its arm is, of the travel its datasheet gives it, with a mark where its pulses are sending it.
+  dial: (_part, reading) => {
+    const servo = reading.servo;
+    if (!servo) return undefined;
+    const travel = TOWERPRO_SG90.travelDegrees;
+    return {
+      text: degrees(servo.angle),
+      share: servo.angle / travel,
+      full: `of ${String(travel)}° of travel`,
+      target: servo.target === undefined || !servo.moving ? undefined : servo.target / travel,
+    };
+  },
   rows: (_part, reading) => {
     const servo = reading.servo;
     if (!servo) return [];

@@ -33,3 +33,15 @@ export const FITTED = {
 export const KICAD = {
   lead: scaled(0.8, 'each lead, across'),
 } as const satisfies Record<string, Size>;
+
+/**
+ * What the body is moulded round: one small square of silicon, the junction itself, held between the ends of the two
+ * leads, each end spread into a flat head to meet it. Vishay's sheet draws only the outside, so this is an
+ * illustration of how such a diode is put together, and every size is drawn, to fit inside the printed body.
+ */
+export const INSIDE = {
+  die: drawn(1.2, 'the silicon, across each way'),
+  dieThick: drawn(0.3, 'the silicon, thick: its two layers together'),
+  head: drawn(1.8, 'each lead’s head, across'),
+  headThick: drawn(0.3, 'each lead’s head, thick'),
+} as const satisfies Record<string, Size>;

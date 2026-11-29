@@ -58,3 +58,26 @@ export const BANDS = {
   third: drawn(5.23, 'third band'),
   last: drawn(7.13, 'last band, set apart'),
 } as const satisfies Record<string, Size>;
+
+/**
+ * What the lacquer covers, as a carbon film resistor's sheet describes it (pieces.ts): a ceramic rod, a film of carbon
+ * on it with a groove cut round and round, and a metal cap on each end that a lead is welded to. No sheet prints a
+ * size for any of it, so every size is drawn, to fit inside KiCad's body.
+ */
+export const INSIDE = {
+  rod: drawn(1.6, 'the ceramic rod, across'),
+  film: drawn(0.04, 'the carbon film, thick: far thinner in the real thing, drawn to be seen'),
+  groove: drawn(0.2, 'the groove cut through the film, wide'),
+  cap: drawn(2.1, 'each end cap, across'),
+  capLong: drawn(0.9, 'each end cap, long'),
+  capEnd: drawn(0.15, 'each end cap’s closed end, thick'),
+  capFrom: drawn(2.3, 'where the left cap starts, from pin 1: the right one mirrors it'),
+} as const satisfies Record<string, Size>;
+
+/**
+ * How many times the groove goes round. On a real resistor that depends on its value: a tighter spiral makes a longer,
+ * narrower path, and so a higher resistance (eepower.com's resistor guide, "Carbon film resistor"; read from search
+ * results, 2026-11-28). Here every value
+ * is drawn with the same number: a drawing of the idea, not of any one value.
+ */
+export const GROOVE_TURNS = 6;

@@ -1,7 +1,10 @@
 import type { PieceInfo } from '../core/model';
 
-/** The carrier's pieces: the board, what's on it, and the two strips of pins under it. */
-export const CARRIER_PIECES = ['board', 'chip', 'capacitors', 'resistors', 'protection', 'powerHeader', 'controlHeader'] as const;
+/**
+ * The carrier's pieces: the board, what's on it, the two strips of pins under it, and last what's inside the chip,
+ * which shows through x-ray or taken apart.
+ */
+export const CARRIER_PIECES = ['board', 'chip', 'capacitors', 'resistors', 'protection', 'powerHeader', 'controlHeader', 'die', 'wires'] as const;
 export type CarrierPiece = (typeof CARRIER_PIECES)[number];
 
 const DRAWING = 'Pololu’s dimension drawing of the TB6612FNG carrier (26 October 2018)';
@@ -44,5 +47,15 @@ export const CARRIER_INFO: Readonly<Record<CarrierPiece, PieceInfo>> = {
     name: 'Control pins',
     does: 'Down the other side: PWMA, AIN2, AIN1, STBY, BIN1, BIN2, PWMB and GND. Your ESP32’s pins join here.',
     source: `${KICAD}, turned over as it’s soldered for a breadboard; pin names from ${SCHEMATIC}.`,
+  },
+  die: {
+    name: 'The silicon',
+    does: 'The chip itself: a sliver of silicon a few millimetres across, with the eight power switches that drive two motors and the logic that works them built into its surface. The black body is only its case.',
+    source: 'Inside, so not on the datasheet, which draws the package’s outside: an illustration of how such a package is built, on its metal pad. Its size isn’t published: drawn. Silicon’s colour is measured (physicallybased.info).',
+  },
+  wires: {
+    name: 'Bond wires',
+    does: 'A hair-thin wire from the silicon out to each of the 24 leads: the only way in or out of the chip for power, for your signals and for the motors’ current.',
+    source: 'Inside, so not on the datasheet: an illustration. One straight wire to each lead, far thicker than the real ones so they can be seen; real ones arc up and over, and the pins that carry motor current may have more than one. Drawn gold-coloured.',
   },
 };
