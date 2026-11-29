@@ -448,3 +448,16 @@ docs/screens      what each state looks like
 tools/models      turns a KiCad or Adafruit STEP file into a part's outside (run by hand, never by the build)
 tools/probes      checks run in a real browser against a served build
 ```
+
+## Licence
+
+Bench's own code, lessons and documents are under the MIT licence: see `LICENSE`.
+
+The 3D models it reuses are not Bench's, and keep their own licences, which are beside the files:
+
+- `apps/web/src/three/shells/kicad`: from KiCad's 3D model library, Creative Commons Attribution-ShareAlike 4.0
+  (`LICENSE.md` there). The `.glb` files turned from them are shared under the same licence.
+- `apps/web/src/three/shells/adafruit`: from Adafruit's CAD parts, MIT (`LICENSE` there).
+
+Which file each came from, and what was changed, is in `apps/web/src/three/shells/manifest.json` and
+`tools/models/sources.json`, and in Settings on the site.
