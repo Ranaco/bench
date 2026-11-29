@@ -193,8 +193,8 @@ looks below are offered on phones yet.
   an ESP32 board's pins say what each is doing. Nothing else on the board answers until you leave, with
   <kbd>Esc</kbd>, <kbd>F</kbd> or *Back*.
 
-The outsides of some models are reused from KiCad's and Adafruit's libraries (credited in Settings and on each
-part's Spec sheet, with their licences beside the files); the rest, and every part's insides, are Bench's own,
+The outsides of some models are reused from KiCad's and Adafruit's libraries (each credited in Settings, with
+the licences beside the files in `src/three/shells`); the rest, and every part's insides, are Bench's own,
 from the part's datasheet drawing. `docs/3d.md` says how it's all built and what was measured.
 
 ## The meter
