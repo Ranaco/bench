@@ -455,9 +455,11 @@ Bench's own code, lessons and documents are under the MIT licence: see `LICENSE`
 
 The 3D models it reuses are not Bench's, and keep their own licences, which are beside the files:
 
-- `apps/web/src/three/shells/kicad`: from KiCad's 3D model library, Creative Commons Attribution-ShareAlike 4.0
-  (`LICENSE.md` there). The `.glb` files turned from them are shared under the same licence.
-- `apps/web/src/three/shells/adafruit`: from Adafruit's CAD parts, MIT (`LICENSE` there).
+- `apps/web/src/three/shells/kicad` and `tools/models/sources/kicad`: from KiCad's 3D model library, Creative
+  Commons Attribution-ShareAlike 4.0 (`LICENSE.md` in each). The second holds KiCad's own STEP files as they
+  came; the first, the `.glb` files turned from them, which are shared under the same licence.
+- `apps/web/src/three/shells/adafruit` and `tools/models/sources/adafruit`: from Adafruit's CAD parts, MIT
+  (`LICENSE` in each): Adafruit's STEP file as it came, and the `.glb` turned from it.
 
 Which file each came from, and what was changed, is in `apps/web/src/three/shells/manifest.json` and
 `tools/models/sources.json`, and in Settings on the site.
