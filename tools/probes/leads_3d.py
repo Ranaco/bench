@@ -6,9 +6,10 @@
   reads the battery;
 - its tip stays on that point as the view turns, and when the view is turned by hand in one big move the tip is
   where it belongs in that same frame;
+- a part dragged across the table takes a lead that's on it along, and brings it back when that's undone;
 - the clamp closes round a wire in 3D, where the wire is drawn, and reads the loop's current;
 - back in 2D the leads are on the same pin and the same wire, and read the same;
-- with a part in focus a lead can't be picked up;
+- with a part in focus a lead can't be picked up; and taken apart, a battery's snap takes the lead on it along;
 - nothing was saved by any of it, and there's no error on the page.
 
     python tools/probes/leads_3d.py http://127.0.0.1:5197 [--shots <folder>]
@@ -58,6 +59,7 @@ BOARD = {
 }
 SAVED = "() => JSON.parse(localStorage.getItem('bench.files:projects/probe/board.json'))"
 READS = "() => document.querySelector('.meter-chip text')?.textContent ?? null"
+CALLS = "() => Number(document.querySelector('canvas.board-3d').dataset.calls)"
 HOVER = "() => document.querySelector('.canvas')?.dataset.hover ?? null"
 NAMED = "() => document.querySelector('.pad-tip')?.dataset.pad ?? null"
 # A lead's tip, in the page: the top of its needle (or the top of the clamp's jaw).
@@ -219,6 +221,38 @@ with sync_playwright() as pw:
         page.mouse.move(*aside)
         page.wait_for_timeout(500)
 
+    # The battery dragged across the table with the lead on its snap: the lead goes with it. (One undo puts it back.)
+    if snap is not None:
+        body = find(None, page.evaluate(RECT, "p1"), "grab", every=6)
+        if body is None:
+            check("the battery's model can be pointed at, to drag it", False, "not found under the pointer")
+        else:
+            lead_was = page.evaluate(TIP, "red")
+            page.mouse.move(*body)
+            page.wait_for_timeout(120)
+            page.mouse.down()
+            for i in range(1, 16):
+                page.mouse.move(body[0] - 4 * i, body[1] + 3 * i)
+                page.wait_for_timeout(16)
+            page.mouse.up()
+            page.mouse.move(*aside)
+            page.wait_for_timeout(1200)
+            lead_now = page.evaluate(TIP, "red")
+            under = find("p1.plus", (lead_now[0] - 12, lead_now[1] - 12, 24, 24), "pad", every=2)
+            page.mouse.move(*aside)
+            went = max(abs(lead_now[0] - lead_was[0]), abs(lead_now[1] - lead_was[1]))
+            check("dragged across the table, the battery takes the lead on its snap with it", went > 20 and under is not None and page.evaluate(READS) == battery, f"the tip went {went:.0f} px; the snap is {'under it' if under else 'not under it'}; {page.evaluate(READS)}")
+            page.keyboard.press("Control+z")
+            page.mouse.move(*aside)
+            page.wait_for_timeout(1200)
+            back = page.evaluate(TIP, "red")
+            check("…and back with it when that's undone", max(abs(back[0] - lead_was[0]), abs(back[1] - lead_was[1])) <= 2 and page.evaluate(SAVED) == saved, f"tip {[round(v) for v in back]} (was {[round(v) for v in lead_was]})")
+            # The drag left the battery picked, with its turn ring round it: a click on empty table puts that away, so
+            # a later press on the battery is on the battery and not on its ring.
+            page.mouse.click(clear[0], clear[1])
+            page.mouse.move(*aside)
+            page.wait_for_timeout(400)
+
     # The clamp round a wire of the loop, where it's drawn in 3D.
     page.keyboard.press("a")
     page.wait_for_timeout(400)
@@ -279,10 +313,39 @@ with sync_playwright() as pw:
         # The press moved the view instead, so the tip may have moved with what it's on; it's on the same thing.
         in_view = pane["x"] < grip[0] < pane["x"] + pane["width"] and pane["y"] < grip[1] < pane["y"] + pane["height"]
         check("with a part in focus a lead isn't picked up", in_view and page.evaluate(READS) == reads and page.locator(".tool.held").count() == 0, f"{reads} before, {page.evaluate(READS)} after; tip {[round(v) for v in before]} to {[round(v) for v in page.evaluate(TIP, 'red')]}")
+        # Taken apart, the battery's snaps lift away with its top, and what's on them goes too: the lead on the + snap,
+        # and (not looked at here) its wire. Put together, the lead is back where it was.
+        if snap is not None:
+            page.keyboard.press("Escape")
+            page.mouse.move(*aside)
+            page.wait_for_timeout(1800)
+            calls = page.evaluate(CALLS)
+            page.keyboard.press("f")
+            page.wait_for_selector(".focus-bar", timeout=10000)
+            page.mouse.move(*aside)
+            page.wait_for_timeout(1700)
+            together = page.evaluate(TIP, "red")
+            reads = page.evaluate(READS)
+            page.locator(".focus-bar").get_by_role("button", name="Take it apart").click()
+            page.mouse.move(*aside)
+            page.wait_for_timeout(2500)
+            lifted = page.evaluate(TIP, "red")
+            page.locator(".focus-bar").get_by_role("button", name="Put it together").click()
+            page.mouse.move(*aside)
+            page.wait_for_timeout(2500)
+            again = page.evaluate(TIP, "red")
+            went = max(abs(lifted[0] - together[0]), abs(lifted[1] - together[1]))
+            back = max(abs(again[0] - together[0]), abs(again[1] - together[1]))
+            check("taken apart, the battery's + snap takes the lead on it along, and brings it back when it's put together", went > 15 and back <= 2 and page.evaluate(READS) == reads, f"the tip went {went:.0f} px (the view moves too) and came back to within {back:.1f} px; {page.evaluate(READS)}")
         page.keyboard.press("Escape")
+        page.mouse.move(*aside)
         page.wait_for_timeout(1800)
+        if snap is not None:
+            check("let go of after that, the board is drawn with the draw calls it had", page.evaluate(CALLS) == calls, f"{calls} before, {page.evaluate(CALLS)} after")
 
-    check("nothing was saved by any of it", page.evaluate(SAVED) == saved)
+    now = page.evaluate(SAVED)
+    changed = [f"{a['id']}: {a} -> {b}" for a, b in zip(saved["parts"], now["parts"]) if a != b] + ([f"wires differ"] if saved["wires"] != now["wires"] else [])
+    check("nothing was saved by any of it", now == saved, "; ".join(changed)[:300])
     check("no errors on the page or its console", not errors, "; ".join(errors[:3]))
     b.close()
 

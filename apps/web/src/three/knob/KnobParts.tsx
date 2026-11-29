@@ -1,4 +1,5 @@
 import { KNOB_10K } from '@bench/engine';
+import type { CSSProperties } from 'react';
 import { formatSI } from '../../format';
 import { TINT_TO_PIN1, TINT_TO_PIN3 } from './buildKnob';
 import { settle } from './knob3d';
@@ -51,6 +52,8 @@ export function KnobTurnControl({ turn, onTurn }: { readonly turn: number; reado
         max={1000}
         step={1}
         value={Math.round(turn * 1000)}
+        // How far along its track is filled in: every slider here draws its own track, and says how much of it.
+        style={{ '--fill': `${String(turn * 100)}%` } as CSSProperties}
         aria-valuetext={`${String(Math.round(turn * KNOB_10K.turnDegrees))} degrees of ${String(KNOB_10K.turnDegrees)}`}
         onChange={(event) => {
           onTurn(settle(Number(event.target.value) / 1000));

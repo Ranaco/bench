@@ -2,7 +2,7 @@ import { useEffect, useRef, type CSSProperties } from 'react';
 import type { TableCamera } from '../../builder/tilt';
 import type { BoardScene } from './BoardScene';
 import type { PlaceLabel } from './focusExtras';
-import { spread, stagger } from './labelSpread';
+import { keepOff, spread, stagger } from './labelSpread';
 
 interface FocusLabelsProps {
   readonly scene: BoardScene;
@@ -38,7 +38,8 @@ interface Placing {
  * side if that's the way off it as they're seen, under or over it (and centred on its point) if that is. Those are
  * kept off each other (labelSpread.ts): pins in a row are closer together than a label is tall, so labels down one
  * side move along it, as little as it takes, in their pins' order; and labels under or over a row that runs across
- * the view drop into further rows.
+ * the view drop into further rows. And they're kept off the part's callout, which is drawn over them: a label that
+ * would be under it goes below it, or a row further out.
  *
  * Moved, not laid out again, every frame: nothing else is drawn again for it. Nothing a press can land on.
  */
@@ -46,7 +47,12 @@ export function FocusLabels({ scene, tilt, part, labels }: FocusLabelsProps) {
   const holder = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let frame = 0;
+    const pane = holder.current?.closest('.pane-board');
     const place = () => {
+      // The part's callout, in the labels' own pixels, with the room kept round it: it's drawn over the labels.
+      const here = holder.current?.getBoundingClientRect();
+      const panel = pane?.querySelector('.callout-panel')?.getBoundingClientRect();
+      const callout = here && panel ? { left: panel.left - here.left - BETWEEN, top: panel.top - here.top - BETWEEN, right: panel.right - here.left + BETWEEN, bottom: panel.bottom - here.top + BETWEEN } : undefined;
       const placing: Placing[] = [];
       for (const tag of holder.current?.children ?? []) {
         if (!(tag instanceof HTMLElement)) continue;
@@ -74,9 +80,15 @@ export function FocusLabels({ scene, tilt, part, labels }: FocusLabelsProps) {
       for (const side of ['left', 'right'] as const) {
         const down = placing.filter((one) => one.sits === side);
         if (down.length < 2) continue;
-        const tops = spread(
-          down.map((one) => one.top),
-          Math.max(...down.map((one) => one.height)) + BETWEEN,
+        const size = Math.max(...down.map((one) => one.height)) + BETWEEN;
+        const tops = keepOff(
+          spread(
+            down.map((one) => one.top),
+            size,
+          ),
+          size,
+          callout && { from: callout.top, to: callout.bottom },
+          down.map((one) => callout !== undefined && one.left < callout.right && callout.left < one.left + one.width),
         );
         down.forEach((one, index) => {
           one.top = tops[index];
@@ -91,7 +103,10 @@ export function FocusLabels({ scene, tilt, part, labels }: FocusLabelsProps) {
           BETWEEN,
         );
         along.forEach((one, index) => {
-          one.top += (side === 'below' ? 1 : -1) * rows[index] * (one.height + BETWEEN);
+          const step = (side === 'below' ? 1 : -1) * (one.height + BETWEEN);
+          one.top += rows[index] * step;
+          // Under the callout: further out, a row at a time, until it's clear of it (or it plainly won't be).
+          for (let more = 0; more < 12 && callout && one.left < callout.right && callout.left < one.left + one.width && one.top < callout.bottom && callout.top < one.top + one.height; more++) one.top += step;
         });
       }
       for (const one of placing) one.tag.style.transform = `translate(${one.left.toFixed(1)}px, ${one.top.toFixed(1)}px)`;

@@ -524,7 +524,10 @@ export class BoardScene {
     this.extended = false;
     this.openBox = undefined;
     this.marks = { hidden: new Set(), hovered: undefined, selected: undefined };
-    if (was) this.refocus(was);
+    if (was) {
+      this.refocus(was);
+      this.ridePins(was);
+    }
     this.applyHandling();
     this.redraw();
   }
@@ -536,8 +539,31 @@ export class BoardScene {
     this.apart = amount;
     if (!entry) return;
     this.refocus(entry);
+    this.ridePins(entry);
     this.redraw();
   }
+
+  /**
+   * A pin on a piece that lifts away as its part is taken apart (a 9 V battery's snaps, a motor's terminals) goes
+   * with its piece, and the wires on it follow: its pins are read again from where its pieces now are, and the wires
+   * laid again, at once. (Laid again here, not left for the next time something on the board changes: the last step
+   * of putting a part together changes nothing else, and its wires would be left where its terminals had been.)
+   */
+  private ridePins(entry: Entry): void {
+    const model = entry.model;
+    if (!model || !entry.kind || !model.pins.some((pin) => pin.piece !== undefined)) return;
+    entry.pins = pinsInWorld(entry.part, entry.kind, model);
+    entry.stems = stemsOf(entry.part, { pins: entry.pins });
+    // On its way apart or back, only its own wires look for room, as when a part is dragged; once it's there, every
+    // wire is laid properly, as when a dragged part is let go.
+    this.riding = entry.part.id === this.focus && this.apart > 0 && this.apart < 1;
+    this.restem();
+    this.rewire();
+    this.riding = false;
+  }
+
+  /** True while the wires are being laid for a part in focus that's half-way apart (ridePins). */
+  private riding = false;
 
   /**
    * The focused part's model has changed shape by its kind's own doing (focusExtras.ts): `extended` says whether it
@@ -1284,8 +1310,16 @@ export class BoardScene {
     for (const mesh of model.pickables) this.owner.set(mesh, entry);
     // Its batch has taken its own finishes by now: only then does it put on the lens's.
     this.dress(entry);
-    // Built again while it's the one in focus (a setting changed its shape): as far apart as the one before it.
-    if (part.id === this.focus) this.refocus(entry);
+    // Built again while it's the one in focus (a setting changed its shape): as far apart as the one before it, its
+    // pins where its pieces then are. (Its wires are laid again with everything else that's being stood up.)
+    if (part.id === this.focus) {
+      this.refocus(entry);
+      if (model.pins.some((pin) => pin.piece !== undefined)) {
+        entry.pins = pinsInWorld(part, kind, model);
+        entry.stems = stemsOf(part, { pins: entry.pins });
+        this.wiresStale = true;
+      }
+    }
     return entry;
   }
 
@@ -1551,7 +1585,8 @@ export class BoardScene {
     const contacts: number[] = [];
     // While anything is on the move (a part held, or gliding to its place), the wires are laid again every frame, and
     // only the ones that move with it look for room (WireLayout).
-    let loose = this.handling.held.size > 0;
+    // The same while a part in focus is half-way apart, its terminals on the move with their pieces.
+    let loose = this.handling.held.size > 0 || this.riding;
     for (const entry of this.entries.values()) if (entry.shown !== entry.target) loose = true;
     const pass = this.layout.begin(
       this.wires.map((wire) => wire.id),

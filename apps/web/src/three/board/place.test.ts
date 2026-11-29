@@ -110,6 +110,27 @@ describe('models on the board', () => {
         model.dispose();
       });
 
+      it('takes a pin with the piece it’s on when it’s taken apart, and brings it back when it’s put together', () => {
+        const part = partOf(kind, 90, props);
+        const model = kind3d.build(part.props);
+        if (!model) throw new Error(`${kind} builds nothing by default`);
+        const together = place(part, kind3d, model).pins;
+        const riding = new Map(Object.entries(kind3d.pins(part.props)).map(([partPin, modelPin]) => [partPin, model.pins.find((pin) => pin.id === modelPin)?.piece]));
+        for (const piece of riding.values()) if (piece !== undefined) expect(model.pieces, `${piece} is one of its pieces`).toContain(piece);
+        model.setExplode(1);
+        const apart = pinsInWorld(part, kind3d, model);
+        for (const [pin, at] of together) {
+          const went = apart.get(pin)?.distanceTo(at) ?? Infinity;
+          // A pin on a piece that lifts has gone with it; any other is where it was.
+          if (riding.get(pin) === undefined) expect(went, pin).toBeLessThan(1e-9);
+          else expect(went, pin).toBeGreaterThan(1);
+        }
+        model.setExplode(0);
+        const again = pinsInWorld(part, kind3d, model);
+        for (const [pin, at] of together) expect(again.get(pin)?.distanceTo(at) ?? Infinity, `${pin}, put together`).toBeLessThan(1e-9);
+        model.dispose();
+      });
+
       // Which way round it is: a model turned end for end would still stand over its symbol, with its + over the −.
       // (A 9 V battery can't be told this way: both its snaps are at one end, as far from one pad as from the other.)
       it('is the right way round: no two of its pins would be nearer their places on the board if they swapped', () => {

@@ -450,11 +450,41 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   // Only while one wire is selected, which is when there are handles: wires are laid again on every frame of a drag.
   const handled = tilt !== undefined && selection.wires.length === 1 && selection.parts.length === 0;
   useSyncExternalStore(handled ? tilt.subscribeRoutes : NO_TILT, () => (handled ? tilt.getRoutesSeen() : 0));
-  // A meter's lead that's on something in 3D is drawn from where the 3D layer has that pin or wire: drawn again when
-  // they've moved, or a model has come.
+  // A meter's lead that's on something in 3D is drawn from where the 3D layer has that pin or wire. That layer says
+  // "something moved" on every frame of a drag (wires are laid again each one), so the board isn't drawn again for
+  // that alone: only when the place a lead is on has itself moved, which is what `leadsWhere` says. (Drawn again on
+  // every one, a part dragged on a board of 72 parts with a lead out went from about 75 frames a second to 45.)
   const leadsOut = tilt !== undefined && (props.meter.leads.red !== undefined || props.meter.leads.black !== undefined || props.meter.leads.clamp !== undefined);
-  useSyncExternalStore(leadsOut ? tilt.subscribeRoutes : NO_TILT, () => (leadsOut ? tilt.getRoutesSeen() : 0));
-  useSyncExternalStore(leadsOut ? tilt.subscribeTops : NO_TILT, () => (leadsOut ? tilt.getTopsSeen() : 0));
+  const leadsWhere = () => {
+    const drawn = leadsOut ? tilt.drawn() : undefined;
+    if (!drawn) return '';
+    return (['red', 'black', 'clamp'] as const)
+      .map((tool) => {
+        const target = liveTarget(board, props.meter.leads[tool]);
+        const at = target && drawn.spot(target.kind === 'pin' ? { pin: target.pin } : { wire: target.wire, t: target.t });
+        return at ? `${at.x.toFixed(2)} ${at.y.toFixed(2)} ${at.up.toFixed(2)}` : '';
+      })
+      .join('|');
+  };
+  const [watchLeads, setWatchLeads] = useState<{ readonly tilt: TableCamera; readonly subscribe: (listener: () => void) => () => void } | undefined>(undefined);
+  if (leadsOut ? watchLeads?.tilt !== tilt : watchLeads !== undefined) {
+    setWatchLeads(
+      leadsOut
+        ? {
+            tilt,
+            subscribe: (listener) => {
+              const routes = tilt.subscribeRoutes(listener);
+              const tops = tilt.subscribeTops(listener);
+              return () => {
+                routes();
+                tops();
+              };
+            },
+          }
+        : undefined,
+    );
+  }
+  useSyncExternalStore(watchLeads?.subscribe ?? NO_TILT, leadsWhere);
   const [gesture, setGesture] = useState<Gesture | undefined>(undefined);
   const [, drawAgain] = useState(0);
   const [hoverPin, setHoverPin] = useState<PinRef | undefined>(undefined);

@@ -40,4 +40,9 @@ export interface PinDecl {
   readonly direction: readonly [x: number, y: number, z: number];
   /** Across its widest, where it enters the board, mm. */
   readonly widthMm: number;
+  /**
+   * The piece it's on, where that piece lifts away when the part is taken apart (a 9 V battery's snap): the pin goes
+   * with its piece, and so does a wire that's on it. Left out for a pin on a piece that stays put, which is most.
+   */
+  readonly piece?: string;
 }

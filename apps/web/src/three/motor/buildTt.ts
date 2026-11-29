@@ -202,7 +202,7 @@ export function buildTt(shell: Shell): TtModel {
   const out = above.max.x;
   const along = (above.min.z + above.max.z) / 2;
   const [upper, lower] = [(above.min.y + above.max.y) / 2, (below.min.y + below.max.y) / 2];
-  const pin = (id: string, name: string, y: number): PinDecl => ({ id, name, at: [0, y - upper, 0], direction: [1, 0, 0], widthMm: TERMINAL.wide.mm });
+  const pin = (id: string, name: string, y: number): PinDecl => ({ id, name, at: [0, y - upper, 0], direction: [1, 0, 0], widthMm: TERMINAL.wide.mm, piece: 'terminals' });
   const anchors = {
     plus: k.anchor('terminals', out + 2, upper, along),
     minus: k.anchor('terminals', out + 2, lower, along),

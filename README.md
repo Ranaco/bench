@@ -187,9 +187,10 @@ looks below are offered on phones yet.
   one to see what it is.
 - **Focus** (double-click a part, <kbd>F</kbd> with one selected, or *Focus on it* in its menu; in 2D too). The
   view goes down to the part where it stands, the rest of the board goes a little out of focus, and the whole
-  circuit runs at a tenth of its speed. In 3D, *Take it apart* lifts its pieces clear, there on the table; pick
-  one from the list along the bottom to see what it does and where its shape comes from. Some parts add more:
-  a knob's track shows its two resistances, a capacitor's foil unrolls, a transistor's chip is drawn in layers,
+  circuit runs at a tenth of its speed. *Take it apart* lifts its pieces clear, there on the table (asked for in
+  2D, the board goes to 3D for it), and its wires go with its terminals; pick a piece from the list along the
+  bottom to see what it does and where its shape comes from. Some parts add more: a knob has a slider to turn
+  it and its track shows its two resistances, a capacitor's foil unrolls, a transistor's chip is drawn in layers,
   an ESP32 board's pins say what each is doing. Nothing else on the board answers until you leave, with
   <kbd>Esc</kbd>, <kbd>F</kbd> or *Back*.
 

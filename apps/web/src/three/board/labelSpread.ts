@@ -38,6 +38,27 @@ export function spread(wanted: readonly number[], size: number): number[] {
 }
 
 /**
+ * Boxes along a line, already kept off each other (`spread`), kept off a stretch of the line that something else
+ * has taken as well (`wall`: the part's callout, which is drawn over the labels). Only the boxes it's in the way of
+ * (`behind`: those level with it the other way) have to keep off it. Taken in order along the line: a box that
+ * would be on the wall starts where the wall ends, and each box after one that was moved is moved on by as much as
+ * it takes to stay off the one before. So the boxes keep their order, and none is left under the wall.
+ */
+export function keepOff(placed: readonly number[], size: number, wall: { readonly from: number; readonly to: number } | undefined, behind: readonly boolean[]): number[] {
+  if (!wall) return [...placed];
+  const order = placed.map((_, index) => index).sort((a, b) => placed[a] - placed[b]);
+  const out = [...placed];
+  let free = -Infinity;
+  for (const index of order) {
+    let at = Math.max(placed[index], free);
+    if (behind[index] && at < wall.to && wall.from < at + size) at = wall.to;
+    out[index] = at;
+    free = at + size;
+  }
+  return out;
+}
+
+/**
  * Which row each of some spans along a line goes in so that no two in a row are within `gap` of each other: row 0
  * where it can, the next row out where it can't. Taken in order along the line, each goes in the first row with
  * room after what's already there.

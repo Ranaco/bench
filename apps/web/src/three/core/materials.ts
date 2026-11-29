@@ -32,6 +32,10 @@ export const FINISHES = {
   silicon: { color: [0.345, 0.369, 0.426], metalness: 1, roughness: 0.25, standIn: false, source: `${DB} "Silicon"` },
   // Gold's red is above 1 in linear sRGB: as measured.
   gold: { color: [1.059, 0.773, 0.307], metalness: 1, roughness: 0.3, standIn: false, source: `${DB} "Gold"` },
+  // A capacitor's foils: aluminium etched until it's dull (its maker's notes say rough, 30 to 100 times the area of
+  // flat foil). The measured metal's colour; and a roughness set high, so it doesn't mirror what's round it as
+  // polished aluminium does. Like every roughness here it isn't measured, and this one is plainly a guess.
+  etchedFoil: { color: [0.916, 0.923, 0.924], metalness: 1, roughness: 0.8, standIn: true, source: `${DB} "Aluminum", drawn dull for etched foil: how dull is a stand-in` },
   // Tin isn't in any database; zinc is the nearest pale grey metal measured.
   tin: { color: [0.808, 0.844, 0.865], metalness: 1, roughness: 0.25, standIn: true, source: `${DB} "Zinc", for tin` },
   // Phosphor bronze isn't either; brass is the nearest measured copper alloy.

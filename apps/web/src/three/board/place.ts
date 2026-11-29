@@ -98,9 +98,25 @@ export function pinsInWorld(part: PlacedPart, kind: Kind3d, model: Model3d): Map
   const pins = new Map<string, THREE.Vector3>();
   for (const [partPin, modelPin] of Object.entries(kind.pins(part.props))) {
     const pin = byModelId.get(modelPin);
-    if (pin) pins.set(partPin, model.root.localToWorld(new THREE.Vector3(...pin.at)));
+    if (!pin) continue;
+    const at = model.root.localToWorld(new THREE.Vector3(...pin.at));
+    // On a piece that has lifted away (the part is taken apart): as far from where it was as its piece is.
+    const lifted = pin.piece === undefined ? undefined : liftedBy(model, pin.piece);
+    pins.set(partPin, lifted ? at.add(lifted) : at);
   }
   return pins;
+}
+
+/**
+ * How far one of a model's pieces is from where it sits when the part is together, in the world: nothing, unless
+ * the part is taken apart and that piece is one that lifts.
+ */
+function liftedBy(model: Model3d, piece: string): THREE.Vector3 | undefined {
+  const group = model.root.getObjectByName(piece);
+  const holder = group?.parent;
+  if (!group || !holder || group.position.lengthSq() === 0) return undefined;
+  holder.updateWorldMatrix(true, false);
+  return holder.localToWorld(group.position.clone()).sub(holder.localToWorld(new THREE.Vector3()));
 }
 
 const DOWN = new THREE.Vector3(0, -1, 0);

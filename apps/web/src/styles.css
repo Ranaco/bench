@@ -317,6 +317,17 @@ input {
   line-height: 1.4;
 }
 
+/* With a part in focus its pieces are listed along the foot of the board: the key stands above the list, not on it. */
+.pane-board:has(.focus-pieces) .heat-legend {
+  bottom: 58px;
+}
+
+@media (pointer: coarse) {
+  .pane-board:has(.focus-pieces) .heat-legend {
+    bottom: 72px;
+  }
+}
+
 .heat-legend h3,
 .heat-legend h4,
 .heat-legend p,
@@ -3419,6 +3430,18 @@ kbd {
   .pane-board:has(.focus-bar) .pace-note {
     top: 100px;
   }
+}
+
+/* A kind's own slider in the row (a knob's turn): as wide as a button or two, not as wide as it likes. */
+.focus-bar .viewer-control {
+  gap: 8px;
+  max-width: none;
+  white-space: nowrap;
+}
+
+.focus-bar .viewer-control input {
+  flex: none;
+  width: 132px;
 }
 
 /* The part's kind's own buttons, between Take it apart and Back: no room taken while there are none. */

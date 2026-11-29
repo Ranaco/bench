@@ -104,6 +104,8 @@ export function buildFaulhaber(): FaulhaberModel {
   for (const side of [-1, 1]) k.addInside('brushes', box(reach, i.brushWide.mm, i.brush.mm, side * (i.commutator.mm / 2 + reach / 2), 0, i.brushFrom.mm));
 
   const pins: PinDecl[] = [
+    // Not said to ride on their terminals' pieces (PinDecl.piece): taken apart, this motor's end cap and terminals
+    // come off downwards, which on a table is under it. Its wires stay where its terminals were.
     { id: 'plus', name: '+', at: [0, 0, 0], direction: [0, 0, -1], widthMm: o.terminalWide.mm },
     { id: 'minus', name: '−', at: [o.terminalsApart.mm, 0, 0], direction: [0, 0, -1], widthMm: o.terminalWide.mm },
   ];

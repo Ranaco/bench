@@ -43,6 +43,12 @@ export interface PlaceContext {
    */
   readonly reshape: (extended: boolean, settled: boolean) => void;
   /**
+   * Changes one of the part's own settings (a knob's turn), as working it on the board does: saved, and one step to
+   * undo for a run of changes to the same setting. For what a part is worked by, not for anything else about it:
+   * with a part in focus nothing else on the board is changed.
+   */
+  readonly setProp: (key: string, value: string | number) => void;
+  /**
    * Keeps the part taken apart for now, though it's been asked to be put together: for what has to go back in
    * first (a foil that's out of its roll, which the can would otherwise close through). Let go of, the part goes
    * together.

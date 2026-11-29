@@ -72,8 +72,8 @@ export function buildE522(): Model3d<E522Piece> {
   for (const x of [plusX, minusX]) k.addInside('straps', box(i.strapWide.mm, below - heads - i.strap.mm, i.strap.mm, x, (heads + i.strap.mm + below) / 2, 0));
 
   const pins: PinDecl[] = [
-    { id: 'plus', name: '+', at: [0, 0, 0], direction: [0, 1, 0], widthMm: o.stud.mm },
-    { id: 'minus', name: '−', at: [o.apart.mm, 0, 0], direction: [0, 1, 0], widthMm: o.socket.mm },
+    { id: 'plus', name: '+', at: [0, 0, 0], direction: [0, 1, 0], widthMm: o.stud.mm, piece: 'plusSnap' },
+    { id: 'minus', name: '−', at: [o.apart.mm, 0, 0], direction: [0, 1, 0], widthMm: o.socket.mm, piece: 'minusSnap' },
   ];
   const anchors = {
     plus: k.anchor('plusSnap', plusX, o.high.mm + 1, 0),

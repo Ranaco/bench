@@ -27,6 +27,7 @@ import { preload3d, useBoardView } from './boardView';
 import { Callout } from '../builder/Callout';
 import { boardMayTake, wiringIsOn } from '../builder/keys';
 import { hasModel } from '../builder/modelled';
+import { reducedMotion } from '../builder/tilt';
 import { DIVE_MS, useFocusDive } from './focusDive';
 import { FocusBar, FocusBlur } from './FocusInPlace';
 import { PartFocus } from './partFocus';
@@ -39,6 +40,15 @@ import { useCode } from '../code/context';
  * The windows. Each is a thin view of the shared session, so any number can be
  * open, tabbed, split or floating, and they all show the same board.
  */
+
+/** How long the board takes to lean back as it goes to 3D, ms, and a little over: a part isn't gone down to before then. */
+const LEANT_MS = 750;
+/**
+ * How long a part asked to be taken apart from 2D waits for the board to get to 3D and stand its model, ms: long
+ * enough for three.js and the model's own file to come the first time, on a slow line. (A board that can't show 3D,
+ * or goes back to 2D, is known at once; this is for a model that never comes.)
+ */
+const GIVE_UP_MS = 30000;
 
 // The 3D parts over the tilted board: three.js loads with them, the first time the board goes 3D.
 const Board3d = lazy(preload3d);
@@ -81,6 +91,13 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
     setApart(false);
     setPiece(undefined);
   }, []);
+  /**
+   * A part asked to be taken apart while the board was 2D (its id). It's a part's model that comes apart, and one
+   * stands only in 3D: so the board goes there (which lets go of the focus, as it always does), and once it's there
+   * and the part's model stands, the part is focused on again and taken apart. Forgotten if the board doesn't get
+   * there (3D can't be shown here, or was too slow and went back to 2D), or Esc is pressed on the way.
+   */
+  const [toOpen, setToOpen] = useState<string | undefined>(undefined);
   // Going from 2D to 3D or back ends it: the view it would have gone back to belongs to the other one.
   const [focusedIn, setFocusedIn] = useState(view.space);
   if (focusedIn !== view.space) {
@@ -90,7 +107,10 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
       setApart(false);
       setPiece(undefined);
     }
+    if (view.space === '2d' && toOpen !== undefined) setToOpen(undefined);
   }
+  // 3D can't be shown here at all: there's nothing to wait for.
+  if (toOpen !== undefined && view.blocked !== undefined) setToOpen(undefined);
   // So does the part going (deleted in the Inspector: it doesn't come back into focus if that's undone), and so does
   // another window being brought in front of the board: a board in slow motion with nothing to say why.
   if (focused !== undefined && (!focusedPart || !shown)) {
@@ -145,6 +165,8 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
   // F focuses on the one part that's selected, and lets go of the focus again. Esc lets go of it too, before it
   // does anything else on the board.
   const focusKeys = useRef<{ f(): void; esc(): boolean }>({ f: () => undefined, esc: () => false });
+  /** Focuses on a part and takes it apart: what a part asked for from 2D gets, once the board is in 3D. */
+  const openNow = useRef<(id: string) => void>(() => undefined);
   useEffect(() => {
     focusKeys.current = {
       f: () => {
@@ -152,12 +174,35 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
         else if (selection.parts.length === 1 && selection.wires.length === 0) focusOn(selection.parts[0]);
       },
       esc: () => {
+        // Esc on the way to taking a part apart from 2D: that's forgotten, and Esc does what else it does.
+        if (toOpen !== undefined) setToOpen(undefined);
         if (!focusedPart) return false;
         leaveFocus();
         return true;
       },
     };
+    openNow.current = (id) => {
+      setToOpen(undefined);
+      focusOn(id);
+      setApart(true);
+    };
   });
+  // The part asked to be taken apart from 2D: once the board is in 3D with its model standing, and has leant back
+  // (the view goes down to a part from the side it's seen from, so not from half-way through leaning).
+  const openable = toOpen !== undefined && view.space === '3d' && view.tilt !== undefined && standing.has(toOpen);
+  useEffect(() => {
+    if (toOpen === undefined) return;
+    const timer = window.setTimeout(
+      () => {
+        if (openable) openNow.current(toOpen);
+        else setToOpen(undefined);
+      },
+      openable ? (reducedMotion() ? 0 : LEANT_MS) : GIVE_UP_MS,
+    );
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [toOpen, openable]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey || !boardMayTake(event)) return;
@@ -229,7 +274,19 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
                   draft={shown.draft}
                   // Not while a menu is open: the pointer is on that, not the board.
                   pointed={menu ? undefined : shown.pointed}
-                  focus={focusedPart && { part: focusedPart, apart, piece, onPiece: setPiece, tools: barTools, onShape: reshaped }}
+                  focus={
+                    focusedPart && {
+                      part: focusedPart,
+                      apart,
+                      piece,
+                      onPiece: setPiece,
+                      tools: barTools,
+                      onProp: (key, value) => {
+                        session.setProp(focusedPart.id, key, value);
+                      },
+                      onShape: reshaped,
+                    }
+                  }
                   onStanding={(ids) => {
                     setStanding(new Set(ids));
                   }}
@@ -246,13 +303,19 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
           <FocusBar
             part={focusedPart}
             apart={apart}
-            // It's its model that comes apart: there's one standing only in 3D.
+            // It's its model that comes apart: there's one standing only in 3D. Asked for in 2D, the board goes to 3D
+            // for it (where that's on offer, and the part has a model at all).
             onApart={
               view.tilt && standing.has(focusedPart.id)
                 ? () => {
                     setApart(!apart);
                   }
-                : undefined
+                : view.space === '2d' && view.offered && view.blocked === undefined && hasModel(focusedPart.kind)
+                  ? () => {
+                      setToOpen(focusedPart.id);
+                      view.choose('3d');
+                    }
+                  : undefined
             }
             onLeave={leaveFocus}
             toolsRef={setBarTools}

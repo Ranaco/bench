@@ -22,6 +22,8 @@ export interface FocusOn {
   readonly onPiece: (piece: string | undefined) => void;
   /** Where its kind's own buttons go: in the row at the top of the board. */
   readonly tools: HTMLElement | null;
+  /** Changes one of its own settings, as working it on the board does. */
+  readonly onProp: (key: string, value: string | number) => void;
   /**
    * Told its shape has changed and settled (taken apart or put together, or its kind has brought something out or put
    * it away), and whether it now reaches past its outside: the view is fitted to it again.
@@ -68,7 +70,7 @@ function Worked({ useExtras, context, children }: { readonly useExtras: UsePlace
  * are listed along the bottom of the board, each with its card. Nothing is lifted out into a view of its own: the
  * model that's taken apart is the one on the table.
  */
-export function FocusPieces({ scene, tilt, sim, lens, redraw, part, apart, piece, onPiece, tools, onShape, pointed }: FocusPiecesProps) {
+export function FocusPieces({ scene, tilt, sim, lens, redraw, part, apart, piece, onPiece, tools, onProp, onShape, pointed }: FocusPiecesProps) {
   const id = part.id;
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [overChip, setOverChip] = useState<string | undefined>(undefined);
@@ -147,7 +149,7 @@ export function FocusPieces({ scene, tilt, sim, lens, redraw, part, apart, piece
   if (!model) return null;
   const card = piece === undefined ? undefined : info[piece];
   return (
-    <Worked key={serialOf(model)} useExtras={PLACE_EXTRAS[part.kind] ?? useNoExtras} context={{ model, part, reading, apart, opened, piece, onPiece, hidden, lens, redraw, reshape, hold: setHeld, across }}>
+    <Worked key={serialOf(model)} useExtras={PLACE_EXTRAS[part.kind] ?? useNoExtras} context={{ model, part, reading, apart, opened, piece, onPiece, hidden, lens, redraw, reshape, setProp: onProp, hold: setHeld, across }}>
       {(extras) => (
         <>
           {tools && extras.tools && createPortal(extras.tools, tools)}

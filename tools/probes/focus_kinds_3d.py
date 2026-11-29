@@ -4,7 +4,8 @@ parts as they're dropped, and once with every one turned a quarter, since what a
 turned to face the view and that has to come out the same however the part is turned.
 
 - A knob taken apart has its two pieces of track named with their ohms, which add up to the track; through x-ray and
-  as heat they aren't (nothing there is coloured); back in the normal look they are again.
+  as heat they aren't (nothing there is coloured); back in the normal look they are again. The slider in the row at
+  the top turns the knob on the board (and, with the slider picked, so do the arrow keys); one undo puts it back.
 - A capacitor taken apart can be unrolled where it stands: its two foils and its paper are named, no label on top of
   another, all inside the view. Put together it rolls back up, and the button goes.
 - A transistor can have its chip's layers sketched beside it: named, no label on top of another, and listed with its
@@ -56,6 +57,7 @@ TAGS = """() => [...document.querySelectorAll('.focus-labels .viewer-tag')].filt
   return { text: t.textContent, box: [r.left, r.top, r.right, r.bottom] };
 })"""
 CALLS = "() => Number(document.querySelector('canvas.board-3d').dataset.calls)"
+SAVED = "() => JSON.parse(localStorage.getItem('bench.files:projects/probe/board.json'))"
 RECTS = "() => [...document.querySelectorAll('.part .part-hit')].flatMap((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })"
 HOVER = "() => document.querySelector('.canvas')?.dataset.hover ?? null"
 ZOOM = "() => [...document.querySelectorAll('.pane-board button, .pane-board output, .pane-board span')].map((e) => e.textContent.trim()).find((t) => /^[0-9]+%$/.test(t)) ?? null"
@@ -156,8 +158,42 @@ def run(pw, turn):
     page.keyboard.press("h")
     page.wait_for_timeout(1100)
     check(f"{said}: through x-ray and as heat they aren't, and in the normal look they are again", through == [] and heat == [] and len(tags()) == 2, f"x-ray {len(through)}, heat {len(heat)}, normal {len(tags())}")
+    # The slider in the row at the top turns it, as its shaft does: the knob on the board, saved; and its two pieces
+    # of track change with it.
+    untouched = page.evaluate(SAVED)
+    slider = page.locator(".focus-bar input[type=range]")
+    there = slider.count()
+    if there:
+        slider.fill("800")
+        page.mouse.move(*aside)
+        page.wait_for_timeout(700)
+    turned = next(p for p in page.evaluate(SAVED)["parts"] if p["id"] == "k")["props"].get("turn")
+    found = tags()
+    ohms = [OHMS.match(t["text"]) for t in found]
+    values = sorted(float(m.group(1)) * (1000 if m.group(2) else 1) for m in ohms if m)
+    check(
+        f"{said}: the slider in the row turns the knob on the board, and its two pieces of track change with it",
+        there == 1 and turned is not None and abs(turned - 0.8) < 0.01 and len(values) == 2 and abs(sum(values) - 10000) <= 100 and values[0] < 2500,
+        f"{there} slider; turn saved as {turned}; {[t['text'] for t in found]}",
+    )
+    # With the slider picked, the arrow keys turn it too: they're the slider's own, not the board's.
+    if there:
+        slider.focus()
+        for _ in range(20):
+            page.keyboard.press("ArrowLeft")
+        page.wait_for_timeout(500)
+    keyed = next(p for p in page.evaluate(SAVED)["parts"] if p["id"] == "k")["props"].get("turn")
+    moved = [p for p in page.evaluate(SAVED)["parts"] if p["id"] == "k"][0]
+    check(f"{said}: with the slider picked the arrow keys turn it, and the knob stays where it stands", keyed is not None and turned is not None and 0.01 < turned - keyed < 0.05 and (moved["x"], moved["y"]) == (-560, 0), f"turn {turned} to {keyed}; at {(moved['x'], moved['y'])}")
     page.keyboard.press("Escape")
     as_before(before, "let go of, the knob and the board are drawn as they were")
+    # All of that turning is one step to undo: after it the knob is back at the middle, where it began (which the
+    # page writes down as a turn of 0.5, where this board left it unsaid), and there's nothing more to undo.
+    page.keyboard.press("Control+z")
+    page.wait_for_timeout(600)
+    back = next(p for p in page.evaluate(SAVED)["parts"] if p["id"] == "k")["props"].get("turn", 0.5)
+    more = page.evaluate("() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Undo')?.disabled ?? null")
+    check(f"{said}: …and one undo puts the knob back as it was, with nothing more to undo", back == 0.5 and more is True and untouched["parts"][0]["props"].get("turn", 0.5) == 0.5, f"turn {back}; Undo {'off' if more else 'still on'}")
 
     # The capacitor: its foil unrolled where it stands.
     before = focus("c")

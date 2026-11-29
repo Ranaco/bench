@@ -5,7 +5,7 @@ own. On a read-only copy of a real project, with motion on (as most people have 
 From the 2D board:
 - the part's menu focuses on it, and three.js isn't fetched for that;
 - the view goes in on the part, the board stays 2D, and its currents' dots run at about a tenth of their speed;
-- there's nothing to take apart in 2D (it's the model that comes apart);
+- Take it apart is offered in 2D too, and three.js still isn't fetched until it's pressed;
 - another part pressed isn't picked, a right-click opens no menu, and Delete, R and undo do nothing;
 - Esc lets go of it: the view is back where it was, the dots are back to speed, nothing was saved and there's
   nothing to undo; the Back button and F do the same, and F and a double press focus;
@@ -20,6 +20,8 @@ In 3D:
 - a knob in focus still turns by its shaft;
 - going to 2D lets go of it, and so does going to 3D from a focus in 2D (by 3, or by X, which goes to 3D for its
   x-ray): each gets where it's going, from the view as it was before the focus;
+- Take it apart from a focus in 2D goes to 3D with the part in focus there and taken apart; three times there and
+  back, the views it comes back to are the same each time;
 - once it's let go of, the view goes no closer than the board's own limit again;
 - another window brought in front of the board lets go of it;
 - no error on the page or its console.
@@ -165,7 +167,7 @@ with sync_playwright() as pw:
     check("three.js isn't fetched for it", not any("/three-" in u for u in fetched))
     check("the board stays 2D, and its view has gone in on the part", state["space"] == "2d" and state["zoom"] > before["zoom"], f"{before['zoom']}% to {state['zoom']}%")
     check("it's the one part picked", state["selected"] == [PID], json.dumps(state["selected"]))
-    check("there's nothing to take apart in 2D: only the way back", state["buttons"] == ["Back"], json.dumps(state["buttons"]))
+    check("in 2D it can be let go of, or taken apart (which goes to 3D for it, and hasn't yet)", state["buttons"] == ["Take it apart", "Back"] and state["space"] == "2d", json.dumps(state["buttons"]))
     slow = page.evaluate(DOTS)
     if speed and speed > 5:
         check("the board runs at about a tenth of its speed", slow is not None and 0.05 * speed < slow < 0.2 * speed, f"its fastest dots at {speed:.0f} units a second before, {slow:.1f} in focus")
@@ -364,6 +366,43 @@ with sync_playwright() as pw:
             page.keyboard.press("2")
             page.wait_for_function("() => !document.querySelector('.board.tilted')", timeout=30000)
             settled(page)
+
+    # Take it apart, from a focus in 2D: the board goes to 3D for it, and the part is in focus there, taken apart.
+    # Three times there and back: the views it comes back to are the same each time.
+    page.keyboard.press("2")
+    page.wait_for_function("() => !document.querySelector('.board.tilted')", timeout=30000)
+    settled(page)
+    flat = page.evaluate(STATE)["zoom"]
+    rounds = []
+    for _ in range(3):
+        focus_by_menu(PID)
+        settled(page, 900)
+        page.locator(".focus-bar").get_by_role("button", name="Take it apart").click()
+        page.wait_for_function("() => document.querySelector('.board.tilted') !== null", timeout=30000)
+        page.wait_for_function("() => [...document.querySelectorAll('.focus-bar button')].some((b) => b.textContent.trim() === 'Put it together')", timeout=30000)
+        page.mouse.move(*aside)
+        settled(page, 2600)
+        state = page.evaluate(STATE)
+        spot = page.evaluate(SPOT)
+        inside = spot is not None and spot["x"] - spot["r"] * 0.9 > 0 and spot["y"] - spot["r"] * 0.9 > 0 and spot["x"] + spot["r"] * 0.9 < spot["view"][0] and spot["y"] + spot["r"] * 0.9 < spot["view"][1]
+        opened = (state["focus"], state["space"], "Put it together" in state["buttons"], state["zoom"], inside)
+        page.keyboard.press("Escape")
+        settled(page)
+        tilted = page.evaluate(STATE)["zoom"]
+        page.keyboard.press("2")
+        page.wait_for_function("() => !document.querySelector('.board.tilted')", timeout=30000)
+        settled(page)
+        rounds.append((opened, tilted, page.evaluate(STATE)["zoom"]))
+    check("Take it apart from a focus in 2D goes to 3D with the part in focus there, taken apart", all(r[0][0] == plain["label"] and r[0][1] == "3d" and r[0][2] for r in rounds), json.dumps([r[0] for r in rounds]))
+    check(
+        "…and three times there and back, the views are the same each time: apart, let go of in 3D, and back in 2D",
+        len({r[0][3] for r in rounds}) == 1 and len({r[1] for r in rounds}) == 1 and all(abs(r[2] - flat) <= 1 for r in rounds),
+        f"apart at {[r[0][3] for r in rounds]}%, let go of at {[r[1] for r in rounds]}%, back in 2D at {[r[2] for r in rounds]}% (was {flat}%)",
+    )
+    check("nothing was saved by it", page.evaluate(SAVED) == saved)
+    page.keyboard.press("3")
+    page.wait_for_function("() => document.querySelector('.board.tilted') !== null", timeout=30000)
+    settled(page, 2500)
 
     # Let go of, the view goes no closer than the board does by itself: in focus it went closer than that.
     page.wait_for_selector(".view-note", state="detached", timeout=60000)
