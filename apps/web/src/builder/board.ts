@@ -24,16 +24,24 @@ export type PartKind =
   | 'motor'
   | 'driver'
   | 'esp32'
+  | 'servo'
   | 'junction';
 
 export interface PlacedPart {
   readonly id: string;
   readonly kind: PartKind;
-  /** What it's called on the board: B1, R2, D1… */
+  /** What it's called on the board: B1, R2, D1… Bench's own messages use it, and so does the circuit. */
   readonly label: string;
+  /** Your own name for it ("Steering knob"), shown beside its label. Changing it changes nothing electrical. */
+  readonly name?: string;
   readonly x: number;
   readonly y: number;
   readonly rotation: Rotation;
+  /**
+   * How far above the table it's held, in whole millimetres: only the 3D view shows it (its legs reach down to its
+   * pins on the board). Left out when it sits on the table. Changing it changes nothing electrical.
+   */
+  readonly raised?: number;
   readonly props: Readonly<Record<string, string | number>>;
 }
 
@@ -71,7 +79,22 @@ export interface WireDoc {
   readonly b: WireEnd;
   /** Its length, which sets its resistance: a whole jumper, or the share of one on each side of a junction. */
   readonly metres: number;
+  /**
+   * Where you've bent it on the 2D board: the board points it passes through, in order, in straight runs from one end
+   * to the other (diagonal, or any way). Left out, it takes the clean square route Bench finds; empty, it runs
+   * straight across. It changes nothing electrical.
+   */
+  readonly bends?: readonly Point[];
+  /**
+   * The same for the wire in 3D. Its own bends: a wire's ends are in different places there (on its part's model, not
+   * its symbol), so a shape made for one view is wrong in the other, as a schematic's is for a real board.
+   */
+  readonly bends3d?: readonly Point[];
 }
+
+/** Which drawing of a wire its bends are for. */
+export type BendView = '2d' | '3d';
+const bendsKey = (view: BendView) => (view === '3d' ? 'bends3d' : 'bends');
 
 export interface Board {
   readonly version: 1;
@@ -97,6 +120,7 @@ const PREFIX: Readonly<Record<PartKind, string>> = {
   motor: 'M',
   driver: 'U',
   esp32: 'U',
+  servo: 'SV',
   junction: 'J',
 };
 
@@ -134,6 +158,27 @@ export function rotatePart(board: Board, id: string): Board {
     parts: board.parts.map((p) => (p.id === id ? { ...p, rotation: ((p.rotation + 90) % 360) as Rotation } : p)),
   };
 }
+
+/** The longest a part's own name may be: a few words, short enough to sit beside it on the board. */
+export const PART_NAME_LENGTH = 32;
+
+/** A name as it's kept: trimmed and cut to length. Blank is no name. */
+export function cleanPartName(name: string): string | undefined {
+  const trimmed = name.trim().slice(0, PART_NAME_LENGTH).trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
+/** Gives a part your own name for it, or takes it away (a blank name). */
+export function namePart(board: Board, id: string, name: string): Board {
+  const clean = cleanPartName(name);
+  const part = board.parts.find((p) => p.id === id);
+  if (!part || part.name === clean) return board;
+  // An undefined name isn't saved: JSON leaves it out.
+  return { ...board, parts: board.parts.map((p) => (p === part ? { ...p, name: clean } : p)) };
+}
+
+/** How a part is called to you: your name for it with its label beside it ("Steering · RV2"), or just its label. */
+export const partTitle = (part: PlacedPart) => (part.name === undefined ? part.label : `${part.name} · ${part.label}`);
 
 export function setProp(board: Board, id: string, key: string, value: string | number): Board {
   return { ...board, parts: board.parts.map((p) => (p.id === id ? { ...p, props: { ...p.props, [key]: value } } : p)) };
@@ -302,10 +347,52 @@ export function tidyJunctions(board: Board): Board {
 
 /* Groups: what multi-select acts on. Each is one change, so one undo puts it all back. */
 
-/** Moves every part in `ids` by the same amount; their wires follow because wires join pins. */
+/**
+ * Moves every part in `ids` by the same amount; their wires follow because wires join pins. A wire you've bent between
+ * two of them moves its bends too: the whole of it moves with them.
+ */
 export function moveParts(board: Board, ids: readonly string[], dx: number, dy: number): Board {
   if (ids.length === 0 || (dx === 0 && dy === 0)) return board;
-  return { ...board, parts: board.parts.map((p) => (ids.includes(p.id) ? { ...p, x: p.x + dx, y: p.y + dy } : p)) };
+  const shift = (points: readonly Point[]) => points.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+  const carried = (w: WireDoc) => (w.bends !== undefined || w.bends3d !== undefined) && ids.includes(w.a.part) && ids.includes(w.b.part);
+  const moved = (w: WireDoc): WireDoc => ({ ...w, ...(w.bends ? { bends: shift(w.bends) } : {}), ...(w.bends3d ? { bends3d: shift(w.bends3d) } : {}) });
+  return {
+    ...board,
+    parts: board.parts.map((p) => (ids.includes(p.id) ? { ...p, x: p.x + dx, y: p.y + dy } : p)),
+    wires: board.wires.some(carried) ? board.wires.map((w) => (carried(w) ? moved(w) : w)) : board.wires,
+  };
+}
+
+/**
+ * Bends a wire, in one of its two drawings, through these board points (straight across, if none), or, undefined,
+ * back to its clean route there.
+ */
+export function setWirePath(board: Board, id: string, path: readonly Point[] | undefined, view: BendView): Board {
+  return { ...board, wires: board.wires.map((w) => (w.id === id ? { ...w, [bendsKey(view)]: path } : w)) };
+}
+
+/** The highest a part can be held above the table, mm. */
+export const MAX_RAISED = 150;
+
+/** A height above the table as it's kept: whole millimetres, between the table and the most allowed. */
+export const cleanRaised = (mm: number) => Math.min(MAX_RAISED, Math.max(0, Math.round(mm)));
+
+/** Raises every part in `ids` by `mm` (lowers them, if negative), none below the table nor above the most allowed. */
+export function raiseParts(board: Board, ids: readonly string[], mm: number): Board {
+  if (ids.length === 0 || mm === 0) return board;
+  const parts = board.parts.map((p) => {
+    if (!ids.includes(p.id)) return p;
+    const raised = cleanRaised((p.raised ?? 0) + mm);
+    // Back on the table, it isn't saved: JSON leaves an undefined height out.
+    return raised === (p.raised ?? 0) ? p : { ...p, raised: raised > 0 ? raised : undefined };
+  });
+  // Nothing moved (already on the table, or as high as it goes): the same board, so no undo step.
+  return parts.every((p, i) => p === board.parts[i]) ? board : { ...board, parts };
+}
+
+/** Turns one part to face a given way (a quarter turn is 90, clockwise), about its own centre. */
+export function turnPartTo(board: Board, id: string, rotation: Rotation): Board {
+  return { ...board, parts: board.parts.map((p) => (p.id === id && p.rotation !== rotation ? { ...p, rotation } : p)) };
 }
 
 /** Turns every part in `ids` a quarter, each about its own centre. */
@@ -382,7 +469,10 @@ export function pasteClip(
     if (a === undefined || b === undefined) return [];
     const label = freeLabel(wireLabels, 'W');
     wireLabels.push(label);
-    return [{ id: `w${String(nextId++)}`, label, a: { ...wire.a, part: a }, b: { ...wire.b, part: b }, metres: wire.metres }];
+    const shifted = (points: readonly Point[] | undefined) => points?.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+    const [bends, bends3d] = [shifted(wire.bends), shifted(wire.bends3d)];
+    const made: WireDoc = { id: `w${String(nextId++)}`, label, a: { ...wire.a, part: a }, b: { ...wire.b, part: b }, metres: wire.metres };
+    return [{ ...made, ...(bends ? { bends } : {}), ...(bends3d ? { bends3d } : {}) }];
   });
   return {
     board: { ...board, parts: [...board.parts, ...parts], wires: [...board.wires, ...wires], nextId },
@@ -399,7 +489,7 @@ export function pasteClip(
  * few milliohms). Returns a function naming a pin's net; a pin with nothing
  * wired to it is a net of its own.
  */
-export function netsOf(board: Board): (ref: PinRef) => string {
+export function netsOf(board: Pick<Board, 'wires'>): (ref: PinRef) => string {
   const parent = new Map<string, string>();
   const find = (key: string): string => {
     let root = key;

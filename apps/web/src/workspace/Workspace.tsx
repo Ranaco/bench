@@ -45,11 +45,14 @@ export function Workspace({
   lesson,
   source,
   nav,
+  actions,
 }: {
   readonly lesson: Lesson | undefined;
   /** Where the board comes from and is saved, and how its parts and programs run. */
   readonly source: SessionSource;
   readonly nav: ReactNode;
+  /** More header actions, before the board's own (a project's Share). Rendered inside the session, so they can read the board. */
+  readonly actions?: ReactNode;
 }) {
   const mode: Mode = lesson ? 'lessons' : 'build';
   const session = useSessionState(source, lesson?.parts ?? PALETTE);
@@ -71,6 +74,7 @@ export function Workspace({
             <header>
               {nav}
               <div className="header-actions">
+                {actions}
                 <button type="button" className="ghost" disabled={!session.canUndo} onClick={session.undo} title="Undo (Ctrl+Z)">
                   Undo
                 </button>
@@ -104,15 +108,15 @@ export function Workspace({
 }
 
 /**
- * The 3D view on a phone: closed until you open it, so the page doesn't load three.js for nothing, and a swipe
+ * The Part in 3D window on a phone: closed until you open it, so the page doesn't load three.js for nothing, and a swipe
  * down the page isn't caught by a second big area that turns every touch into a camera move.
  */
 function Stacked3d() {
   const [open, setOpen] = useState(false);
   return (
-    <section id="stack-view3d" className={`stack-card${open ? ' stack-3d' : ''}`} aria-label="3D view">
+    <section id="stack-view3d" className={`stack-card${open ? ' stack-3d' : ''}`} aria-label="Part in 3D">
       <div className="stack-3d-head">
-        <h2>3D view</h2>
+        <h2>Part in 3D</h2>
         <button
           type="button"
           className="ghost"

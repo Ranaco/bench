@@ -29,6 +29,38 @@ export const VISHAY_1N4007: DiodeSpec = {
   maxReverseVolts: 1000,
 };
 
+/** The BAT760's three typical forward points (VF at IF = 10 mA, 100 mA and 1 A), V and A. */
+const BAT760_POINTS = [
+  [0.245, 0.01],
+  [0.32, 0.1],
+  [0.495, 1],
+] as const;
+
+/**
+ * Fits a junction and its series resistance through three forward points a decade of current apart, to within
+ * microvolts. Both decades add the same junction voltage (nV_T ln 10, near enough), so whatever more the second
+ * decade adds is its extra current through the series resistance.
+ */
+function throughDecades(points: typeof BAT760_POINTS): Pick<DiodeSpec, 'saturationAmps' | 'ideality' | 'seriesOhms'> {
+  const [[v1, i1], [v2, i2], [v3, i3]] = points;
+  const seriesOhms = (v3 - v2 - (v2 - v1)) / (i3 - i2 - (i2 - i1));
+  const steepness = (v2 - v1 - seriesOhms * (i2 - i1)) / Math.LN10;
+  const saturationAmps = i1 / Math.expm1((v1 - i1 * seriesOhms) / steepness);
+  return { saturationAmps, ideality: steepness / THERMAL_VOLTAGE, seriesOhms };
+}
+
+/**
+ * BAT760, the 1 A Schottky diode between an ESP32-DevKitC's USB socket and its 5V pin, so a battery on that pin can't
+ * push back into the computer. From its datasheet (Diodes Incorporated, DS30498 Rev. 11-2, November 2026): forward
+ * drop 245, 320 and 495 mV typical at 10 mA, 100 mA and 1 A, which its junction and series resistance are fitted
+ * through (Is ≈ 1.5 µA, N ≈ 1.07, Rs ≈ 0.12 Ω); 1 A average, 30 V reverse.
+ */
+export const DIODES_BAT760: DiodeSpec = {
+  ...throughDecades(BAT760_POINTS),
+  ratedAmps: 1,
+  maxReverseVolts: 30,
+};
+
 /**
  * Diode: lets current through one way, anode to cathode, and blocks it the
  * other. It's your LED without the light: a junction (Shockley's equation,

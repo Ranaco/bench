@@ -1,0 +1,142 @@
+[
+  {
+    "id": "resistor-axial",
+    "file": "kicad/resistor-axial.glb",
+    "library": "kicad",
+    "source": "https://gitlab.com/kicad/libraries/kicad-packages3D/blob/706ebf838bc436fbfd8ff19ad9da44e89574bc11/Resistor_THT.3dshapes/R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal.step",
+    "commit": "706ebf838bc436fbfd8ff19ad9da44e89574bc11",
+    "sha256": "85bdadc9190739c38429da06b1d9c76ccf33aef9a0794a2e7a9dd5b58d9d05fe",
+    "licence": "CC-BY-SA-4.0 with the KiCad libraries exception",
+    "copyright": "KiCad library contributors",
+    "changes": "Turned into triangles, turned y-up, origin moved, split into named pieces, colours dropped.",
+    "pieces": [
+      "body",
+      "leads"
+    ],
+    "size": [
+      10.76,
+      5.5,
+      2.5
+    ],
+    "triangles": 3452,
+    "bytes": 79300
+  },
+  {
+    "id": "motor-tt",
+    "file": "adafruit/motor-tt.glb",
+    "library": "adafruit",
+    "source": "https://github.com/adafruit/Adafruit_CAD_Parts/blob/9f2a89f3d5c3491886d58cb7fe83385417563cf4/3777 TT Motor/3777 TT Motor.step",
+    "commit": "9f2a89f3d5c3491886d58cb7fe83385417563cf4",
+    "sha256": "12e0fa54576085011cc9f5221ad95aca62d565e051d995523d192d0a65797ce3",
+    "licence": "MIT",
+    "copyright": "Copyright (c) 2016 Adafruit Industries",
+    "changes": "Turned into triangles, turned y-up, origin moved, split into named pieces, colours dropped.",
+    "pieces": [
+      "gearboxBack",
+      "shaft",
+      "can",
+      "cap",
+      "tail",
+      "gearboxFront",
+      "terminals"
+    ],
+    "size": [
+      22.4,
+      36.6,
+      70.6
+    ],
+    "triangles": 4717,
+    "bytes": 127532
+  },
+  {
+    "id": "pinheader-1x08",
+    "file": "kicad/pinheader-1x08.glb",
+    "library": "kicad",
+    "source": "https://gitlab.com/kicad/libraries/kicad-packages3D/blob/706ebf838bc436fbfd8ff19ad9da44e89574bc11/Connector_PinHeader_2.54mm.3dshapes/PinHeader_1x08_P2.54mm_Vertical.step",
+    "commit": "706ebf838bc436fbfd8ff19ad9da44e89574bc11",
+    "sha256": "081e2b47a2d73a4502efc64d77b9002c9a28047b5776a46043c3d9ca37bac9e1",
+    "licence": "CC-BY-SA-4.0 with the KiCad libraries exception",
+    "copyright": "KiCad library contributors",
+    "changes": "Turned into triangles, turned y-up, origin moved, split into named pieces, colours dropped.",
+    "pieces": [
+      "plastic",
+      "pins"
+    ],
+    "size": [
+      2.54,
+      11.54,
+      20.32
+    ],
+    "triangles": 580,
+    "bytes": 28064
+  },
+  {
+    "id": "led-5mm",
+    "file": "kicad/led-5mm.glb",
+    "library": "kicad",
+    "source": "https://gitlab.com/kicad/libraries/kicad-packages3D/blob/706ebf838bc436fbfd8ff19ad9da44e89574bc11/LED_THT.3dshapes/LED_D5.0mm.step",
+    "commit": "706ebf838bc436fbfd8ff19ad9da44e89574bc11",
+    "sha256": "7cc5086e6ee1fb4853d1fb74675a61a436c8811204094823b31f04ce788e5d40",
+    "licence": "CC-BY-SA-4.0 with the KiCad libraries exception",
+    "copyright": "KiCad library contributors",
+    "changes": "Turned into triangles, turned y-up, origin moved, split into named pieces, colours dropped.",
+    "pieces": [
+      "lens",
+      "cathode",
+      "anode"
+    ],
+    "size": [
+      5.4,
+      14.1,
+      5.8
+    ],
+    "triangles": 715,
+    "bytes": 19776
+  },
+  {
+    "id": "button-6mm",
+    "file": "kicad/button-6mm.glb",
+    "library": "kicad",
+    "source": "https://gitlab.com/kicad/libraries/kicad-packages3D/blob/706ebf838bc436fbfd8ff19ad9da44e89574bc11/Button_Switch_THT.3dshapes/SW_PUSH_6mm_H4.3mm.step",
+    "commit": "706ebf838bc436fbfd8ff19ad9da44e89574bc11",
+    "sha256": "c3579f109e5a65792c6accbe6d17dab1bf0a32c1c6612aed55ab5a0706cca130",
+    "licence": "CC-BY-SA-4.0 with the KiCad libraries exception",
+    "copyright": "KiCad library contributors",
+    "changes": "Turned into triangles, turned y-up, origin moved, split into named pieces, colours dropped. Left out: its four legs, which bow out to 7.17 mm across above the board; E-Switch's TL1105 drawing prints 7.90 ± 0.3 mm, below it. Bench builds the legs to the drawing.",
+    "pieces": [
+      "cap",
+      "body",
+      "cover"
+    ],
+    "size": [
+      6,
+      4.3,
+      6
+    ],
+    "triangles": 1628,
+    "bytes": 45920
+  },
+  {
+    "id": "diode-do41",
+    "file": "kicad/diode-do41.glb",
+    "library": "kicad",
+    "source": "https://gitlab.com/kicad/libraries/kicad-packages3D/blob/706ebf838bc436fbfd8ff19ad9da44e89574bc11/Diode_THT.3dshapes/D_DO-41_SOD81_P10.16mm_Horizontal.step",
+    "commit": "706ebf838bc436fbfd8ff19ad9da44e89574bc11",
+    "sha256": "c3e23d4b276811b74eecb329bd4480209ad3dbc8cf6e6e3f2a5b542c5ca343c1",
+    "licence": "CC-BY-SA-4.0 with the KiCad libraries exception",
+    "copyright": "KiCad library contributors",
+    "changes": "Turned into triangles, turned y-up, origin moved, split into named pieces, colours dropped.",
+    "pieces": [
+      "band",
+      "body",
+      "leads"
+    ],
+    "size": [
+      10.96,
+      5.71,
+      2.72
+    ],
+    "triangles": 2156,
+    "bytes": 54328
+  }
+]

@@ -1,5 +1,10 @@
-import { FAULHABER_1516_009SR as M } from '@bench/engine';
+import { ADAFRUIT_3777_TT as TT, FAULHABER_1516_009SR as M } from '@bench/engine';
+import type { Props } from '../kind';
 import { field, type SpecSheet } from '../sheet';
+import { motorModelFor } from './model';
+
+/** Radians a second in one rpm. */
+const RPM = (2 * Math.PI) / 60;
 
 export const MOTOR_SHEET: SpecSheet = {
   maker: 'Faulhaber',
@@ -36,3 +41,44 @@ export const MOTOR_SHEET: SpecSheet = {
     },
   ],
 };
+
+const TT_GEARS = TT.gearRatio ?? 1;
+
+/** The TT gear motor: Adafruit's bench test of one, and what Bench works out from it. */
+export const TT_SHEET: SpecSheet = {
+  maker: 'Adafruit',
+  model: 'DC Gearbox Motor, "TT", 1:48 (product 3777)',
+  description:
+    'The yellow gear motor nearly every two-wheeled robot kit uses: a small motor and plastic gears in one case, 3 to 6 V. Its maker publishes no datasheet, so most of its numbers are worked out from Adafruit’s bench test of one motor, and two are Bench’s estimates.',
+  document: 'adafruit.com/product/3777: Technical Details, and the bench test on the page',
+  sections: [
+    {
+      title: 'Adafruit’s bench test, at 6 V',
+      fields: [
+        field('Speed at its output, free', TT.noLoadRpm / TT_GEARS, 'rpm', 1, 'datasheet', '“160mA @ 250 RPM no-load”. 120 rpm at 3 V and 185 at 4.5 V; Bench’s model lands within 5% of all three.'),
+        field('Current, free', TT.noLoadAmps, 'mA', 1e-3, 'datasheet', 'All of it spent on friction: in the motor, and in its gears.'),
+        field('Current held still', TT.ratedAmps, 'A', 1, 'datasheet', '“1.5 Amps when stalled” at 6 V; 1.1 A at 3 V, 1.2 A at 4.5 V.'),
+        field('Gears', TT_GEARS, ': 1', 1, 'datasheet', 'The motor turns 48 times for each turn of its output shaft: slower, and stronger.'),
+      ],
+    },
+    {
+      title: 'Inside, worked out',
+      fields: [
+        field('Winding resistance', TT.ohms, 'Ω', 1, 'worked-out', '4.5 V ÷ 1.2 A, held still. The 3 V and 6 V runs give 2.7 and 4.0 Ω: “there will be variation from motor to motor”, the page says.', 'R'),
+        field('Torque per amp', TT.torquePerAmp, 'mNm/A', 1e-3, 'worked-out', 'From the three free runs: each one’s volts, less its current through the winding, is what it makes by turning.', 'kM'),
+        field('Speed per volt, inside', 1 / TT.torquePerAmp / RPM, 'rpm/V', 1, 'worked-out', 'From the torque per amp.', 'kn'),
+        field('Friction', TT.frictionTorque, 'mNm', 1e-3, 'worked-out', 'What its 160 mA free at 6 V pays for.', 'MR'),
+      ],
+    },
+    {
+      title: 'Estimates',
+      fields: [
+        field('Winding inductance', TT.henries, 'mH', 1e-3, 'estimate', 'Not published for any motor like it. It only sets how fast its current rises, in about 0.05 ms: far quicker than anything here.', 'L'),
+        field('Rotor inertia', TT.inertia, 'g·cm²', 1e-7, 'estimate', 'Not published either: a rotor about 13 mm across and 12 mm long, mostly iron. It gets up to speed in a few tens of milliseconds.', 'J'),
+      ],
+    },
+  ],
+};
+
+/** A motor's sheet: its model's. */
+export const motorSheet = (props: Props) => (motorModelFor(props).id === 'tt' ? TT_SHEET : MOTOR_SHEET);

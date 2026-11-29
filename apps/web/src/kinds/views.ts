@@ -10,6 +10,7 @@ import { knobView } from './knob/view';
 import { ledView } from './led/view';
 import { motorView } from './motor/view';
 import { resistorView } from './resistor/view';
+import { servoView } from './servo/view';
 import { switchView } from './switch/view';
 import { transistorView } from './transistor/view';
 import { GroundSymbol, JunctionSymbol } from './simple-symbols';
@@ -31,6 +32,7 @@ export const VIEWS: Readonly<Record<PartKind, KindView>> = {
   motor: motorView,
   driver: driverView,
   esp32: esp32View,
+  servo: servoView,
   ground: { ...WIRING, Symbol: GroundSymbol, rows: (_part, reading) => [['Current into ground', amps(reading.amps)]] },
   junction: { ...WIRING, Symbol: JunctionSymbol },
 };

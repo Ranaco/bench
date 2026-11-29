@@ -7,6 +7,7 @@
     "types": []
   },
   "include": [
-    "src"
+    "src",
+    "vitest.config.ts"
   ]
 }

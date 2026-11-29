@@ -19,6 +19,8 @@ export const CAP_PIECES = [
 export type CapPiece = (typeof CAP_PIECES)[number];
 
 const INSIDE = 'Inside, so not on the datasheet: drawn from Nichicon’s technical notes (CAT.8101H) as an illustration.';
+/** Both foils are drawn dull: etched foil is, but nothing says how dull. */
+const DULL = 'It’s drawn dull, as etched foil is; how dull is a guess, not a measurement. ';
 
 export const CAP_INFO: Readonly<Record<CapPiece, PieceInfo>> = {
   sleeve: {
@@ -44,7 +46,7 @@ export const CAP_INFO: Readonly<Record<CapPiece, PieceInfo>> = {
   anode: {
     name: 'Anode foil (+)',
     does: 'One plate. Its surface is etched rough, 30 to 100 times the area of flat foil, then grown a layer of oxide that doesn’t conduct: that oxide is the insulator between the plates, and it only insulates one way round, which is why it has a + and a −.',
-    source: 'Etching and oxide from Nichicon’s technical notes (CAT.8101H): the oxide is about 1.3 to 1.5 nm thick per volt it’s formed for, far too thin to draw. ' + INSIDE,
+    source: 'Etching and oxide from Nichicon’s technical notes (CAT.8101H): the oxide is about 1.3 to 1.5 nm thick per volt it’s formed for, far too thin to draw. ' + DULL + INSIDE,
   },
   paper: {
     name: 'Paper and electrolyte',
@@ -54,7 +56,7 @@ export const CAP_INFO: Readonly<Record<CapPiece, PieceInfo>> = {
   cathode: {
     name: 'Cathode foil (−)',
     does: 'The other foil. It connects the electrolyte, the real minus plate, to the minus lead.',
-    source: 'Nichicon calls the electrolyte the “real cathode” and this foil the “apparent cathode” (CAT.8101H). ' + INSIDE,
+    source: 'Nichicon calls the electrolyte the “real cathode” and this foil the “apparent cathode” (CAT.8101H). ' + DULL + INSIDE,
   },
   plusTab: {
     name: 'Tab (+)',

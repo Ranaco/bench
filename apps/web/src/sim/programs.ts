@@ -27,8 +27,9 @@ function message(error: unknown): string {
 interface Running {
   readonly id: string;
   readonly chip: Esp32Model;
-  readonly machine: Machine;
-  readonly transport: ReturnType<ProgramHost>;
+  machine: Machine;
+  /** Where the program runs now: a reset swaps in a fresh one. */
+  transport: ReturnType<ProgramHost>;
   /** The program's code it was started with. */
   readonly text: string;
   /**
@@ -68,15 +69,27 @@ export class Programs {
       if (chips.get(id) === run.chip) continue;
       this.stop(id);
     }
-    if (!this.host) return;
+    const host = this.host;
+    if (!host) return;
     for (const [id, chip] of chips) {
       if (this.running.has(id)) continue;
       const program = this.programFor(id);
-      const transport = this.host(chip, id, program);
-      const machine = new Machine(this.circuit, chip, transport, ESP32_ADC);
-      this.machines.add(machine);
-      this.running.set(id, { id, chip, machine, transport, text: program.text, last: undefined });
+      const transport = host(chip, id, program);
+      // After a reset (a brownout), the same program from the top: a fresh run, its variables new again.
+      const restart = () => {
+        run.transport.stop?.();
+        run.transport = host(chip, id, program);
+        return run.transport;
+      };
+      const run: Running = { id, chip, machine: new Machine(this.circuit, chip, transport, ESP32_ADC, restart), transport, text: program.text, last: undefined };
+      this.machines.add(run.machine);
+      this.running.set(id, run);
     }
+  }
+
+  /** The machine running chip `id`'s program, if it has one running. */
+  machine(id: string): Machine | undefined {
+    return this.running.get(id)?.machine;
   }
 
   /** Stops one chip's program, so it starts afresh (with its program as it is now) at the next sync. */
@@ -124,7 +137,7 @@ export class Programs {
   on(id: string): ChipProgram | undefined {
     const run = this.running.get(id);
     if (!run) return undefined;
-    return { analogPins: run.machine.analogPins, readout: (pins, supplyAmps) => readout(run, pins, supplyAmps) };
+    return { analogPins: run.machine.analogPins, servoPins: run.machine.servoPins, readout: (pins, supplyAmps) => readout(run, pins, supplyAmps) };
   }
 
   /** Each program as the board shows it, by its chip's part id. */

@@ -7,7 +7,7 @@
 import type { ModuleId } from '@bench/engine';
 import { initVimMode } from 'monaco-vim';
 import { useEffect, useRef, useState } from 'react';
-import type { PlacedPart } from '../builder/board';
+import { partTitle, type PlacedPart } from '../builder/board';
 import { CATALOG } from '../builder/catalog';
 import { useSession } from '../builder/session';
 import { lessonById } from '../lessons/lessons';
@@ -36,6 +36,8 @@ const TAB_NAMES: Readonly<Record<ModuleId, string>> = {
   diode: 'Diode',
   motor: 'Motor',
   driver: 'Driver',
+  regulator: 'Regulator',
+  servo: 'Servo',
 };
 
 /** What's open in the editor: its text, its file, and whether it can be changed. */
@@ -72,7 +74,7 @@ export default function CodeWindow() {
   if (view === 'program') {
     return (
       <div className="pane pane-scroll">
-        <p className="pane-note">{`${part.label} has no program: only an ESP32 runs one. What it does is its source.`}</p>
+        <p className="pane-note">{`${partTitle(part)} has no program: only an ESP32 runs one. What it does is its source.`}</p>
         <div className="code-actions">
           <button type="button" className="ghost" onClick={() => { setView('source'); }}>
             Edit source
@@ -99,7 +101,7 @@ function PickPart({ part, view }: { readonly part: PlacedPart | undefined; reado
   const { board, select } = useSession();
   const shown = board.parts.filter((p) => (view === 'program' ? p.kind === 'esp32' : CATALOG[p.kind].modules.length > 0));
   const note = part
-    ? `${part.label} is wiring: it has no code.`
+    ? `${partTitle(part)} is wiring: it has no code.`
     : view === 'program'
       ? shown.length > 0
         ? 'Pick an ESP32 to edit its program:'
@@ -119,7 +121,7 @@ function PickPart({ part, view }: { readonly part: PlacedPart | undefined; reado
                   select({ parts: [p.id], wires: [] });
                 }}
               >
-                <strong>{p.label}</strong> {CATALOG[p.kind].name}
+                <strong>{partTitle(p)}</strong> {CATALOG[p.kind].name}
               </button>
             </li>
           ))}
@@ -132,11 +134,11 @@ function PickPart({ part, view }: { readonly part: PlacedPart | undefined; reado
 /** An ESP32's program: each chip has its own. */
 function ProgramView({ code, chip }: { readonly code: BoardCode; readonly chip: PlacedPart }) {
   const program = code.programFor(chip.id);
-  const opened: Opened = { text: program.text, file: program.file, readOnly: false, what: `${chip.label}’s program` };
+  const opened: Opened = { text: program.text, file: program.file, readOnly: false, what: `${partTitle(chip)}’s program` };
   return (
     <div className="pane code-pane">
       <p className="code-what">
-        <strong>{chip.label}</strong>’s program
+        <strong>{partTitle(chip)}</strong>’s program
         <span className="code-file">{program.file}</span>
       </p>
       <Editor key={program.file} opened={opened} onSaved={code.reload} />
@@ -200,7 +202,7 @@ function SourceView({ code, part, module, onPick, onProgram }: SourceViewProps) 
     <div className="pane code-pane">
       <div className="code-head">
         {(modules.length > 1 || part.kind === 'esp32') && (
-          <div className="code-tabs" role="tablist" aria-label={`${part.label}’s source`}>
+          <div className="code-tabs" role="tablist" aria-label={`${partTitle(part)}’s source`}>
             {modules.length > 1 &&
               modules.map((m) => (
                 <button
@@ -224,7 +226,7 @@ function SourceView({ code, part, module, onPick, onProgram }: SourceViewProps) 
           </div>
         )}
         <p className="code-what">
-          <strong>{part.label}</strong>
+          <strong>{partTitle(part)}</strong>
           {` runs ${opened.what}`}
           <span className="code-file">{own ? own.file : base.file}</span>
         </p>

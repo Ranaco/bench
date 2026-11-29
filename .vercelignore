@@ -6,3 +6,5 @@ node_modules
 dist
 .vite
 *.tsbuildinfo
+# Tests aren't functions: anything else in api/ would be served as one.
+api/**/*.test.ts

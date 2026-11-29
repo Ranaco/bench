@@ -1,5 +1,5 @@
 import { formatSI } from '../format';
-import type { Board, PlacedPart } from './board';
+import { partTitle, type Board, type PlacedPart } from './board';
 import { CATALOG } from './catalog';
 import { size, type Selection } from './selection';
 import { sheetFor, shown, SOURCES, type SpecSheet as Sheet } from './specs';
@@ -34,7 +34,7 @@ function PartSheet({ part, sheet }: { readonly part: PlacedPart; readonly sheet:
     <section className="spec" aria-labelledby="spec-model">
       <header className="spec-head">
         <p className="spec-eyebrow">
-          {part.label} · {CATALOG[part.kind].name}
+          {partTitle(part)} · {CATALOG[part.kind].name}
         </p>
         <h2 id="spec-model" className="spec-model">
           {sheet.model}
@@ -43,6 +43,7 @@ function PartSheet({ part, sheet }: { readonly part: PlacedPart; readonly sheet:
           {sheet.maker} · {sheet.description}
         </p>
         <p className="spec-doc">From: {sheet.document}</p>
+        {sheet.in3d && <p className="spec-doc">{sheet.in3d}</p>}
       </header>
 
       {part.kind === 'resistor' && (

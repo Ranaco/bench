@@ -6,6 +6,7 @@ import { kit, type Model3d } from '../core/model';
 import type { PinDecl } from '../core/units';
 import { BACK_ROW, BOARD, BOARD_PINS, FRONT_ROW, HEADER, INSIDE, MARGINS, MODULE, PARTS, PLACES } from './devkitc';
 import { DK_PIECES, type DkPiece } from './pieces';
+import { besidePin } from './pinLabels';
 
 /**
  * The ESP32-DevKitC V4 as three.js meshes (docs/3d.md), one group per piece, sized from Espressif's drawings
@@ -40,6 +41,8 @@ const EDGE = {
   back: BACK_Z - BOARD.sideMargin.mm,
 };
 const MID_Z = (EDGE.front + EDGE.back) / 2;
+/** How far off the board's edge a pin's label point beside it is, mm: clear of the edge, still plainly that pin's. */
+const BESIDE = 1.2;
 const BOARD_BOTTOM = HEADER.tall.mm;
 const BOARD_TOP = BOARD_BOTTOM + BOARD.thick.mm;
 
@@ -117,7 +120,7 @@ export function buildDevKitC(): DevKitCModel {
     bootButton: 0,
   };
   const k = kit(DK_PIECES, MADE_OF, lift);
-  const { add } = k;
+  const { add, addInside } = k;
 
   // The board, with its silkscreen printed on top.
   const long = EDGE.usbEnd - EDGE.antennaEnd;
@@ -161,7 +164,8 @@ export function buildDevKitC(): DevKitCModel {
     if (i < runs - 1) add('module', box(3.6 + zig, 0.04, zig, antennaX, moduleTop + 0.02, z + step), copper);
   }
 
-  // The shield can, and under it the chip and its flash memory.
+  // The shield can, and under it the chip and its flash memory: covered by the can on every side, so they're inside
+  // the part (core/model.ts), drawn on the board only when it's looked through.
   const canEnd = moduleEnd - MODULE.canFromEnd.mm;
   const canStart = canEnd - MODULE.canLong.mm;
   const canTall = MODULE.tall.mm - MODULE.pcb.mm;
@@ -171,8 +175,8 @@ export function buildDevKitC(): DevKitCModel {
   canShell.translate((canStart + canEnd) / 2, moduleTop + canTall / 2, MID_Z);
   add('can', canShell);
   const chip = INSIDE.chip.mm;
-  add('chip', box(chip, INSIDE.chipTall.mm, chip, canStart + PLACES.chipIn.mm, moduleTop + INSIDE.chipTall.mm / 2, MID_Z + 1));
-  add('flash', box(INSIDE.flashLong.mm, INSIDE.flashTall.mm, INSIDE.flashWide.mm, canStart + PLACES.flashIn.mm, moduleTop + INSIDE.flashTall.mm / 2, MID_Z - 2));
+  addInside('chip', box(chip, INSIDE.chipTall.mm, chip, canStart + PLACES.chipIn.mm, moduleTop + INSIDE.chipTall.mm / 2, MID_Z + 1));
+  addInside('flash', box(INSIDE.flashLong.mm, INSIDE.flashTall.mm, INSIDE.flashWide.mm, canStart + PLACES.flashIn.mm, moduleTop + INSIDE.flashTall.mm / 2, MID_Z - 2));
 
   // The parts at the USB end, where the drawing puts them.
   const usbOut = EDGE.usbEnd + PARTS.usbPast.mm;
@@ -200,7 +204,12 @@ export function buildDevKitC(): DevKitCModel {
       .sort(([, a], [, b]) => a.index - b.index);
     along.forEach(([id, { index }], rank) => {
       const below = -HEADER.below.mm - 1.4 - (rank % 2) * 3;
-      anchors[id] = k.anchor(row === 'front' ? 'frontHeader' : 'backHeader', index * P, below, row === 'front' ? 0 : BACK_Z);
+      const header = row === 'front' ? 'frontHeader' : 'backHeader';
+      anchors[id] = k.anchor(header, index * P, below, row === 'front' ? 0 : BACK_Z);
+      // And beside it, for when the board stands on a table and its pins' tips are under it: level with the top of
+      // the board, just off its edge on the pin's own side.
+      const off = row === 'front' ? EDGE.front + BESIDE : EDGE.back - BESIDE;
+      anchors[besidePin(id)] = k.anchor(header, index * P, BOARD_TOP, off);
     });
   }
   anchors.usb = k.anchor('usb', usbOut + 1.5, BOARD_TOP + PARTS.usbTall.mm, MID_Z);

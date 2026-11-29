@@ -34,6 +34,8 @@ const KIND_OF: Readonly<Record<ModuleId, PartKind>> = {
   diode: 'diode',
   motor: 'motor',
   driver: 'driver',
+  regulator: 'esp32',
+  servo: 'servo',
 };
 
 function trial({ module, source }: TrialRequest): void {

@@ -41,6 +41,8 @@ export interface SpecSheet {
   /** The document the numbers come from. */
   readonly document: string;
   readonly sections: readonly SpecSection[];
+  /** How it's drawn in the 3D view, and from what, when that's more than its own datasheet. */
+  readonly in3d?: string;
 }
 
 export const field = (label: string, value: number, unit: string, scale: number, source: Source, note: string, symbol?: string): SpecField => ({

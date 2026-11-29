@@ -13,8 +13,11 @@ import { CAP_PIECES, type CapPiece } from './pieces';
  */
 
 export interface CapacitorModel extends Model3d<CapPiece> {
-  /** 0 is rolled up; 1 has the layers pulled out beside the roll. */
-  setUnroll(amount: number): void;
+  /**
+   * 0 is rolled up; 1 has the layers pulled out beside the roll: along its own x, or `towards` (radians) round its
+   * axis from that, which is all the same to a roll.
+   */
+  setUnroll(amount: number, towards?: number): void;
 }
 
 /** What each piece is made of (docs/3d.md §4): stand-ins, apart from the measured metals. */
@@ -23,9 +26,9 @@ const MADE_OF: Readonly<Record<CapPiece, FinishName>> = {
   can: 'aluminium',
   vent: 'greyBody',
   roll: 'paper',
-  anode: 'aluminium',
+  anode: 'etchedFoil',
   paper: 'paper',
-  cathode: 'steel',
+  cathode: 'etchedFoil',
   plusTab: 'aluminium',
   minusTab: 'aluminium',
   seal: 'rubber',
@@ -89,7 +92,7 @@ export function buildCapacitor(spec: ElectrolyticSpec): CapacitorModel {
   });
   // Taken apart: the roll rises off the seal, the can lifts clear of the roll, the sleeve slides up off the can.
   const k = kit(CAP_PIECES, MADE_OF, lift(0.15 * L + 1, 1.15 * L + 4, 2.3 * L + 8));
-  const { add, materials } = k;
+  const { add, addInside, materials } = k;
   materials.can.side = THREE.DoubleSide;
   materials.sleeve.side = THREE.DoubleSide;
 
@@ -146,22 +149,24 @@ export function buildCapacitor(spec: ElectrolyticSpec): CapacitorModel {
   add('plusLead', cylinder(leadR, -plusLength, 0.3, -P / 2, 0, 24));
   add('minusLead', cylinder(leadR, -o.minusLead.mm, 0.3, P / 2, 0, 24));
 
-  // The tabs: aluminium strips from the roll down through the seal to the leads.
-  add('plusTab', box(i.tabWidth.mm, rollBottom - 0.2, i.tabThickness.mm, -P / 2, (rollBottom + 0.2) / 2, 0));
-  add('minusTab', box(i.tabWidth.mm, rollBottom - 0.2, i.tabThickness.mm, P / 2, (rollBottom + 0.2) / 2, 0));
+  // The tabs: aluminium strips from the roll down through the seal to the leads. Like the roll, they're inside the
+  // part: the can and the seal cover them, and on the board they're drawn only when it's looked through.
+  addInside('plusTab', box(i.tabWidth.mm, rollBottom - 0.2, i.tabThickness.mm, -P / 2, (rollBottom + 0.2) / 2, 0));
+  addInside('minusTab', box(i.tabWidth.mm, rollBottom - 0.2, i.tabThickness.mm, P / 2, (rollBottom + 0.2) / 2, 0));
 
   // The roll: its side is the outer paper; its top shows the layers wound round, as rings.
   // Its ends are the edges of the foils (and paper) wound round: aluminium, from the material library.
   const ends = k.own(materialFor('aluminium'));
-  add('roll', cylinder(rollR, rollBottom, rollTop, 0, 0, 64), [materials.roll, ends, ends]);
+  addInside('roll', cylinder(rollR, rollBottom, rollTop, 0, 0, 64), [materials.roll, ends, ends]);
   for (let r = rollR * 0.25; r < rollR; r += Math.max(0.35, rollR / 9)) {
     const ring = new THREE.RingGeometry(r, r + 0.08, 64);
     ring.rotateX(-Math.PI / 2);
     ring.translate(0, rollTop + 0.01, 0);
-    add('roll', ring, materials.roll);
+    addInside('roll', ring, materials.roll);
   }
 
-  // The layers, pulled out of the roll when it's unrolled: unit boxes, sized and placed by setUnroll.
+  // The layers, pulled out of the roll when it's unrolled: unit boxes, sized and placed by setUnroll. Not marked as
+  // inside: unrolled they stand beside the part, and setUnroll is what shows and hides them.
   const strips = (
     [
       ['anode', LAYERS.anode.mm],
@@ -185,8 +190,11 @@ export function buildCapacitor(spec: ElectrolyticSpec): CapacitorModel {
   ];
   const base = k.model([-P / 2, 0, 0], pins, anchors);
 
-  const setUnroll = (amount: number) => {
+  const setUnroll = (amount: number, towards = 0) => {
     const f = Math.min(1, Math.max(0, amount));
+    // The layers' groups are on the roll's axis, and only ever lifted along it: turned, they come off its side
+    // somewhere else, their label points with them.
+    for (const strip of strips) k.groups[strip.id].rotation.y = towards;
     // The roll gets smaller as its outer turns come off; the layers come out of its front, fanned well apart, each
     // a quarter shorter than the one before so every one's end shows.
     const radius = rollR * (1 - 0.3 * f);

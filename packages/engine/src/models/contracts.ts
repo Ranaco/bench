@@ -13,7 +13,10 @@ import type { PotSpec } from './potentiometer/default';
 import type { Inside, TransistorSpec } from './transistor/default';
 import type { MotorSpec } from './motor/default';
 import type { ChannelInputs, DriverPins, DriverSpec, Outputs } from './driver/default';
+import type { RegulatorMode, RegulatorSpec } from './regulator/default';
+import type { BoardPower, ChipPower } from '../parts/esp32';
 import type { DiodeSpec } from '../parts/diode';
+import type { ServoMode, ServoSpec } from '../parts/servo';
 import type { GpioMode, GpioSpec, Level } from './gpio/default';
 import type { Node, Part, Readings } from '../types';
 
@@ -121,10 +124,39 @@ export interface DriverModel extends Part {
   loadAmps(r: Readings, channel: 0 | 1): number;
 }
 
+export interface RegulatorModel extends Part {
+  readonly input: Node;
+  readonly output: Node;
+  readonly gnd: Node;
+  readonly spec: RegulatorSpec;
+  /** The volts it puts out for `vin` volts in. */
+  regulate(vin: number): number;
+  /** The current out of its output, into what it powers. */
+  outputAmps(r: Readings): number;
+  /** What it's doing, from its input and output now. */
+  mode(r: Readings): RegulatorMode;
+}
+
 export interface DiodeModel extends Part {
   readonly anode: Node;
   readonly cathode: Node;
   readonly spec: DiodeSpec;
+}
+
+export interface ServoModel extends Part {
+  readonly vplus: Node;
+  readonly gnd: Node;
+  readonly signal: Node;
+  readonly spec: ServoSpec;
+  /** Where its arm points, degrees: 0 at one end of its travel. */
+  readonly angle: number;
+  /** Where its pulses tell it to go, degrees; undefined with none. */
+  readonly target: number | undefined;
+  readonly moving: boolean;
+  /** The width of the pulses reaching its signal pin right now, µs: set by whoever wires it up. */
+  pulse: () => number | undefined;
+  angleFor(microseconds: number): number;
+  mode(): ServoMode;
 }
 
 export interface GpioModel extends Part {
@@ -139,7 +171,25 @@ export interface GpioModel extends Part {
 export interface Esp32Model extends Part {
   readonly vdd: Node;
   readonly gnd: Node;
+  /** The 5V pin: into its regulator. */
+  readonly v5: Node;
+  /** True while a USB cable powers it. */
+  readonly usb: boolean;
   readonly spec: GpioSpec;
+  /** The regulator from its 5V pin to its 3V3 pin. */
+  readonly regulator: RegulatorModel;
+  /** Running, reset or starting up; undefined until the board's first step. */
+  readonly power: ChipPower | undefined;
+  /** How many times its supply has sagged below the brownout level while it ran. */
+  readonly brownouts: number;
+  /** When it started running this time, s. */
+  readonly bootedAt: number;
+  /** The current into the board from its USB cable. */
+  usbAmps(r: Readings): number;
+  /** The current into the board at its 5V pin, from whatever's wired there. */
+  pinAmps(r: Readings): number;
+  /** The lowest its 3V3 and 5V pins have been since last asked, every step counted; starts again from now. */
+  takeLowest(): { readonly v3: number; readonly v5: number };
   /** Each GPIO by its number: GPIO4 is pins.get(4). */
   readonly pins: ReadonlyMap<number, GpioModel>;
   /** Pins that can only read. */
@@ -174,16 +224,20 @@ export interface ModuleClasses {
   diode: new (name: string, anode: Node, cathode: Node, spec?: DiodeSpec) => DiodeModel;
   motor: new (name: string, plus: Node, minus: Node, spec?: MotorSpec) => MotorModel;
   driver: new (name: string, pins: DriverPins, spec?: DriverSpec, grounds?: readonly Node[]) => DriverModel;
+  regulator: new (name: string, input: Node, output: Node, gnd: Node, spec?: RegulatorSpec) => RegulatorModel;
+  servo: new (name: string, vplus: Node, gnd: Node, signal: Node, spec?: ServoSpec, start?: number) => ServoModel;
   gpio: new (name: string, pin: Node, vdd: Node, gnd: Node, spec?: GpioSpec) => GpioModel;
   esp32: new (
     name: string,
     vdd: Node,
     gnd: Node,
     gpios: Readonly<Record<number, Node>>,
+    power: BoardPower,
     spec?: GpioSpec,
     grounds?: readonly Node[],
     inputOnly?: ReadonlySet<number>,
     gpio?: ModuleClasses['gpio'],
+    regulator?: ModuleClasses['regulator'],
   ) => Esp32Model;
 }
 
@@ -209,6 +263,8 @@ export const MODULES: readonly ModuleId[] = [
   'diode',
   'motor',
   'driver',
+  'regulator',
+  'servo',
 ];
 
 /** Cell specs, for code that builds a battery from one. */

@@ -11,8 +11,11 @@ import { Q_PIECES, type QPiece } from './pieces';
  */
 
 export interface TransistorModel extends Model3d<QPiece> {
-  /** Shows the chip's layers, sketched and magnified beside the body, or hides them. */
-  setLayers(shown: boolean): void;
+  /**
+   * Shows the chip's layers, sketched and magnified beside the body, or hides them: beside it along its own x, or
+   * `towards` (radians) round its upright from that.
+   */
+  setLayers(shown: boolean, towards?: number): void;
 }
 
 /** What each piece is made of (docs/3d.md §4): stand-ins, apart from the measured metals and silicon. */
@@ -79,7 +82,7 @@ export function buildTransistor(): TransistorModel {
     collectorLayer: 0,
   };
   const k = kit(Q_PIECES, MADE_OF, lift);
-  const { add } = k;
+  const { add, addInside } = k;
 
   // The body: a D, round at the back and cut flat at the front, pushed up from the board. In the shape's plane, its
   // y is the model's −z, so the flat front is at y = −flat and the round reaches round the back through +y. The
@@ -112,10 +115,11 @@ export function buildTransistor(): TransistorModel {
   add('emitterLeg', box(legW, legLength + legsTop - floor, legT, -pitch, (legsTop + floor - legLength) / 2, 0));
   add('baseLeg', box(legW, legLength + legsTop - floor, legT, 0, (legsTop + floor - legLength) / 2, 0));
   add('collectorLeg', box(legW, legLength + flagBottom - floor, legT, pitch, (flagBottom + floor - legLength) / 2, 0));
-  // The collector's flag: wide enough to carry the chip above the other two legs' tops.
+  // The collector's flag: wide enough to carry the chip above the other two legs' tops. It, the chip and the two
+  // wires are wholly inside the body (core/model.ts): on the board they're drawn only when it's looked through.
   const flagLeft = INSIDE.flagLeft.mm;
   const flagRight = pitch + legW / 2;
-  add('collectorLeg', box(flagRight - flagLeft, flagTop - flagBottom, legT, (flagLeft + flagRight) / 2, (flagBottom + flagTop) / 2, 0));
+  addInside('collectorLeg', box(flagRight - flagLeft, flagTop - flagBottom, legT, (flagLeft + flagRight) / 2, (flagBottom + flagTop) / 2, 0));
 
   // The chip on the flag's front face, and its two wires down to the emitter's and base's tops.
   const chip = INSIDE.chip.mm;
@@ -123,10 +127,10 @@ export function buildTransistor(): TransistorModel {
   const chipX = (flagLeft + flagRight) / 2;
   const chipY = (flagBottom + flagTop) / 2;
   const face = legT / 2 + chipT;
-  add('chip', box(chip, chip, chipT, chipX, chipY, legT / 2 + chipT / 2));
+  addInside('chip', box(chip, chip, chipT, chipX, chipY, legT / 2 + chipT / 2));
   const r = INSIDE.wire.mm / 2;
-  add('emitterWire', wire(new THREE.Vector3(chipX - chip / 4, chipY + chip / 6, face), new THREE.Vector3(-pitch, legsTop - 0.15, legT / 2), 0.7, r));
-  add('baseWire', wire(new THREE.Vector3(chipX + chip / 6, chipY - chip / 4, face), new THREE.Vector3(0, legsTop - 0.15, legT / 2), 0.5, r));
+  addInside('emitterWire', wire(new THREE.Vector3(chipX - chip / 4, chipY + chip / 6, face), new THREE.Vector3(-pitch, legsTop - 0.15, legT / 2), 0.7, r));
+  addInside('baseWire', wire(new THREE.Vector3(chipX + chip / 6, chipY - chip / 4, face), new THREE.Vector3(0, legsTop - 0.15, legT / 2), 0.5, r));
 
   // The chip's layers, sketched beside the body at the chip's height: collector at the bottom, a thin base, the
   // emitter in the middle of the base's top. Hidden until shown.
@@ -161,8 +165,10 @@ export function buildTransistor(): TransistorModel {
   // Hidden, the sketch comes off the model altogether: an invisible object still counts in the box the view frames.
   const layerGroups = [k.groups.collectorLayer, k.groups.baseLayer, k.groups.emitterLayer];
   const holder = k.groups.body.parent;
-  const setLayers = (shown: boolean) => {
+  const setLayers = (shown: boolean, towards = 0) => {
     for (const group of layerGroups) {
+      // On the body's upright, and only ever lifted along it: turned, the sketch stands at another side of the body.
+      group.rotation.y = towards;
       if (shown) holder?.add(group);
       else holder?.remove(group);
     }

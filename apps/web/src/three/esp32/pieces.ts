@@ -57,8 +57,8 @@ export const DK_INFO: Readonly<Record<DkPiece, PieceInfo>> = {
   },
   regulator: {
     name: 'Regulator (AMS1117-3.3)',
-    does: 'Turns USB’s 5 V into the steady 3.3 V the chip runs on, and that its 3V3 pin gives out.',
-    source: `Named on the board’s schematic. ${SCALED} Bench treats it as perfect: exactly 3.3 V, whatever’s drawn.`,
+    does: 'Turns the 5 V coming in (from USB, or a battery on the 5V pin) into the steady 3.3 V the chip runs on, and that its 3V3 pin gives out. It needs 1.1 V of room to do it.',
+    source: `Named on the board’s schematic. ${SCALED} Bench runs your regulator from Lesson 9, or its own: the AMS1117’s datasheet numbers.`,
   },
   enButton: {
     name: 'EN button',

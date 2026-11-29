@@ -44,13 +44,15 @@ export const CLASS_NAMES: Readonly<Record<ModuleId, string>> = {
   diode: 'Diode',
   motor: 'Motor',
   driver: 'MotorDriver',
+  regulator: 'Regulator',
+  servo: 'ServoMotor',
 };
 
 /** The modules a module's code builds parts of: built first, so it can use them. */
 const NEEDS: Partial<Readonly<Record<ModuleId, readonly ModuleId[]>>> = {
   'slide-switch': ['switch'],
   electrolytic: ['capacitor'],
-  esp32: ['gpio'],
+  esp32: ['gpio', 'regulator'],
 };
 
 /** Old relative paths to another part's code, as the lesson files have them, and the module each means. */
@@ -63,12 +65,14 @@ const LEGACY_MODULES: Readonly<Partial<Record<string, ModuleId>>> = {
   '../lesson-6-microcontroller/gpio': 'gpio',
   '../lesson-7-motors/motor': 'motor',
   '../lesson-8-direction/driver': 'driver',
+  '../lesson-9-power/regulator': 'regulator',
   '../parts/battery': 'battery',
   '../parts/diode': 'diode',
   '../parts/resistor': 'resistor',
   '../parts/slide-switch': 'slide-switch',
   '../parts/electrolytic': 'electrolytic',
   '../parts/esp32': 'esp32',
+  '../parts/servo': 'servo',
 };
 
 /** Old relative paths to the engine itself. */

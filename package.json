@@ -9,14 +9,15 @@
   "scripts": {
     "dev": "pnpm --filter @bench/web dev",
     "build": "pnpm --filter @bench/web build",
-    "test": "pnpm -r test",
+    "test": "pnpm -r test && vitest run api",
     "test:watch": "pnpm --filter @bench/engine test:watch",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r typecheck && tsc -p api",
     "lint": "eslint . --max-warnings 0",
     "check": "pnpm typecheck && pnpm lint && pnpm test"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "24.19.2",
     "eslint": "^10.15.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.8",
@@ -24,5 +25,8 @@
     "typescript": "6.0.3",
     "typescript-eslint": "^8.73.0",
     "vitest": "^5.1.1"
+  },
+  "dependencies": {
+    "@vercel/blob": "^2.9.0"
   }
 }

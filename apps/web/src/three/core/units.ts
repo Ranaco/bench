@@ -10,7 +10,7 @@ export const MM = 0.001;
 /**
  * Where a size comes from:
  *   printed  printed on the datasheet's drawing or table (or its recommended board layout)
- *   scaled   measured off the drawing's proportions, where it prints no number
+ *   scaled   measured off the drawing's proportions, where it prints no number (or off the maker's own 3D model)
  *   drawn    not on the datasheet: an illustration (most insides), or a stand-in
  */
 export type SizeSource = 'printed' | 'scaled' | 'drawn';
@@ -40,4 +40,9 @@ export interface PinDecl {
   readonly direction: readonly [x: number, y: number, z: number];
   /** Across its widest, where it enters the board, mm. */
   readonly widthMm: number;
+  /**
+   * The piece it's on, where that piece lifts away when the part is taken apart (a 9 V battery's snap): the pin goes
+   * with its piece, and so does a wire that's on it. Left out for a pin on a piece that stays put, which is most.
+   */
+  readonly piece?: string;
 }

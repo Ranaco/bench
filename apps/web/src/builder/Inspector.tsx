@@ -1,7 +1,7 @@
 import { AMBIENT_CELSIUS, awgArea, conductorOhms, JUMPER } from '@bench/engine';
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { formatSI } from '../format';
-import type { Board, PlacedPart, WireDoc } from './board';
+import { cleanPartName, PART_NAME_LENGTH, partTitle, type Board, type PlacedPart, type WireDoc } from './board';
 import { CATALOG } from './catalog';
 import { isEmpty, size, type Selection } from './selection';
 import { sheetFor } from './specs';
@@ -15,8 +15,12 @@ interface InspectorProps {
   readonly sim: BoardSim;
   readonly selection: Selection;
   readonly onProp: (id: string, key: string, value: string | number) => void;
+  /** Gives a part your own name for it. */
+  readonly onName: (id: string, name: string) => void;
   /** Turns the selected parts. */
   readonly onRotate: () => void;
+  /** Raises parts off the table by some millimetres (lowers them, if negative): seen in 3D. */
+  readonly onRaise: (ids: readonly string[], mm: number) => void;
   readonly onDuplicate: () => void;
   /** Removes everything selected. */
   readonly onDelete: () => void;
@@ -37,6 +41,34 @@ interface InspectorProps {
 /** A wire's resistance at room temperature, from its length, copper and its size: what the circuit uses for it. */
 const wireOhms = (wire: WireDoc) => conductorOhms(JUMPER.conductor, wire.metres, awgArea(JUMPER.gauge), AMBIENT_CELSIUS);
 
+
+/**
+ * Your own name for a part, typed straight in: saved as you type (one change to undo), and shown on the board beside
+ * its label. What's typed is kept as it is while typing, so a space before the next word stays.
+ */
+function NameField({ part, onName }: { readonly part: PlacedPart; readonly onName: (id: string, name: string) => void }) {
+  const [draft, setDraft] = useState({ id: part.id, text: part.name ?? '' });
+  // Another part, or its name changed some other way (undo): show that instead.
+  if (draft.id !== part.id || cleanPartName(draft.text) !== part.name) setDraft({ id: part.id, text: part.name ?? '' });
+  return (
+    <input
+      className="part-name"
+      aria-label={`Your name for ${part.label}`}
+      placeholder="Name it: “Steering knob”…"
+      maxLength={PART_NAME_LENGTH}
+      spellCheck={false}
+      value={draft.text}
+      onChange={(event) => {
+        const text = event.currentTarget.value;
+        setDraft({ id: part.id, text });
+        onName(part.id, text);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
+      }}
+    />
+  );
+}
 
 /** What's selected, and what it's doing right now. */
 export function Inspector(props: InspectorProps) {
@@ -101,10 +133,25 @@ function PartInspector(
     <section className="inspector" aria-labelledby="inspector-label">
       <div className="row">
         <h2 id="inspector-label">
-          {part.label} · {kind.name}
+          {partTitle(part)} · {kind.name}
         </h2>
       </div>
+      <NameField part={part} onName={props.onName} />
       <p className="inspector-blurb">{kind.blurb}.</p>
+      {part.raised !== undefined && part.raised > 0 && (
+        <div className="notice-row">
+          <p>{`Raised ${String(part.raised)} mm above the table (in 3D).`}</p>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              props.onRaise([part.id], -(part.raised ?? 0));
+            }}
+          >
+            Put it down
+          </button>
+        </div>
+      )}
 
       {view.Controls && (
         <view.Controls
@@ -117,7 +164,7 @@ function PartInspector(
         />
       )}
 
-      {reading && view.state?.(reading) && <p className="part-state">{view.state(reading)}</p>}
+      {reading && view.state?.(reading, part) && <p className="part-state">{view.state(reading, part)}</p>}
       {reading && <Readings part={part} reading={props.metered ? { ...reading, ...props.metered } : reading} pins={props.pins} />}
 
       {reading?.burnt && (
@@ -205,7 +252,7 @@ function GroupInspector(props: InspectorProps) {
     <section className="inspector" aria-labelledby="inspector-label">
       <h2 id="inspector-label">{what.filter(Boolean).join(' and ')} selected</h2>
       {parts.length > 0 && (
-        <p className="inspector-blurb">{parts.map((p) => p.label).join(', ')}</p>
+        <p className="inspector-blurb">{parts.map(partTitle).join(', ')}</p>
       )}
       {burnt.length > 0 && (
         <div className="notice-row">

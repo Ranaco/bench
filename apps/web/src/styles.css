@@ -16,6 +16,8 @@
   --led: #ff3b30;
   --red: #ff453a;
   --hot: #ff9f0a;
+  /* The 3D view's glow: arc-reactor blue (three/board/BoardScene.ts draws in the same). */
+  --holo: #64d2ff;
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --sans: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
@@ -112,6 +114,25 @@ input {
   inset: 0;
 }
 
+/* The board's own element inside the canvas: the 3D view tilts it into a table (docs/3d.md). */
+.table {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+}
+
+/* Over the board, flat, in screen pixels: the meter's sockets and leads. Only the leads' grips take the pointer. */
+.board-hud {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+  touch-action: none;
+}
+
 .board {
   display: block;
   width: 100%;
@@ -134,6 +155,8 @@ input {
   position: absolute;
   top: 12px;
   right: 12px;
+  /* Over the layer that puts the board out of focus round a part (Focus): these still work then. */
+  z-index: 1;
   display: flex;
   gap: 2px;
   padding: 2px;
@@ -167,6 +190,795 @@ input {
 .zoom-level {
   min-width: 52px;
   font-size: 12px;
+}
+
+/* The 2D/3D switch, top left over the board, and the note when 3D can't be had. */
+.view-switch {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.view-switch .segmented {
+  width: 104px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+/* Through x-ray nothing on the board is in colour: what glows blue as a rule (a picked part's ring) is white. */
+.board.xray-on {
+  --holo: #ffffff;
+}
+
+/* How the board is looked at: three choices where 2D/3D has two, so half as wide again. */
+.view-switch .segmented[aria-label='Look'] {
+  width: 186px;
+}
+
+.view-switch .segmented button {
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.view-trace {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 104px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    border-color 150ms ease;
+}
+
+.view-trace svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.view-tools {
+  display: grid;
+  gap: 6px;
+}
+
+.view-trace[aria-pressed='true'],
+.view-trace[aria-expanded='true'] {
+  border-color: color-mix(in srgb, var(--holo) 45%, transparent);
+  color: var(--holo);
+}
+
+/*
+ * The heat map (heat/HeatLayer.tsx): each part's symbol and each wire in the scale's colour for the power it's
+ * turning into heat, on a blue table. Nothing glows. While it's on, the board's own glows step
+ * aside (an LED's light, a hot resistor's): they're red and orange too, and here those colours mean watts.
+ * Current's dots stay: they're white, which is on no part of the scale.
+ */
+.heat-wire,
+.heat-table {
+  pointer-events: none;
+}
+
+.heat-wire {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.9;
+}
+
+.board.heat-on .live-glow,
+.board.heat-on .symbol-light,
+.board.xray-on .live-glow,
+.board.xray-on .symbol-light {
+  display: none;
+}
+
+/* In 3D the wires on the table are 3D jumpers, drawn (and coloured) there. */
+.board.wires-3d .heat-wire {
+  display: none;
+}
+
+.board.traced-3d .heat-wire {
+  opacity: 0.4;
+}
+
+/* Its key, bottom right over the board. */
+.heat-legend {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: grid;
+  gap: 8px;
+  width: 232px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* With a part in focus its pieces are listed along the foot of the board: the key stands above the list, not on it. */
+.pane-board:has(.focus-pieces) .heat-legend {
+  bottom: 58px;
+}
+
+@media (pointer: coarse) {
+  .pane-board:has(.focus-pieces) .heat-legend {
+    bottom: 72px;
+  }
+}
+
+.heat-legend h3,
+.heat-legend h4,
+.heat-legend p,
+.heat-legend dl,
+.heat-legend dd,
+.heat-legend ul,
+.heat-legend ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.heat-legend h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.heat-legend h4 {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.heat-what {
+  color: var(--muted);
+}
+
+.heat-scale {
+  display: grid;
+  gap: 4px;
+  padding: 0 2px;
+}
+
+.heat-bar {
+  height: 10px;
+  border-radius: 5px;
+}
+
+.heat-scale ol {
+  position: relative;
+  height: 14px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.heat-scale li {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.heat-scale li:first-child {
+  transform: none;
+}
+
+.heat-scale li:last-child {
+  transform: translateX(-100%);
+}
+
+.heat-legend dl {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.heat-legend dt {
+  color: var(--muted);
+}
+
+.heat-legend dd,
+.heat-watts {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.heat-legend ul {
+  display: grid;
+  gap: 4px;
+}
+
+.heat-legend ul li {
+  display: grid;
+  grid-template-columns: 10px 1fr auto;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.heat-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.heat-legend .heat-cold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+/* Cold's swatch, set off from the key's dark background by a hairline. */
+.heat-cold .heat-swatch {
+  outline: 1px solid var(--muted);
+}
+
+.heat-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heat-spots {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* The light dial: the board's sky from above, the sun to drag round it, and its brightness. */
+.light-panel {
+  display: grid;
+  gap: 10px;
+  width: 180px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.light-sky {
+  justify-self: center;
+  width: 132px;
+  height: 132px;
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+}
+
+.light-sky:active {
+  cursor: grabbing;
+}
+
+.light-sky:focus-visible .light-horizon {
+  stroke: var(--holo);
+}
+
+.light-horizon {
+  fill: var(--fill);
+  stroke: var(--line);
+}
+
+.light-ring {
+  fill: none;
+  stroke: var(--line);
+  stroke-dasharray: 2 4;
+}
+
+.light-board {
+  fill: none;
+  stroke: var(--faint);
+}
+
+.light-top {
+  fill: var(--muted);
+  font-size: 9px;
+}
+
+.light-ray {
+  stroke: var(--holo);
+  stroke-opacity: 0.5;
+}
+
+.light-sun {
+  fill: var(--holo);
+  filter: drop-shadow(0 0 5px var(--holo));
+}
+
+.light-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.light-row input[type='range'] {
+  width: 90px;
+  accent-color: var(--holo);
+}
+
+.light-reading {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .view-trace:hover {
+    color: var(--text);
+  }
+
+  .view-trace[aria-pressed='true']:hover {
+    color: var(--holo);
+  }
+}
+
+.view-note {
+  max-width: 300px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* At the top of the board, between the view switch and the zoom, while the circuit runs in slow motion (see PaceNote). */
+.pace-note {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  max-width: min(420px, calc(100% - 420px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* With a part in focus, the row that says so is where the note would be: the note goes under it. */
+.pane-board:has(.focus-bar) .pace-note {
+  top: 58px;
+}
+
+/* The 3D parts, over the tilted board and under the meter: they take no pointer events (the board asks them). */
+.board-3d-layer,
+.board-3d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/*
+ * In 3D, a part whose model stands for it shows only its label on the table, and only its wired pins: with the 2D trace
+ * on, its symbol shows faintly under the model. A part with no model yet keeps its symbol.
+ */
+.part > g,
+.pin-group {
+  transition: opacity 300ms ease;
+}
+
+.board .part.modelled > g,
+.board .part.modelled > .selection,
+.board .pin-group.unshown {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.part.traced > g {
+  opacity: 0.4;
+}
+
+/* The light that fills an LED's symbol goes with the symbol: in 3D its model lights up instead. */
+.board .symbol-light {
+  transition: opacity 300ms ease;
+}
+
+.board .symbol-light.modelled {
+  opacity: 0;
+}
+
+.board .symbol-light.traced {
+  opacity: 0.4;
+}
+
+/* In 3D the wires are 3D jumpers: the flat ones on the table go, or show faintly with the 2D trace on. */
+.board.wires-3d .wire-line,
+.board.wires-3d .flow {
+  display: none;
+}
+
+.board.traced-3d .wire-line,
+.board.traced-3d .flow {
+  opacity: 0.4;
+}
+
+.board.tilted .wire-hit {
+  pointer-events: none;
+}
+
+/*
+ * In 3D, what a press would do shows on the pointer: take hold of a model, work it (turn a knob, hold a shaft), start
+ * a wire. BoardCanvas sets that on the one element under the pointer (see pointAs), not by a rule here: a rule for
+ * everything on the board has every element's style worked out again whenever the pointer crosses a part.
+ */
+.board.spinning,
+.board.spinning * {
+  cursor: grabbing;
+}
+
+.board.raising,
+.board.raising * {
+  cursor: ns-resize;
+}
+
+.pad-tip {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--holo) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pad-volts {
+  color: var(--holo);
+}
+
+/* Looked through, in 3D: what the piece under the pointer is, beside the pointer (three/board/PieceTip.tsx). It is
+   moved to where the pointer is, not laid out there. Only to look at: a press goes through it to the board. It has
+   no colour in it, as nothing looked through has. */
+.piece-tip {
+  --holo: #ffffff;
+
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 264px;
+  padding: 7px 10px 8px;
+  border: 1px solid color-mix(in srgb, var(--holo) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+.piece-tip p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.piece-tip-name {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.piece-tip-name strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.piece-tip-name span {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.piece-tip-does {
+  margin-top: 3px;
+  color: var(--muted);
+}
+
+/* The callout: beside the one part selected in 3D, what it's doing right now, with a line to it (docs/3d.md §13).
+   Only to look at: presses go through it to the board. */
+.callout {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Looked at for heat or through x-ray, what glows blue as a rule is white: that blue is a colour of the heat scale. */
+.callout.plain {
+  --holo: #ffffff;
+}
+
+.callout-leader {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.callout-leader polyline {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+  opacity: 0.9;
+}
+
+.callout-leader circle {
+  fill: var(--bg);
+  stroke: var(--holo);
+  stroke-width: 1.5;
+}
+
+.callout-panel {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 8px 11px 9px;
+  border: 1px solid color-mix(in srgb, var(--holo) 50%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  backdrop-filter: blur(6px);
+}
+
+.callout-title {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.callout-title strong {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.callout-title span {
+  color: var(--muted);
+}
+
+.callout-flag {
+  margin: 0 0 4px;
+  color: var(--hot);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+/* A dial: an arc that fills as far as the thing has turned of its printed range, the reading in words beside it. */
+.callout-dial {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  margin: 0 0 8px;
+}
+
+.callout-dial svg {
+  flex: none;
+  overflow: visible;
+}
+
+.callout-dial path {
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.callout-dial .track {
+  stroke: var(--fill-raised);
+}
+
+.callout-dial .value {
+  stroke: var(--holo);
+  transition: stroke-dasharray 250ms linear;
+}
+
+.callout-dial.past .value {
+  stroke: var(--hot);
+}
+
+.callout-dial .target {
+  stroke: var(--text);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.callout-dial p {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  margin: 0 0 1px;
+}
+
+.callout-dial strong {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.callout-dial span {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .callout-dial .value {
+    transition: none;
+  }
+}
+
+.callout dl {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+}
+
+.callout dl div {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.callout dt {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.callout dd {
+  flex: none;
+  margin: 0;
+  color: var(--text);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* While a part is raised or lowered in 3D: its height, beside the pointer. */
+.raise-label {
+  position: absolute;
+  z-index: 2;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--holo) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  color: var(--holo);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* A selected wire's handles: its bends, to drag, and the middles of its runs, to pull new bends from. */
+.bend-corner {
+  fill: var(--holo);
+  stroke: var(--bg);
+  stroke-width: 2;
+  cursor: move;
+  touch-action: none;
+  filter: drop-shadow(0 0 3px var(--holo));
+}
+
+.bend-mid {
+  fill: var(--bg);
+  stroke: var(--holo);
+  stroke-width: 1.5;
+  cursor: copy;
+  touch-action: none;
+}
+
+.board.bending,
+.board.bending * {
+  cursor: grabbing;
+}
+
+/* The ring round the selected part in 3D, on the table, to turn it by. */
+.turn-track {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 1.5;
+  stroke-opacity: 0.45;
+  stroke-dasharray: 2 6;
+  pointer-events: none;
+  transition: stroke-opacity 150ms ease;
+}
+
+.turn-ring.turning .turn-track {
+  stroke-opacity: 0.75;
+}
+
+.turn-arc {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-opacity: 0.85;
+  pointer-events: none;
+}
+
+.turn-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 18;
+  pointer-events: stroke;
+  cursor: grab;
+  touch-action: none;
+}
+
+.turn-chevron {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.turn-grip {
+  fill: var(--holo);
+  stroke: var(--bg);
+  stroke-width: 2;
+  cursor: grab;
+  touch-action: none;
+  filter: drop-shadow(0 0 4px var(--holo));
+}
+
+.turn-label {
+  fill: var(--holo);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .turn-ring:has(.turn-hit:hover) .turn-track,
+  .turn-ring:has(.turn-grip:hover) .turn-track {
+    stroke-opacity: 0.75;
+  }
 }
 
 /* Cards float over the canvas: drag the top bar to move, the chevron to fold. */
@@ -348,6 +1160,11 @@ h2 {
 
 .segmented button[aria-checked='true'] {
   color: var(--text);
+}
+
+.segmented button:disabled {
+  color: var(--faint);
+  cursor: not-allowed;
 }
 
 .segmented small {
@@ -668,6 +1485,17 @@ input[type='range']:active::-webkit-slider-thumb {
 /* The ESP32's pins: a strip each, the band where a pin could read either way shaded. */
 .pin-band {
   fill: var(--fill);
+}
+
+/* A supply strip's line where the chip gives up (the brownout level): red, dashed, so a dip across it reads at once. */
+.supply-warn {
+  stroke: var(--red);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.supply-warn-label {
+  fill: var(--red);
 }
 
 .pin-now {
@@ -1146,6 +1974,11 @@ kbd {
 
 .pin-name {
   font-family: var(--mono);
+}
+
+/* A pin on the board that does nothing here (an ESP32's EN, its flash pins): there, but quieter. */
+.pin-name.unused {
+  opacity: 0.45;
 }
 
 .palette-icon .pin-name,
@@ -1806,7 +2639,7 @@ kbd {
 
 /* On a touch screen, everything you tap is at least 44 px tall (docs/3d.md §6). */
 @media (pointer: coarse) {
-  .viewer .chip {
+  :is(.viewer, .focus-bar, .focus-pieces) .chip {
     min-height: 44px;
   }
 
@@ -1815,7 +2648,7 @@ kbd {
   }
 }
 
-.viewer .chip {
+:is(.viewer, .focus-bar, .focus-pieces) .chip {
   padding: 4px 10px;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -1830,23 +2663,23 @@ kbd {
     transform 120ms var(--ease-out);
 }
 
-.viewer .chip:active {
+:is(.viewer, .focus-bar, .focus-pieces) .chip:active {
   transform: scale(0.97);
 }
 
-.viewer .chip.on {
+:is(.viewer, .focus-bar, .focus-pieces) .chip.on {
   border-color: var(--faint);
   background: var(--fill-raised);
   color: var(--text);
 }
 
-.viewer .chip.off {
+:is(.viewer, .focus-bar, .focus-pieces) .chip.off {
   text-decoration: line-through;
   opacity: 0.6;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .viewer .chip:hover {
+  :is(.viewer, .focus-bar, .focus-pieces) .chip:hover {
     border-color: var(--faint);
     color: var(--text);
   }
@@ -2505,6 +3338,159 @@ kbd {
   font-size: 14px;
 }
 
+/* Focus (docs/3d.md §12): the board a little out of focus everywhere but round the part (workspace/FocusInPlace.tsx).
+   Where the part is, and how far round it stays sharp, are set as the view moves. Nothing a press can land on. */
+.focus-blur {
+  position: absolute;
+  inset: 0;
+  background: rgb(5 6 9 / 0.42);
+  backdrop-filter: blur(4px);
+  /* Sharp to the part's own reach, then soft over half as far again. */
+  mask-image: radial-gradient(circle calc(var(--focus-r, 0px) * 1.5) at var(--focus-x, 50%) var(--focus-y, 50%), transparent 0, transparent 66%, #000 100%);
+  pointer-events: none;
+  animation: focus-dim 560ms ease-out;
+  transition: opacity 560ms ease-out;
+}
+
+.focus-blur.leaving {
+  opacity: 0;
+}
+
+/* While a part is in focus, nothing else on the board answers the pointer: presses go through the other parts, the
+   wires and the pins to the board behind them, which moves the view. */
+.board.focusing .part:not(.in-focus),
+.board.focusing .wire-line,
+.board.focusing .pin-group,
+.board.focusing [data-tool],
+.board.focusing [data-bend] {
+  pointer-events: none;
+}
+
+/* The focused part's pieces, along the bottom of the board, with the picked one's card above them. Laid out as
+   they are close up in the Part in 3D window (the same classes). */
+.focus-pieces {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 26px 12px 12px;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.8), transparent);
+  pointer-events: none;
+}
+
+.focus-pieces .viewer-card,
+.focus-pieces .viewer-pieces {
+  pointer-events: auto;
+}
+
+/* Labels on the part in focus, where its model's own label points are (three/board/FocusLabels.tsx): over the
+   layer that puts the rest of the board out of focus, as the part's callout is. Each is moved to its place. */
+.focus-labels {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.focus-labels .viewer-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* What's in focus, and the way back: one small row at the top of the board. */
+.focus-bar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 6px 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter: blur(6px);
+  transform: translateX(-50%);
+  animation: focus-dim 320ms ease-out;
+}
+
+/* On a phone the board is narrow, and the middle of its top is where the zoom buttons reach to: the row goes under them. */
+@media (max-width: 900px) {
+  .focus-bar {
+    top: 54px;
+  }
+
+  .pane-board:has(.focus-bar) .pace-note {
+    top: 100px;
+  }
+}
+
+/* A kind's own slider in the row (a knob's turn): as wide as a button or two, not as wide as it likes. */
+.focus-bar .viewer-control {
+  gap: 8px;
+  max-width: none;
+  white-space: nowrap;
+}
+
+.focus-bar .viewer-control input {
+  flex: none;
+  width: 132px;
+}
+
+/* The part's kind's own buttons, between Take it apart and Back: no room taken while there are none. */
+.focus-bar-tools {
+  display: contents;
+}
+
+.focus-bar p {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0 4px 0 0;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.focus-bar p strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.focus-bar p span {
+  color: var(--muted);
+}
+
+.focus-view {
+  position: absolute;
+  inset: 0;
+}
+
+@keyframes focus-dim {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-blur,
+  .focus-bar {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* A view with no readings of its own leaves no gap where they'd be. */
+.viewer-readout:empty {
+  display: none;
+}
+
 .viewer-loading {
   padding: 16px;
 }
@@ -3015,6 +4001,40 @@ a.lesson-card:active {
   gap: 8px;
 }
 
+/* Settings: the 3D models Bench reuses, one to a row. */
+.credits {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.credits li {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.credit-name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.credit-detail {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.credit-detail a {
+  color: var(--muted);
+}
+
 .settings-row input {
   flex: 1;
   min-width: 0;
@@ -3487,6 +4507,11 @@ a.lesson-card:active {
     display: none;
   }
 
+  .part > g,
+  .pin-group {
+    transition: none;
+  }
+
   .burst .flash,
   .burst .puff {
     animation-name: fade;
@@ -3544,4 +4569,80 @@ a.lesson-card:active {
   .header-actions {
     margin-left: auto;
   }
+}
+
+/* Your own name for a part, in the Inspector under its title */
+.part-name {
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--faint);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  outline: none;
+}
+
+.part-name:focus-visible {
+  border-color: var(--wire-live);
+}
+
+.part-name::placeholder {
+  color: var(--muted);
+}
+
+/* A project's Share: the link, ready to copy */
+.share-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 32px));
+  padding: 12px;
+}
+
+.share-panel p {
+  margin: 0;
+}
+
+.share-link {
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--faint);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  outline: none;
+}
+
+.share-link:focus-visible {
+  border-color: var(--wire-live);
+}
+
+/* Settings: what a backup holds, before it's restored */
+.backup-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.backup-confirm p,
+.backup-confirm ul {
+  margin: 0;
+}
+
+.backup-confirm ul {
+  padding-left: 18px;
+}
+
+.backup-group {
+  font-weight: 600;
+}
+
+/* A servo's arm, pointing where it's turned to */
+.servo-arm {
+  stroke-width: 4;
 }

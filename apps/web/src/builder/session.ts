@@ -6,14 +6,20 @@ import {
   copyParts,
   EMPTY_BOARD,
   moveParts,
+  namePart,
   pasteClip,
   removeItems,
+  raiseParts,
   rotateParts,
   setProp,
+  setWirePath,
+  turnPartTo,
+  type BendView,
   type Board,
   type Clip,
   type PartKind,
   type Landing,
+  type Rotation,
 } from './board';
 import type { CanvasApi } from './BoardCanvas';
 import { CATALOG, GRID, snap } from './catalog';
@@ -27,6 +33,7 @@ import type { CodeFor } from '../sim';
 import { SHARED_PROGRAM } from '../program/source';
 import { WorkerTransport } from '../program/transport';
 import { useHistory } from './useHistory';
+import { boardMayTake } from './keys';
 
 /**
  * One board being built: its document and undo history, the live circuit, and
@@ -60,7 +67,15 @@ export interface Session {
   readonly connect: (a: Landing, b: Landing) => void;
   /** Turns the given parts, or every selected part. */
   readonly rotate: (ids?: readonly string[]) => void;
+  /** Turns one part to face a given way, in one undo step: the 3D view's turn ring. */
+  readonly turnTo: (id: string, rotation: Rotation) => void;
+  /** Raises parts off the table by some millimetres (lowers them, if negative), in one undo step: seen in 3D. */
+  readonly raise: (ids: readonly string[], mm: number) => void;
+  /** Bends a wire, as it's drawn in 2D or in 3D, through board points, or (undefined) tidies it back to its clean route there. */
+  readonly bendWire: (id: string, path: readonly Point[] | undefined, view: BendView) => void;
   readonly setProp: (id: string, key: string, value: string | number) => void;
+  /** Gives a part your own name for it; a blank name takes it away. */
+  readonly namePart: (id: string, name: string) => void;
   /** Removes everything selected, in one undo step. */
   readonly remove: () => void;
   readonly duplicate: () => void;
@@ -122,6 +137,11 @@ export function useSession(): Session {
 
 /** Longest step taken in one frame, so a backgrounded tab doesn't leap ahead. */
 const MAX_DT = 0.05;
+/**
+ * The most of a frame that goes on moving the circuit on, ms: about half of the 16 ms a frame has, the rest being
+ * for drawing it. A board that needs more runs in slow motion (see BoardSim.frameBudget) and says so.
+ */
+const SIM_MS = 8;
 /** How far a duplicate or a pasted copy lands from the last one: two grid squares down and right. */
 const COPY_OFFSET = 2 * GRID;
 
@@ -191,9 +211,11 @@ export function useSessionState(source: SessionSource, parts: readonly PartKind[
   useEffect(() => {
     latest.current = source;
   });
-  const [sim] = useState(
-    () => new BoardSim((_chip, _id, program) => new WorkerTransport(program), source.codeFor, source.programFor ?? (() => SHARED_PROGRAM)),
-  );
+  const [sim] = useState(() => {
+    const made = new BoardSim((_chip, _id, program) => new WorkerTransport(program), source.codeFor, source.programFor ?? (() => SHARED_PROGRAM));
+    made.frameBudget = SIM_MS;
+    return made;
+  });
 
   // New code for the parts: those whose code changed are rebuilt with it.
   const { codeFor, programFor } = source;
@@ -300,13 +322,8 @@ export function useSessionState(source: SessionSource, parts: readonly PartKind[
   // Shortcuts for the board, wherever focus is (except while typing, or inside a menu).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target;
       const key = event.key.toLowerCase();
-      if (target instanceof HTMLTextAreaElement) return;
-      if (target instanceof HTMLInputElement && (target.type !== 'range' || key.startsWith('arrow'))) return;
-      if (target instanceof HTMLElement && target.closest('[role="separator"], [role="menu"], .dv-tabs-container')) return;
-      // Typing in the code editor (it doesn't always type into a textarea): its keys are its own.
-      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('.monaco-editor'))) return;
+      if (!boardMayTake(event)) return;
 
       if (event.ctrlKey || event.metaKey) {
         if (key === 'z' && !event.shiftKey) history.undo();
@@ -389,8 +406,21 @@ export function useSessionState(source: SessionSource, parts: readonly PartKind[
       }
     },
     rotate,
+    turnTo: (id, rotation) => {
+      history.commit((b) => turnPartTo(b, id, rotation));
+    },
+    raise: (ids, mm) => {
+      history.commit((b) => raiseParts(b, ids, mm));
+    },
+    bendWire: (id, path, view) => {
+      history.commit((b) => setWirePath(b, id, path, view));
+    },
     setProp: (id, key, value) => {
       history.commit((b) => setProp(b, id, key, value), `prop:${id}:${key}`);
+    },
+    namePart: (id, name) => {
+      // Typing a name is one change to undo, not one a letter.
+      history.commit((b) => namePart(b, id, name), `name:${id}`);
     },
     remove,
     duplicate,

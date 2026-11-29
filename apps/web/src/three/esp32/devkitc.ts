@@ -1,3 +1,4 @@
+import { LEFT_ROW, RIGHT_ROW } from '../../kinds/esp32/board';
 import { drawn, printed, scaled, type Size } from '../core/units';
 
 /**
@@ -90,18 +91,12 @@ export const HEADER = {
 export const FRONT_ROW = ['3V3', 'EN', 'VP', 'VN', '34', '35', '32', '33', '25', '26', '27', '14', '12', 'GND', '13', 'D2', 'D3', 'CMD', '5V'];
 export const BACK_ROW = ['GND', '23', '22', 'TX', 'RX', '21', 'GND', '19', '18', '5', '17', '16', '4', '0', '2', '15', 'D1', 'D0', 'CLK'];
 
-/** Bench's board pins, by id, as places on the real headers: which row, and how far along it. */
-export const BOARD_PINS: Readonly<Record<string, { readonly row: 'front' | 'back'; readonly index: number }>> = {
-  v3: { row: 'front', index: 0 },
-  gpio34: { row: 'front', index: 4 },
-  gpio32: { row: 'front', index: 6 },
-  gpio33: { row: 'front', index: 7 },
-  gnd: { row: 'front', index: 13 },
-  gnd2: { row: 'back', index: 0 },
-  gpio21: { row: 'back', index: 5 },
-  gpio19: { row: 'back', index: 7 },
-  gpio18: { row: 'back', index: 8 },
-  gpio5: { row: 'back', index: 9 },
-  gpio4: { row: 'back', index: 12 },
-  gpio2: { row: 'back', index: 14 },
-};
+/** Bench's board pins, by id, as places on the real headers: which row, and how far along it (all 38, in order). */
+export interface PinPlace {
+  readonly row: 'front' | 'back';
+  readonly index: number;
+}
+export const BOARD_PINS: Readonly<Record<string, PinPlace>> = Object.fromEntries([
+  ...LEFT_ROW.map((id, index): [string, PinPlace] => [id, { row: 'front', index }]),
+  ...RIGHT_ROW.map((id, index): [string, PinPlace] => [id, { row: 'back', index }]),
+]);

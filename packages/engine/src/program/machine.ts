@@ -1,5 +1,6 @@
 import { Circuit, TICK } from '../circuit';
 import type { Esp32Model } from '../models/contracts';
+import type { ChipPower } from '../parts/esp32';
 import { NotWrittenYet, type Node, type Unwritten } from '../types';
 import { adcReading, type AdcUnit } from './adc';
 import type { Snapshot, Writes } from './runner';
@@ -31,6 +32,9 @@ export interface Averages {
   readonly supplyAmps: number;
 }
 
+/** What the ESP32's brownout handler prints before it resets the chip (ESP-IDF, as Arduino runs it). */
+export const BROWNOUT_MESSAGE = 'Brownout detector was triggered';
+
 /** A pin the program read while it could have read either way. */
 export interface FloatingRead {
   readonly millis: number;
@@ -42,6 +46,10 @@ export interface FloatingRead {
  * circuit is solved first, then, if the program is due, it runs against what the pins read at that moment, and what
  * it writes (a pin set HIGH, a pull-up switched on) takes effect from the next tick. A solve that doesn't move time
  * on (an edit, a button pressed) never runs it, and neither does one that didn't settle.
+ *
+ * The program runs only while the chip does. Its supply sagging resets the chip: every pin an input again, and
+ * whatever the program was in the middle of is gone. Once the chip has started up again, so has the program, from
+ * setup(), with millis() back near 0; what it printed before stays in the Serial Monitor.
  */
 export class Machine {
   /** Everything the program has printed. */
@@ -50,15 +58,32 @@ export class Machine {
   readonly floating: FloatingRead[] = [];
   /** The pins the program has read with analogRead(). */
   readonly analogPins = new Set<number>();
-  /** What stopped the program, once something has: a mistake, a crash. It doesn't run again. */
+  /** What stopped the program, once something has: a mistake, a crash. It doesn't run again, until the chip resets. */
   failure: unknown;
   private pending = 0;
+  /** When this run of the program started, s: millis() counts from here. */
+  private startedAt: number;
+  /** The chip's power and brownouts as last seen, to notice a change. */
+  private seenPower: ChipPower | undefined;
+  private seenBrownouts: number;
+  /** Set by a reset: the program starts again once the chip runs. */
+  private resetPending = false;
+  /** Whether this run has been given a turn yet. */
+  private started = false;
+  /** Which run of the program this is: anything a run left unfinished is dropped once the next begins. */
+  private run = 0;
   /**
    * The program's last pinMode() and digitalWrite() calls, waiting for the next tick's solve. Made as it begins, not
    * as the program writes them, so between ticks every pin still is what the circuit was last solved with: a pin
    * just set HIGH, with the voltage from while it was LOW, would seem to push 194 mA.
    */
-  private queued: Pick<Writes, 'modes' | 'levels'> = { modes: [], levels: [] };
+  private queued: Pick<Writes, 'modes' | 'levels' | 'servos'> = { modes: [], levels: [], servos: [] };
+  /**
+   * The pins sending servo pulses, and each pulse's width in µs, by GPIO number. A pulse of 1 or 2 ms can't show in
+   * a circuit solved once a millisecond, so the pin itself stays LOW between them as far as the circuit goes, and a
+   * servo reads the width from here (see pulse()).
+   */
+  private readonly pulses = new Map<number, number>();
   /** Each pin's sums over the ticks since takeAverages() last ran, by GPIO number, and how many ticks. */
   private readonly sums = new Map<number, { volts: number; amps: number; high: number; switches: number }>();
   private sampled = 0;
@@ -69,19 +94,72 @@ export class Machine {
   constructor(
     readonly circuit: Circuit,
     readonly chip: Esp32Model,
-    readonly program: ProgramTransport,
+    private program: ProgramTransport,
     /** Which converter each pin that analogRead() can read is on. */
     readonly adc: Readonly<Partial<Record<number, AdcUnit>>> = {},
+    /** A fresh run of the same program, for after a reset: without one, it carries on where it was. */
+    private readonly restart?: () => ProgramTransport,
   ) {
     // A program starts as one uploaded to a real board does, from a reset: every pin an input again, whatever a
     // program before it left driving.
+    this.resetPins();
+    this.startedAt = circuit.time;
+    this.seenPower = chip.power;
+    this.seenBrownouts = chip.brownouts;
+  }
+
+  /** The width of the servo pulses `gpio` is sending, µs; undefined while it sends none. */
+  pulse(gpio: number): number | undefined {
+    return this.pulses.get(gpio);
+  }
+
+  /** The pins sending servo pulses right now, by GPIO number, with each pulse's width in µs. */
+  get servoPins(): ReadonlyMap<number, number> {
+    return this.pulses;
+  }
+
+  /** Every pin an input again, as a reset leaves them, and no servo pulses. */
+  private resetPins(): void {
+    this.pulses.clear();
     let changed = false;
-    for (const gpio of chip.pins.values()) {
+    for (const gpio of this.chip.pins.values()) {
       if (gpio.mode !== 'input' || gpio.high) changed = true;
       gpio.mode = 'input';
       gpio.high = false;
     }
-    if (changed) circuit.changed();
+    if (changed) this.circuit.changed();
+  }
+
+  /**
+   * Follows the chip's power since the last tick. A brownout prints its message and resets: the pins, what the
+   * program had written for the next tick, and anything it was still doing. Once the chip runs again, so does the
+   * program, from the top.
+   */
+  private followPower(): void {
+    const power = this.chip.power;
+    const brownedOut = this.chip.brownouts > this.seenBrownouts;
+    const wentDown = this.seenPower === 'running' && power !== 'running';
+    this.seenPower = power;
+    this.seenBrownouts = this.chip.brownouts;
+    if (brownedOut) this.print(`${this.serial === '' || this.serial.endsWith('\n') ? '' : '\n'}${BROWNOUT_MESSAGE}\n`);
+    if (brownedOut || wentDown || (power !== 'running' && !this.resetPending)) {
+      this.resetPending = true;
+      this.queued = { modes: [], levels: [], servos: [] };
+      this.run++;
+      this.resetPins();
+    }
+    if (power !== 'running' || !this.resetPending) return;
+    this.resetPending = false;
+    if (this.started && this.restart) this.program = this.restart();
+    this.started = false;
+    this.failure = undefined;
+    // This tick is the new run's first, as a fresh start's is: setup() sees millis() at 1, as it does then.
+    this.startedAt = this.circuit.time - TICK;
+  }
+
+  private print(text: string): void {
+    // The last 20,000 characters: enough to scroll back through, without growing forever.
+    this.serial = (this.serial + text).slice(-20000);
   }
 
   /**
@@ -126,14 +204,20 @@ export class Machine {
 
   /** Just after a tick's solve: the pins sampled, and the program run if it's due, against what they read now. */
   async afterTick(converged: boolean): Promise<void> {
-    if (!converged || this.failure !== undefined || this.unwritten().length > 0) return;
+    if (!converged || this.unwritten().length > 0) return;
+    this.followPower();
+    if (this.failure !== undefined) return;
     this.sample();
-    const millis = Math.round(this.circuit.time * 1000);
+    if (this.chip.power !== 'running') return;
+    const millis = Math.round((this.circuit.time - this.startedAt) * 1000);
     if (!this.program.due(millis)) return;
+    const run = this.run;
+    this.started = true;
     try {
-      this.apply(millis, await this.program.resume(this.snapshot(millis)));
+      const writes = await this.program.resume(this.snapshot(millis));
+      if (run === this.run) this.apply(millis, writes);
     } catch (error) {
-      this.failure = error;
+      if (run === this.run) this.failure = error;
     }
   }
 
@@ -191,11 +275,16 @@ export class Machine {
     this.sampled++;
   }
 
-  /** Sets the pins as the program last asked, just before a solve. */
+  /**
+   * Sets the pins as the program last asked, just before a solve. A pinMode() or digitalWrite() on a pin sending
+   * servo pulses stops them, unless a Servo wrote to it again since: in one tick, the Servo has the last word.
+   */
   private setPins(): void {
-    const { modes, levels } = this.queued;
-    this.queued = { modes: [], levels: [] };
+    const { modes, levels, servos } = this.queued;
+    this.queued = { modes: [], levels: [], servos: [] };
     let changed = false;
+    const servoed = new Set(servos.map(([pin]) => pin));
+    for (const [pin] of [...modes, ...levels]) if (!servoed.has(pin)) this.pulses.delete(pin);
     for (const [pin, mode] of modes) {
       const gpio = this.chip.pins.get(pin);
       if (!gpio) continue;
@@ -208,14 +297,30 @@ export class Machine {
       if (gpio.high !== high) changed = true;
       gpio.high = high;
     }
+    for (const [pin, microseconds] of servos) {
+      const gpio = this.chip.pins.get(pin);
+      if (!gpio) continue;
+      if (microseconds === null) {
+        this.pulses.delete(pin);
+        continue;
+      }
+      // Sending pulses, the pin is an output, LOW between them.
+      if (gpio.mode !== 'output' || gpio.high) changed = true;
+      gpio.mode = 'output';
+      gpio.high = false;
+      this.pulses.set(pin, microseconds);
+    }
     // A pin switching is sudden: anything fast on the board (a coil) is followed through it in small steps.
     if (changed) this.circuit.changed();
   }
 
   private apply(millis: number, writes: Writes): void {
-    this.queued = { modes: [...this.queued.modes, ...writes.modes], levels: [...this.queued.levels, ...writes.levels] };
-    // The last 20,000 characters: enough to scroll back through, without growing forever.
-    this.serial = (this.serial + writes.printed).slice(-20000);
+    this.queued = {
+      modes: [...this.queued.modes, ...writes.modes],
+      levels: [...this.queued.levels, ...writes.levels],
+      servos: [...this.queued.servos, ...writes.servos],
+    };
+    this.print(writes.printed);
     for (const pin of writes.floating) this.floating.push({ millis, pin });
     for (const pin of writes.analog) this.analogPins.add(pin);
   }

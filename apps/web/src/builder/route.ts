@@ -6,15 +6,24 @@ import { CATALOG, GRID, pinAt, rotate } from './catalog';
 
 /** How a wire is drawn: out of each pin the way the pin faces, then one turn to meet. */
 
-/** Which way a pin faces before its part is turned: out of the part, away from its centre. */
-function facingOf(pin: Point): Point {
+/**
+ * Which way a pin faces before its part is turned: out of the part, away from the edge of its box it's on (a tall
+ * chip's top pins are on its sides, and face sideways like the rest). A pin on no edge, or in a corner, faces away
+ * from the part's centre.
+ */
+export function facingOf(pin: Point, box: Box): Point {
+  const sideways = pin.x === box.x || pin.x === box.x + box.width;
+  const upright = pin.y === box.y || pin.y === box.y + box.height;
+  if (sideways && !upright) return { x: pin.x === box.x ? -1 : 1, y: 0 };
+  if (upright && !sideways) return { x: 0, y: pin.y === box.y ? -1 : 1 };
   return Math.abs(pin.x) >= Math.abs(pin.y) ? { x: Math.sign(pin.x), y: 0 } : { x: 0, y: Math.sign(pin.y) || -1 };
 }
 
 /** Which way a pin faces on the board, as a unit step. */
 export function pinFacing(part: PlacedPart, pinId: string): Point {
-  const pin = CATALOG[part.kind].pins.find((p) => p.id === pinId);
-  return pin ? rotate(facingOf(pin), part.rotation) : { x: 0, y: -1 };
+  const { pins, box } = CATALOG[part.kind];
+  const pin = pins.find((p) => p.id === pinId);
+  return pin ? rotate(facingOf(pin, box), part.rotation) : { x: 0, y: -1 };
 }
 
 /** Drops repeated points and points on a straight line between their neighbours (including doubling back). */
@@ -110,7 +119,7 @@ export function selfRoute(part: PlacedPart, pinA: string, pinB: string): Point[]
   const b = pins.find((p) => p.id === pinB);
   if (!a || !b) return undefined;
   const out = (pin: Point) => {
-    const facing = facingOf(pin);
+    const facing = facingOf(pin, box);
     return { x: pin.x + facing.x * GRID, y: pin.y + facing.y * GRID };
   };
   const [outA, outB] = [out(a), out(b)];
@@ -136,10 +145,30 @@ export function wireRoute(parts: ReadonlyMap<string, PlacedPart>, wire: WireDoc)
   if (a === b) return selfRoute(a, wire.a.pin, wire.b.pin);
   const atA = pinAt(a, wire.a.pin);
   const atB = pinAt(b, wire.b.pin);
+  // Bent by hand on the 2D board: straight runs through its bends.
+  if (wire.bends) return [atA, ...wire.bends, atB];
+  const ends = wireEnds(parts, wire);
+  if (!ends) return undefined;
+  const stub = (part: PlacedPart) => (part.kind === 'junction' ? 0 : GRID);
+  return routeBetween(atA, ends[0].facing, atB, ends[1].facing, { a: stub(a), b: stub(b) });
+}
+
+/** Where each end of a wire is, and which way a wire leaves it: the way its pin faces, or, at a tap, the way its wire ran. */
+export function wireEnds(
+  parts: ReadonlyMap<string, PlacedPart>,
+  wire: WireDoc,
+): readonly [{ readonly at: Point; readonly facing: Point | undefined }, { readonly at: Point; readonly facing: Point | undefined }] | undefined {
+  const a = parts.get(wire.a.part);
+  const b = parts.get(wire.b.part);
+  if (!a || !b) return undefined;
+  const atA = pinAt(a, wire.a.pin);
+  const atB = pinAt(b, wire.b.pin);
   const facing = (part: PlacedPart, end: WireEnd, other: Point) =>
     part.kind === 'junction' ? junctionFacing(part, end, other) : pinFacing(part, end.pin);
-  const stub = (part: PlacedPart) => (part.kind === 'junction' ? 0 : GRID);
-  return routeBetween(atA, facing(a, wire.a, atB), atB, facing(b, wire.b, atA), { a: stub(a), b: stub(b) });
+  return [
+    { at: atA, facing: facing(a, wire.a, atB) },
+    { at: atB, facing: facing(b, wire.b, atA) },
+  ];
 }
 
 const lengthOf = (points: readonly Point[]) =>
@@ -288,9 +317,9 @@ const LABEL_GAP = 20;
 
 /** Where a part's name and value go: beside it, and always upright whichever way it's turned. */
 export function labelSpot(part: PlacedPart): { at: Point; anchor: 'start' | 'middle' | 'end'; stack: 'up' | 'down' | 'centre' } {
-  const box = CATALOG[part.kind].box;
-  // Unturned, labels sit to the right of tall parts and above wide ones.
-  const tall = box.height >= box.width;
+  const { box, labelAbove } = CATALOG[part.kind];
+  // Unturned, labels sit to the right of tall parts and above wide ones (and above a tall one with pins down both sides).
+  const tall = box.height >= box.width && labelAbove !== true;
   const offset = tall ? { x: box.x + box.width + LABEL_GAP, y: 0 } : { x: 0, y: box.y - LABEL_GAP };
   const turned = rotate(offset, part.rotation);
   const at = { x: part.x + turned.x, y: part.y + turned.y };

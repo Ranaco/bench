@@ -1,4 +1,4 @@
-import { awgArea, conductorOhms, COPPER, ENERGIZER_522, ENERGIZER_E91, Led, sweep, type IvPoint, type ModuleClasses } from '@bench/engine';
+import { ENERGIZER_522, ENERGIZER_E91, Led, sweep, USB_CABLE_OHMS, USB_VOLTS, WORN_AA, type IvPoint, type ModuleClasses } from '@bench/engine';
 
 /** The parts box: what every lesson and Build mode pick from. */
 
@@ -12,16 +12,18 @@ export interface Supply {
   readonly ohms: number;
 }
 
-/**
- * A USB port's 5 V reaches the board through a cable: here 1 m with 28 AWG copper for its power and
- * ground wires (common in charging cables), so its resistance is worked out from copper, not guessed.
- * The port's own small output resistance isn't included.
- */
-export const USB_CABLE_OHMS = 2 * conductorOhms(COPPER, 1, awgArea(28), 25);
+/** A USB port's 5 V, through a 1 m cable: the engine's, the same the ESP32 board's USB socket gets. */
+export { USB_CABLE_OHMS };
 
+/** Cells in series: their pushes add, and so do their resistances. */
+const cells = (count: number, cell: { readonly volts: number; readonly ohms: number }) => ({ volts: count * cell.volts, ohms: count * cell.ohms });
+
+/** The last is what a battery with no (or an unknown) setting is. */
 export const SUPPLIES: readonly Supply[] = [
-  { id: 'aa', label: '3 V', detail: '2 × AA', volts: 2 * ENERGIZER_E91.volts, ohms: 2 * ENERGIZER_E91.ohms },
-  { id: 'usb', label: '5 V', detail: 'USB', volts: 5, ohms: USB_CABLE_OHMS },
+  { id: 'aa', label: '3 V', detail: '2 × AA', ...cells(2, ENERGIZER_E91) },
+  { id: '4aa', label: '6 V', detail: '4 × AA', ...cells(4, ENERGIZER_E91) },
+  { id: '4aa-worn', label: '4.8 V', detail: '4 × AA, worn', ...cells(4, WORN_AA) },
+  { id: 'usb', label: '5 V', detail: 'USB', volts: USB_VOLTS, ohms: USB_CABLE_OHMS },
   { id: '9v', label: '9 V', detail: '9 V battery', ...ENERGIZER_522 },
 ];
 

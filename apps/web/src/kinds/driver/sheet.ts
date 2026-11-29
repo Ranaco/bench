@@ -7,6 +7,7 @@ export const DRIVER_SHEET: SpecSheet = {
   description:
     'A driver for two small DC motors: per motor, an H-bridge of four switches, a diode beside each, and the logic that sets them from three pins. Logic from 2.7 to 5.5 V, so an ESP32’s 3.3 V runs it.',
   document: 'TB6612FNG datasheet, 2008-05-09 edition (Toshiba’s reissue is dated 2026-05-13)',
+  in3d: 'In 3D it’s Pololu’s TB6612FNG carrier (item 713), built by Bench from Pololu’s dimension drawing and the chip’s datasheet, with KiCad’s pin headers (CC-BY-SA 4.0; Credits in Settings). Its 16 pins are the 2D symbol’s, in the same order.',
   sections: [
     {
       title: 'Supplies',

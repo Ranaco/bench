@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { addPart, EMPTY_BOARD } from '../builder/board';
 import { CATALOG } from '../builder/catalog';
+import { memoryStorage } from '../files/fixtures';
 import { BrowserStore } from '../files/store';
 import {
   bringOverBrowserBoards,
@@ -16,25 +17,6 @@ import {
   saveBoard,
   slugOf,
 } from './projects';
-
-/** Browser-like storage kept in a Map. */
-function memoryStorage(start: Record<string, string> = {}) {
-  const items = new Map(Object.entries(start));
-  return {
-    items,
-    get length() {
-      return items.size;
-    },
-    key: (i: number) => [...items.keys()][i] ?? null,
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      items.set(key, value);
-    },
-    removeItem: (key: string) => {
-      items.delete(key);
-    },
-  };
-}
 
 const withLed = addPart(EMPTY_BOARD, 'led', 0, 0, CATALOG.led.defaults).board;
 const withChip = addPart(withLed, 'esp32', 200, 0, CATALOG.esp32.defaults);

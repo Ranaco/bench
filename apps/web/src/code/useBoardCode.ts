@@ -61,6 +61,9 @@ const finished = (lesson: string) => {
   return found !== undefined && isFinished(found);
 };
 
+/** Where a lesson comes in the course, so a part from one still to come runs Bench's own. */
+const order = (lesson: string) => lessonById(lesson)?.number ?? 0;
+
 interface Read {
   readonly files: CodeFiles;
   readonly programs: ReadonlyMap<string, string>;
@@ -92,7 +95,7 @@ async function readAll(store: FileStore, scope: CodeScope): Promise<Read> {
     if (text !== undefined) programs.set(entry.name.slice(0, -3), text);
   }
   const files: CodeFiles = { lessons, project };
-  const refused = await trialAll(customSources(scope, files, finished));
+  const refused = await trialAll(customSources(scope, files, finished, order));
   const legacyProgram = scope.lesson === 'microcontroller' ? await store.read(LESSON_PROGRAM_FILE) : undefined;
   return { files, programs, legacyProgram, refused };
 }
@@ -161,7 +164,7 @@ export function useBoardCode(store: FileStore | undefined, scope: CodeScope | un
   return useMemo(() => {
     if (!store || !scope || !read) return undefined;
     const { files, programs, legacyProgram, refused } = paused ? { ...read, files: NO_FILES } : read;
-    const chosen = chooseAll(scope, files, finished);
+    const chosen = chooseAll(scope, files, finished, order);
     const built = build(chosen, refused);
     const codeFor: CodeFor = () => (paused ? DEFAULTS : built.code);
     const programFor = (id: string): ModuleSource => {
@@ -177,7 +180,7 @@ export function useBoardCode(store: FileStore | undefined, scope: CodeScope | un
       codeFor,
       programFor,
       chosen: (module) => chosen[module],
-      base: (module) => base(module, scope, files, finished),
+      base: (module) => base(module, scope, files, finished, order),
       problem: (module) => built.errors.get(module)?.message,
       paused,
       unpause: () => {

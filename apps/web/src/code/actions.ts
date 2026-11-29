@@ -16,6 +16,7 @@ const LESSON_FOLDERS: Readonly<Partial<Record<string, ModuleId>>> = {
   'lesson-6-microcontroller/gpio': 'gpio',
   'lesson-7-motors/motor': 'motor',
   'lesson-8-direction/driver': 'driver',
+  'lesson-9-power/regulator': 'regulator',
 };
 
 /** The engine's own files that `bench` stands for. */

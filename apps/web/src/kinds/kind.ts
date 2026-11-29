@@ -3,9 +3,10 @@
  * the code it runs, and what it reads. Each kind lives in its own folder; the board, the simulation and the Inspector
  * loop over them instead of knowing about any one.
  */
+import type { HeatWindow, KindHeat } from '../sim/heat';
 import type { Circuit, Code, ModuleId, Node, Part } from '@bench/engine';
 import type { PartKind, PlacedPart } from '../builder/board';
-import type { ChipReadout, ChipPin, PartReading, Trace } from '../sim/readings';
+import type { ChipReadout, ChipPin, PartReading, ServoSignal, Trace } from '../sim/readings';
 
 /** A part's settings, as saved with the board. */
 export type Props = Readonly<Record<string, string | number>>;
@@ -31,6 +32,8 @@ export interface Box {
 export interface ChipProgram {
   /** The pins it has read with analogRead(). */
   readonly analogPins: ReadonlySet<number>;
+  /** The pins a Servo is sending pulses on, with each pulse's width in µs. */
+  readonly servoPins: ReadonlyMap<number, number>;
   /** Its pins as a multimeter would show them, refreshed a few times a second; undefined until the first. */
   readout(pins: Readonly<Record<string, ChipPin>>, supplyAmps: number): ChipReadout | undefined;
 }
@@ -59,6 +62,8 @@ export interface ReadContext<P extends Part, M> extends PartContext<P, M> {
   readonly seen: number | undefined;
   /** For an ESP32: the program running on it. */
   readonly program: ChipProgram | undefined;
+  /** For a servo: what reaches its signal pin. */
+  readonly servoSignal: ServoSignal | undefined;
 }
 
 /** What a kind adds to a part's reading. Anything left out keeps the plain value (nothing burnt, nothing over). */
@@ -72,6 +77,8 @@ export interface KindModel<P extends Part = Part, M = unknown> {
   readonly blurb: string;
   readonly pins: readonly PinDef[];
   readonly box: Box;
+  /** Its name goes above it even though it's tall: there's no room beside it (pins all the way down both sides). */
+  readonly labelAbove?: boolean;
   readonly defaults: Props;
   /** The code modules its parts run: its own first, then any of the parts inside it. Empty for wiring. */
   readonly modules: readonly ModuleId[];
@@ -89,6 +96,12 @@ export interface KindModel<P extends Part = Part, M = unknown> {
   trace?(memo: M, key: string | undefined): Trace | undefined;
   /** A power source: whether it's supplying current right now. */
   supplies?(ctx: ReadContext<P, M>): boolean;
+  /**
+   * Its heat over one readout, where that isn't simply the watts it took from the circuit (sim/heat.ts): a battery,
+   * whose cells push more than it gives; a motor or a capacitor, which hold some of what they take; a board fed from
+   * outside the circuit. Left out: every watt it takes is heat.
+   */
+  heat?(ctx: PartContext<P, M>, window: HeatWindow): KindHeat;
   /** The ground symbol: voltages are measured from it while it's wired in. */
   readonly grounds?: boolean;
 }
@@ -114,6 +127,7 @@ export const PLAIN: Omit<PartReading, 'amps' | 'volts' | 'watts' | 'written'> = 
   motor: undefined,
   driver: undefined,
   chip: undefined,
+  servo: undefined,
   flips: undefined,
   glowing: undefined,
   peakAmps: undefined,

@@ -1,4 +1,4 @@
-import type { Board, PinRef, Split } from './board';
+import { partTitle, type Board, type PinRef, type Split } from './board';
 import { CATALOG } from './catalog';
 import type { BoardSnapshot } from '../sim';
 
@@ -82,7 +82,7 @@ export function describeTarget(board: Board, target: ProbeTarget): string {
   if (!part) return 'nothing';
   if (part.kind === 'junction') return `junction ${part.label}`;
   const name = CATALOG[part.kind].pins.find((p) => p.id === target.pin.pin)?.name ?? target.pin.pin;
-  return `${part.label} ${name}`;
+  return `${partTitle(part)} ${name}`;
 }
 
 /** Same spot for a guess: a pin, or a wire (anywhere along it). */

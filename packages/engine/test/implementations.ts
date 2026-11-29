@@ -18,6 +18,7 @@ export const LESSON_FILES = {
   gpio: 'lesson-6-microcontroller/gpio.ts',
   motor: 'lesson-7-motors/motor.ts',
   driver: 'lesson-8-direction/driver.ts',
+  regulator: 'lesson-9-power/regulator.ts',
 } as const satisfies Partial<Record<ModuleId, string>>;
 
 export type LessonModule = keyof typeof LESSON_FILES;

@@ -7,6 +7,8 @@ import { CommonTools, Shell } from '../stage/Shell';
 import { useTween } from '../stage/tween';
 import { boxAt, usePart } from '../stage/usePart';
 import { buildCapacitor } from './buildCapacitor';
+import { CapacitorCharge } from './CapacitorParts';
+import { LAYER_LABELS } from './layers';
 import { CAP_INFO, CAP_PIECES } from './pieces';
 
 /** The sizes on offer, µF: the same as the board's. */
@@ -84,17 +86,12 @@ export function CapacitorView({ uf, onUf, label, note, held, chooser }: Capacito
   if (!part.hidden.has('plusLead')) labels.push({ key: 'plus', anchor: model.anchors.plus, text: '+' });
   if (!part.hidden.has('minusLead')) labels.push({ key: 'minus', anchor: model.anchors.minus, text: '−' });
   if (unrolled) {
-    for (const [id, text] of [
-      ['anode', 'anode foil (+)'],
-      ['paper', 'paper + electrolyte'],
-      ['cathode', 'cathode foil (−)'],
-    ] as const) {
+    for (const [id, text] of LAYER_LABELS) {
       if (!part.hidden.has(id)) labels.push({ key: id, anchor: model.anchors[`${id}End`], text });
     }
   }
 
   const selected = part.selected;
-  const charge = held === undefined ? undefined : spec.farads * held;
   const sizeLine = `${String(uf)} µF · ${String(spec.ratedVolts)} V · ${String(spec.diameterMm)} × ${String(spec.lengthMm)} mm`;
 
   return (
@@ -158,15 +155,7 @@ export function CapacitorView({ uf, onUf, label, note, held, chooser }: Capacito
       hidden={part.hidden}
       onToggleHidden={part.toggleHidden}
       cursor={part.hovered ? 'point' : ''}
-      cardExtra={
-        charge !== undefined &&
-        held !== undefined &&
-        (selected === 'anode' || selected === 'cathode' || selected === 'paper' || selected === 'roll') && (
-          <p className="viewer-live">
-            {`Holding ${formatSI(held, 'V')} right now: ${formatSI(Math.abs(charge), 'C', { digits: 3 })} of charge moved from one plate to the other (farads × volts).`}
-          </p>
-        )
-      }
+      cardExtra={<CapacitorCharge selected={selected} held={held} farads={spec.farads} />}
       readout={
         <>
           <span>{sizeLine}</span>

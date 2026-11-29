@@ -3,7 +3,7 @@ import type { PlacedPart } from '../../builder/board';
 import type { BoardSim } from '../../sim';
 
 /** How much slower the shaft is drawn than it turns: at full speed it turns 215 times a second, far past a screen's. */
-const DRAWN_SLOWER = 100;
+export const DRAWN_SLOWER = 100;
 
 /** Its shaft, turning (slowed down to be seen), and the area that holds it still while pressed. */
 export function Shaft({ part, sim }: { readonly part: PlacedPart; readonly sim: BoardSim }) {

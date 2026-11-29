@@ -2,8 +2,9 @@
  * What the board reads, as plain data: every part's current, voltage and state, every wire's current, and the
  * program's. The Inspector, the Graph, the lessons and the 3D view all draw from this.
  */
-import type { ChannelInputs, FloatingRead, GpioMode, Level, Outputs, Unwritten } from '@bench/engine';
+import type { ChannelInputs, ChipPower, FloatingRead, GpioMode, Level, Outputs, RegulatorMode, Unwritten } from '@bench/engine';
 import type { PinRef } from '../builder/board';
+import type { BoardHeat } from './heat';
 
 export interface PartReading {
   /**
@@ -38,6 +39,8 @@ export interface PartReading {
   readonly driver: DriverReading | undefined;
   /** For an ESP32 board: each GPIO pin. */
   readonly chip: ChipReading | undefined;
+  /** For a servo: where its arm is, where it's been told to go, and what's telling it. */
+  readonly servo: ServoReading | undefined;
   /** For an LED: how many times it's come on since it was placed (or the board was loaded). */
   readonly flips: number | undefined;
   /** For an LED: seconds it's been glowing without a break (at least the faintest current its datasheet plots). */
@@ -96,6 +99,8 @@ export interface ChipPin {
    * whole supply. Its voltage then means nothing, so it isn't shown.
    */
   readonly floating: boolean;
+  /** While a Servo sends pulses on it: each pulse's width, µs (the pin itself LOW between them, as Bench sees it). */
+  readonly servo: number | undefined;
 }
 
 export interface ChipReading {
@@ -105,6 +110,26 @@ export interface ChipReading {
   readonly supplyAmps: number;
   /** What the Inspector shows while a program runs: the pins as a multimeter would read them (see READOUT_SECONDS). */
   readonly readout: ChipReadout | undefined;
+  /** Where its power comes from, and what the chip is doing with it. */
+  readonly power: ChipPowerReading;
+}
+
+/** An ESP32 board's power: its 5V pin, its regulator, and whether the chip runs. */
+export interface ChipPowerReading {
+  /** True while a USB cable powers it. */
+  readonly usb: boolean;
+  /** Its 5V pin against its GND, V. */
+  readonly volts5: number;
+  /** Amps into its 5V pin from whatever's wired there: negative while USB feeds the pin out. */
+  readonly pinAmps: number;
+  /** What its regulator is doing; undefined while that isn't written. */
+  readonly regulator: RegulatorMode | undefined;
+  /** Running, held in reset, or starting up again; undefined before its first step. */
+  readonly state: ChipPower | undefined;
+  /** How many times its supply has sagged below the brownout level while it ran. */
+  readonly brownouts: number;
+  /** Seconds since the last of them; undefined if it's never browned out. */
+  readonly sinceBrownout: number | undefined;
 }
 
 /** A pin as the Inspector shows it: as it was at the last readout, its volts and amps averaged since the one before. */
@@ -199,6 +224,30 @@ export interface DriverReading {
   readonly logicVolts: number;
 }
 
+/** What reaches a servo's signal pin. */
+export type ServoSignal =
+  /** Pulses, from a chip's pin. */
+  | { readonly kind: 'pulses'; readonly from: string; readonly microseconds: number }
+  /** Wired to a chip's pin that isn't sending any. */
+  | { readonly kind: 'quiet'; readonly from: string }
+  /** Wired to a chip's pin, but its GND isn't the chip's: the pulses have nothing to be measured from. */
+  | { readonly kind: 'ground'; readonly from: string }
+  /** Not wired to any chip's pin. */
+  | { readonly kind: 'unwired' };
+
+export interface ServoReading {
+  /** Where its arm points, degrees: 0 at one end of its travel, 90 in the middle. */
+  readonly angle: number;
+  /** Where its pulses tell it to go, degrees; undefined with no pulses. */
+  readonly target: number | undefined;
+  readonly moving: boolean;
+  readonly signal: ServoSignal;
+  /** Volts across its V+ and GND. */
+  readonly supplyVolts: number;
+  /** Too little supply to turn at all. */
+  readonly starved: boolean;
+}
+
 export interface MotorReading {
   /** How fast its shaft turns, rpm. */
   readonly rpm: number;
@@ -244,12 +293,19 @@ export interface BoardSnapshot {
   readonly error: string | undefined;
   /** Seconds since every battery on the board stopped supplying current (unplugged, or switched off). */
   readonly unpowered: number;
+  /**
+   * How fast the circuit's time is passing against the clock's: 1 when it keeps up, less when there's more on the
+   * board than can be worked out in the time a frame allows (see BoardSim.frameBudget).
+   */
+  readonly pace: number;
   /** The program on each of the board's ESP32s, by the chip's part id. */
   readonly programs: Readonly<Record<string, ProgramReading>>;
   /** The first ESP32's program, if there is one: for anything that only needs one. */
   readonly program: ProgramReading | undefined;
   /** While a program is switching pins, what the Inspector shows: everything averaged as a meter would. */
   readonly readout: MeterReadout | undefined;
+  /** Where the board's power is turning into heat, as of the last readout; undefined until the first (see heat.ts). */
+  readonly heat: BoardHeat | undefined;
 }
 
 export const pinKey = (ref: PinRef) => `${ref.part}.${ref.pin}`;

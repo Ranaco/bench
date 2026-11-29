@@ -32,6 +32,10 @@ export const FINISHES = {
   silicon: { color: [0.345, 0.369, 0.426], metalness: 1, roughness: 0.25, standIn: false, source: `${DB} "Silicon"` },
   // Gold's red is above 1 in linear sRGB: as measured.
   gold: { color: [1.059, 0.773, 0.307], metalness: 1, roughness: 0.3, standIn: false, source: `${DB} "Gold"` },
+  // A capacitor's foils: aluminium etched until it's dull (its maker's notes say rough, 30 to 100 times the area of
+  // flat foil). The measured metal's colour; and a roughness set high, so it doesn't mirror what's round it as
+  // polished aluminium does. Like every roughness here it isn't measured, and this one is plainly a guess.
+  etchedFoil: { color: [0.916, 0.923, 0.924], metalness: 1, roughness: 0.8, standIn: true, source: `${DB} "Aluminum", drawn dull for etched foil: how dull is a stand-in` },
   // Tin isn't in any database; zinc is the nearest pale grey metal measured.
   tin: { color: [0.808, 0.844, 0.865], metalness: 1, roughness: 0.25, standIn: true, source: `${DB} "Zinc", for tin` },
   // Phosphor bronze isn't either; brass is the nearest measured copper alloy.
@@ -40,10 +44,26 @@ export const FINISHES = {
   whiteBody: { color: '#e4e3cf', metalness: 0, roughness: 0.55, standIn: true, source: 'KiCad 3D colours, "white body"' },
   greyBody: { color: '#464646', metalness: 0, roughness: 0.55, standIn: true, source: 'KiCad 3D colours, "dark grey body"' },
   lightPlastic: { color: '#b0a998', metalness: 0, roughness: 0.5, standIn: true, source: 'KiCad 3D colours, "light brown label"' },
+  // The TT gear motor's case: the colour Adafruit's own model of it gives, kept inside the 30–240 range.
+  yellowBody: { color: '#f0e23c', metalness: 0, roughness: 0.55, standIn: true, source: 'Adafruit’s model of its TT motor, the case’s colour' },
+  // An AA cell's label: no maker's colours, a plain grey light enough to tell the cells from their black holder.
+  greyLabel: { color: '#8a8d91', metalness: 0, roughness: 0.45, standIn: true, source: 'an illustration: a cell’s label, in no maker’s colours' },
+  // The SG90's case: it's "the blue servo", and no more is published of its colour than its picture.
+  blueBody: { color: '#2f62b0', metalness: 0, roughness: 0.4, standIn: true, source: 'an illustration: the SG90’s blue case, by eye from TowerPro’s picture' },
+  // A carbon film resistor's coat: the datasheet only says "tan color lacquer".
+  tanLacquer: { color: '#e1b57e', metalness: 0, roughness: 0.5, standIn: true, source: 'KiCad 3D colours, "light brown body"' },
+  // A red LED's tinted epoxy, unlit. KiCad's red is 179, 25, 13: its green and blue are raised to stay inside 30–240.
+  redEpoxy: { color: '#b31e1e', metalness: 0, roughness: 0.35, standIn: true, source: 'KiCad’s model of a 5 mm red LED, its colour' },
   rubber: { color: [0.023, 0.023, 0.023], metalness: 0, roughness: 0.7, standIn: true, source: `${DB} "Tire", for rubber` },
   carbon: { color: [0.02, 0.02, 0.02], metalness: 0, roughness: 1, standIn: true, source: `${DB} "Charcoal", for carbon` },
   paper: { color: '#cdbf9f', metalness: 0, roughness: 0.85, standIn: true, source: 'an illustration: no paper is measured' },
   phenolic: { color: '#6e4b2c', metalness: 0, roughness: 0.75, standIn: true, source: 'an illustration: no board material is measured' },
+  greenMask: { color: '#003700', metalness: 0, roughness: 0.45, standIn: true, source: 'Pololu’s 3D model of its TB6612FNG carrier, the board’s colour' },
+  ceramic: { color: '#ff9d36', metalness: 0, roughness: 0.6, standIn: true, source: 'Pololu’s 3D model of its TB6612FNG carrier, its capacitors’ colour' },
+  // An alkaline cell's anode is zinc powder in a gel, which nothing measures: a grey to tell it from the cathode.
+  zincGel: { color: '#9aa0a6', metalness: 0, roughness: 0.8, standIn: true, source: 'an illustration: zinc powder in gel, in no measured colour' },
+  // What an LED's chip looks like isn't measured or printed: a colour to tell it from the metal it sits on.
+  ledChip: { color: '#d98a2b', metalness: 0, roughness: 0.4, standIn: true, source: 'an illustration: an LED’s chip, in no measured colour' },
   // N and P silicon look alike: these only tell a transistor's layers apart.
   nSilicon: { color: '#5d7fa3', metalness: 0, roughness: 0.6, standIn: true, source: 'an illustration: N-type silicon, coloured to tell it from P' },
   pSilicon: { color: '#b08a5e', metalness: 0, roughness: 0.6, standIn: true, source: 'an illustration: P-type silicon, coloured to tell it from N' },

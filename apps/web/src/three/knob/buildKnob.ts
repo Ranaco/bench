@@ -67,7 +67,7 @@ export function buildKnob(): KnobModel {
   const o = OUTSIDE;
   const i = INSIDE;
   const k = kit(PIECE_IDS, MADE_OF, LIFT);
-  const { add, groups, materials } = k;
+  const { add, addInside, groups, materials } = k;
   const halfW = o.bodyWidth.mm / 2;
   const front = o.depth.mm; // the top of the metal plate
   const wallTop = front - o.plate.mm;
@@ -103,26 +103,29 @@ export function buildKnob(): KnobModel {
   }
 
   // The track board, and what's printed on it: the carbon, its silver ends and the ring for pin 2, joined to the pins.
-  add('board', cylinder(i.boardRadius.mm, i.floor.mm, boardTop));
+  // All of it, and the wiper and the rotor over it, is inside the part (core/model.ts): the housing's walls and the
+  // metal cover close it in, and on the board it's drawn only when the board is looked through.
+  addInside('board', cylinder(i.boardRadius.mm, i.floor.mm, boardTop));
   const print = boardTop + 0.01;
   const { from, to } = carbon();
   const endWidth = 28; // degrees of silver past each end of the carbon
-  add('track', ringArc(i.trackInner.mm, i.trackOuter.mm, from, to)).position.y = print;
+  addInside('track', ringArc(i.trackInner.mm, i.trackOuter.mm, from, to)).position.y = print;
   const traceTo = i.boardRadius.mm - 0.05;
   const mid = (i.trackInner.mm + i.trackOuter.mm) / 2;
   for (const [id, a, b, side] of [
     ['end1', from - endWidth, from, -1],
     ['end3', to, to + endWidth, 1],
   ] as const) {
-    add(id, ringArc(i.trackInner.mm, i.trackOuter.mm, a, b)).position.y = print;
+    addInside(id, ringArc(i.trackInner.mm, i.trackOuter.mm, a, b)).position.y = print;
     const [dx, dz] = direction((a + b) / 2);
     const start = dz * mid;
-    add(id, box(0.9, 0.02, traceTo - start, side * Math.abs(dx * mid), print, (start + traceTo) / 2));
+    addInside(id, box(0.9, 0.02, traceTo - start, side * Math.abs(dx * mid), print, (start + traceTo) / 2));
   }
-  add('ring', ringArc(i.ringInner.mm, i.ringOuter.mm, 0, 360)).position.y = print;
-  add('ring', box(0.9, 0.02, traceTo - i.ringOuter.mm + 0.1, 0, print, (i.ringOuter.mm - 0.1 + traceTo) / 2));
+  addInside('ring', ringArc(i.ringInner.mm, i.ringOuter.mm, 0, 360)).position.y = print;
+  addInside('ring', box(0.9, 0.02, traceTo - i.ringOuter.mm + 0.1, 0, print, (i.ringOuter.mm - 0.1 + traceTo) / 2));
 
-  // Two arcs over the carbon, tinted, for the two pieces the wiper splits it into. Rebuilt as it turns.
+  // Two arcs over the carbon, tinted, for the two pieces the wiper splits it into. Rebuilt as it turns. Not marked
+  // as inside: placeTints is what shows and hides them, and on the board they're never shown.
   const tints = [TINT_TO_PIN1, TINT_TO_PIN3].map((color) => {
     const material = k.own(new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
     material.polygonOffset = true;
@@ -136,19 +139,19 @@ export function buildKnob(): KnobModel {
   // The wiper, fixed under the rotor, pointing at 0° (the top) before it's turned: an arm with a finger on the
   // carbon and a finger on the ring.
   const ringMid = (i.ringInner.mm + i.ringOuter.mm) / 2;
-  add('wiper', box(1, 0.15, mid + 0.4 - 0.5, 0, armY, -(mid + 0.4 + 0.5) / 2));
+  addInside('wiper', box(1, 0.15, mid + 0.4 - 0.5, 0, armY, -(mid + 0.4 + 0.5) / 2));
   const hub = new THREE.CylinderGeometry(1.2, 1.2, 0.15, 32);
   hub.translate(0, armY, 0);
-  add('wiper', hub);
+  addInside('wiper', hub);
   for (const r of [mid, ringMid]) {
     const finger = new THREE.SphereGeometry(0.3, 16, 12);
     finger.translate(0, print + 0.3, -r);
-    add('wiper', finger);
-    add('wiper', box(0.35, armY - print - 0.3, 0.35, 0, (armY + print + 0.3) / 2, -r));
+    addInside('wiper', finger);
+    addInside('wiper', box(0.35, armY - print - 0.3, 0.35, 0, (armY + print + 0.3) / 2, -r));
   }
 
   // The rotor, and the shaft above it: round up to the flat, then cut flat on the side away from the wiper.
-  add('rotor', cylinder(i.rotorRadius.mm, rotorBottom, rotorTop));
+  addInside('rotor', cylinder(i.rotorRadius.mm, rotorBottom, rotorTop));
   add('shaft', cylinder(shaftR, rotorTop, flatStart));
   // The flat sits this far from the centre. In extrudeUp the shape's −y becomes +z, so cutting the shape at −y puts
   // the flat facing +z: opposite the wiper, as the drawing has it.

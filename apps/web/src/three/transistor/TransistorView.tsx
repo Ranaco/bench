@@ -1,20 +1,14 @@
 import { PN2222A } from '@bench/engine';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { TransistorState } from '../../sim';
 import { formatSI } from '../../format';
 import { PartStage, type StageHandle, type StageLabel } from '../stage/PartStage';
 import { CommonTools, Shell } from '../stage/Shell';
 import { boxAt, usePart } from '../stage/usePart';
 import { buildTransistor } from './buildTransistor';
-import { Q_INFO, Q_PIECES, type QPiece } from './pieces';
+import { CASE_PIECES, LAYER_LABELS, LAYER_PIECES, STATE, chipNow, type TransistorLive } from './now';
+import { Q_INFO, Q_PIECES } from './pieces';
 
-/** What the transistor selected on the board is doing, once your model is written. */
-export interface TransistorLive {
-  readonly baseAmps: number;
-  /** Undefined while its current() isn't written. */
-  readonly collectorAmps: number | undefined;
-  readonly state: TransistorState | undefined;
-}
+export type { TransistorLive } from './now';
 
 export interface TransistorViewProps {
   readonly label: string | undefined;
@@ -22,15 +16,6 @@ export interface TransistorViewProps {
   readonly live: TransistorLive | undefined;
   readonly chooser?: ReactNode;
 }
-
-const LAYER_PIECES: readonly QPiece[] = ['emitterLayer', 'baseLayer', 'collectorLayer'];
-const CASE_PIECES = Q_PIECES.filter((id) => !LAYER_PIECES.includes(id));
-
-const STATE: Readonly<Record<TransistorState, string>> = {
-  off: 'off',
-  amplifying: 'amplifying',
-  on: 'switched fully on',
-};
 
 /** A transistor in 3D: take it apart, look at its chip, and its chip's layers. */
 export function TransistorView({ label, note, live, chooser }: TransistorViewProps) {
@@ -69,21 +54,14 @@ export function TransistorView({ label, note, live, chooser }: TransistorViewPro
     if (!part.hidden.has(id)) labels.push({ key, anchor: model.anchors[key], text });
   }
   if (layers) {
-    for (const [id, text] of [
-      ['emitterLayer', 'emitter (N)'],
-      ['baseLayer', 'base (P), thin'],
-      ['collectorLayer', 'collector (N)'],
-    ] as const) {
+    for (const [id, text] of LAYER_LABELS) {
       if (!part.hidden.has(id)) labels.push({ key: id, anchor: model.anchors[id], text });
     }
   }
 
   const selected = part.selected;
   const collector = live?.collectorAmps;
-  const flowing =
-    live &&
-    collector !== undefined &&
-    `${formatSI(live.baseAmps, 'A', { digits: 3 })} into the base lets ${formatSI(collector, 'A', { digits: 3 })} through, collector to emitter`;
+  const now = chipNow(live, selected);
 
   return (
     <Shell
@@ -115,11 +93,7 @@ export function TransistorView({ label, note, live, chooser }: TransistorViewPro
       hidden={part.hidden}
       onToggleHidden={part.toggleHidden}
       cursor={part.hovered ? 'point' : ''}
-      cardExtra={
-        flowing && (selected === 'chip' || (selected !== undefined && LAYER_PIECES.includes(selected))) && (
-          <p className="viewer-live">{`Right now: ${flowing}${live.state ? `. It’s ${STATE[live.state]}.` : '.'}`}</p>
-        )
-      }
+      cardExtra={now && <p className="viewer-live">{now}</p>}
       readout={
         <>
           <span>{`legs E B C, ${String(PN2222A.forwardGain)}× gain, up to ${formatSI(PN2222A.maxCollectorAmps, 'A', { trim: true })}`}</span>

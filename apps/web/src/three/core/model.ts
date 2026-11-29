@@ -30,6 +30,31 @@ export interface Model3d<P extends string = string> {
   dispose(): void;
 }
 
+/**
+ * Whether a mesh is inside its part: covered by the pieces round it, which is where x-ray finds it. It's drawn and
+ * pointed at like any other mesh, but it's no part of the part's outline.
+ */
+export const isInside = (object: THREE.Object3D): boolean => object.userData.inside === true;
+
+/**
+ * The box round a part's outside, as it stands: each mesh's own box, moved to where the mesh is, which is how
+ * three.js boxes an object. What's inside the part is left out. It can't reach past the outside; and a box round
+ * something that turns (a gear, a rotor) swells and shrinks as it turns, which would move whatever is measured from
+ * the part's box: how it sits on the table, where its wires leave it.
+ */
+export function outsideBox(object: THREE.Object3D): THREE.Box3 {
+  object.updateWorldMatrix(true, true);
+  const box = new THREE.Box3();
+  const one = new THREE.Box3();
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh) || isInside(child)) return;
+    const geometry = child.geometry as THREE.BufferGeometry;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (geometry.boundingBox) box.union(one.copy(geometry.boundingBox).applyMatrix4(child.matrixWorld));
+  });
+  return box;
+}
+
 /** The glow on the piece you've picked (stronger) or are pointing at. */
 const HIGHLIGHT = '#3f7cff';
 
@@ -66,6 +91,13 @@ export function kit<P extends string>(pieces: readonly P[], finishes: Readonly<R
     groups[id].add(mesh);
     pickables.push(mesh);
     disposables.push(geometry);
+    return mesh;
+  };
+
+  /** A mesh for a piece that's inside the part, covered by its outside: see `isInside`. */
+  const addInside = (id: P, geometry: THREE.BufferGeometry, material: THREE.Material | THREE.Material[] = materials[id]) => {
+    const mesh = add(id, geometry, material);
+    mesh.userData.inside = true;
     return mesh;
   };
 
@@ -108,11 +140,16 @@ export function kit<P extends string>(pieces: readonly P[], finishes: Readonly<R
     };
   };
 
-  return { root, groups, materials, owner, pickables, add, anchor, own, model };
+  return { root, groups, materials, owner, pickables, add, addInside, anchor, own, model };
 }
 
-/** The whole model's box in world units, as it stands. */
+/**
+ * The whole model's box in world units, as it stands, with whatever is inside it or lifted out of it: for framing a
+ * part that's being looked at on its own. For where a part stands, use `outsideBox`.
+ */
 export function boxOf(model: Model3d): THREE.Box3 {
   model.root.updateWorldMatrix(true, true);
-  return new THREE.Box3().setFromObject(model.root);
+  // From every corner of every mesh, not from each mesh's own box moved to where it is: a gear that has turned is
+  // no bigger than it was, and its own box turned with it would say it was.
+  return new THREE.Box3().setFromObject(model.root, true);
 }

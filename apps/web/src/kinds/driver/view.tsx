@@ -32,6 +32,7 @@ export const driverView: KindView = {
     if (d.uncertain) return 'An input is between LOW and HIGH: the chip keeps what it read there last';
     return 'Awake';
   },
+  callout: ['Channel A', 'Channel B', 'Motor supply', 'Drawn from VMOT'],
   rows: (_part, reading) => {
     const d = reading.driver;
     return [
@@ -39,18 +40,18 @@ export const driverView: KindView = {
         ? ([
             ['Channel A', `${doing(d.channels[0])} · ${amps(d.channels[0].amps)}`],
             ['Channel B', `${doing(d.channels[1])} · ${amps(d.channels[1].amps)}`],
-            ['Motor supply (VM)', volts(d.motorVolts)],
+            ['Motor supply (VMOT)', volts(d.motorVolts)],
             ['Logic supply (VCC)', volts(d.logicVolts)],
           ] as const)
         : []),
-      ['Drawn from VM', amps(reading.amps)],
-      ['Rated for', `${formatSI(TB6612FNG.ratedAmps, 'A', { trim: true })} a motor · VM up to ${limit(TB6612FNG.maxMotorVolts)}`],
+      ['Drawn from VMOT', amps(reading.amps)],
+      ['Rated for', `${formatSI(TB6612FNG.ratedAmps, 'A', { trim: true })} a motor · VMOT up to ${limit(TB6612FNG.maxMotorVolts)}`],
     ];
   },
   overWarning: (_part, reading) => {
     const d = reading.driver;
     if (!d) return undefined;
-    if (d.motorVolts > TB6612FNG.maxMotorVolts) return `More on VM than the datasheet allows (${limit(TB6612FNG.maxMotorVolts)}).`;
+    if (d.motorVolts > TB6612FNG.maxMotorVolts) return `More on VMOT than the datasheet allows (${limit(TB6612FNG.maxMotorVolts)}).`;
     if (d.logicVolts > TB6612FNG.maxLogicVolts) return `More on VCC than the datasheet allows (${limit(TB6612FNG.maxLogicVolts)}).`;
     return `More current through a channel than it’s rated for (${formatSI(TB6612FNG.ratedAmps, 'A', { trim: true })} average).`;
   },

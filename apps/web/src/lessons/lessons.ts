@@ -1,7 +1,8 @@
-import { ENERGIZER_522, ESP32_GPIO, FAULHABER_1516_009SR, PN2222A, RED_LED, TB6612FNG, VISHAY_1N4007 } from '@bench/engine';
+import { AMS1117_33, ENERGIZER_522, ESP32_CHIP, ESP32_GPIO, FAULHABER_1516_009SR, PN2222A, RED_LED, TB6612FNG, VISHAY_1N4007 } from '@bench/engine';
 import { netsOf, type Board, type PartKind, type PinRef, type PlacedPart } from '../builder/board';
 import { CATALOG } from '../builder/catalog';
 import { supplyFor } from '../kinds/battery/model';
+import { motorModelFor } from '../kinds/motor/model';
 import type { MeterState } from '../builder/meter';
 import type { BoardSnapshot, ChipPin, PartReading } from '../sim';
 import { formatSI } from '../format';
@@ -570,7 +571,7 @@ export const MICROCONTROLLER: Lesson = {
           chip !== undefined &&
           snapshot.parts[chip.id]?.written === true &&
           red.pin.pin === 'v3' &&
-          (black.pin.pin === 'gnd' || black.pin.pin === 'gnd2')
+          ['gnd', 'gnd2', 'gnd3'].includes(black.pin.pin)
         );
       },
     },
@@ -624,7 +625,9 @@ export const MICROCONTROLLER: Lesson = {
 function motors({ board, snapshot }: LessonState) {
   return ofKind(board, 'motor').flatMap((part) => {
     const reading = snapshot.parts[part.id];
-    return reading?.written && reading.motor ? [{ part, amps: reading.amps ?? 0, volts: reading.volts, ...reading.motor }] : [];
+    return reading?.written && reading.motor
+      ? [{ part, spec: motorModelFor(part.props).spec, amps: reading.amps ?? 0, volts: reading.volts, ...reading.motor }]
+      : [];
   });
 }
 
@@ -632,9 +635,10 @@ function motors({ board, snapshot }: LessonState) {
  * Its current is what's left of the volts across it after its back-EMF, through its winding (to 5 %): it pushes back.
  * One that doesn't draws all its volts allow, however fast it turns.
  */
-const pushesBack = (m: { readonly volts: number; readonly backEmf: number; readonly amps: number }) =>
-  Math.abs(m.volts - m.backEmf - m.amps * MOTOR.ohms) <= 0.05 * Math.abs(m.volts);
+const pushesBack = (m: { readonly volts: number; readonly backEmf: number; readonly amps: number; readonly spec: { readonly ohms: number } }) =>
+  Math.abs(m.volts - m.backEmf - m.amps * m.spec.ohms) <= 0.05 * Math.abs(m.volts);
 
+/** Lessons 7 and 8's motor. */
 const MOTOR = FAULHABER_1516_009SR;
 
 /** Held still on the 9 V battery: only the winding and the battery's own resistance hold the current back. */
@@ -764,7 +768,7 @@ export const DIRECTION: Lesson = {
     {
       id: 'wire',
       title: 'Wire up the driver',
-      detail: `Put a Motor driver on the board. Its left side talks to the ESP32: VCC to 3V3, GND to GND, and STBY to 3V3 for now (HIGH: awake). Its right side runs the motor: VM to the 9 V battery’s +, the motor across AO1 and AO2, and its other GND to the battery’s −. Select it: its logic is yours to write, and the Your turn card has the jobs. Job 1 is enough to begin.`,
+      detail: `Put a Motor driver on the board. It’s laid out as Pololu’s board for the chip is: the ESP32’s signals on its left side, power and the motor on its right. STBY (left) to 3V3 for now (HIGH: awake), and a GND to the ESP32’s GND. On the right: VCC to 3V3 too, VMOT to the 9 V battery’s +, the motor across AO1 and AO2, and another GND to the battery’s −. Select it: its logic is yours to write, and the Your turn card has the jobs. Job 1 is enough to begin.`,
       passes: (state) =>
         driven(state).some(({ driver }) => driver.powered && driver.awake && driver.motorVolts >= TB6612FNG.minMotorVolts),
     },
@@ -822,12 +826,118 @@ export const DIRECTION: Lesson = {
     'An H-bridge puts the battery across a motor either way round, and stops it two ways: let go, and it coasts on its friction; join its ends, and it brakes on its own back-EMF. Braking through every off-time is why PWM through a driver finally gives half speed at half on. Next, power: running the ESP32 from the battery through its regulator, and what happens when the battery can’t keep up. Build mode has the driver too.',
 };
 
-export const LESSONS: readonly Lesson[] = [LIGHT_AN_LED, SWITCHES_AND_BUTTONS, A_KNOB, CAPACITORS, TRANSISTORS, MICROCONTROLLER, MOTORS, DIRECTION];
+/** The voltmeter's leads, as the nets they touch: red's, then black's; undefined unless both are on and it reads volts. */
+function leadNets({ board, meter }: LessonState): readonly [string, string] | undefined {
+  if (meter.mode !== 'volts') return undefined;
+  const net = netsOf(board);
+  const at = (target: MeterState['leads']['red']) => {
+    if (target?.kind === 'pin') return net(target.pin);
+    const wire = target && board.wires.find((w) => w.id === target.wire);
+    return wire ? net(wire.a) : undefined;
+  };
+  const red = at(meter.leads.red);
+  const black = at(meter.leads.black);
+  return red === undefined || black === undefined ? undefined : [red, black];
+}
+
+/**
+ * Each ESP32 off USB with a battery across its 5V and GND pins, and what it's doing: its power reading, its 3V3, and
+ * the battery feeding it.
+ */
+function onBattery(state: LessonState) {
+  const { board, snapshot } = state;
+  const net = netsOf(board);
+  return ofKind(board, 'esp32').flatMap((part) => {
+    const reading = snapshot.parts[part.id];
+    const power = reading?.written ? reading.chip?.power : undefined;
+    if (!reading || !power || power.usb) return [];
+    const v5 = net({ part: part.id, pin: 'v5' });
+    const grounds = ['gnd', 'gnd2', 'gnd3'].map((pin) => net({ part: part.id, pin }));
+    const battery = ofKind(board, 'battery').find(
+      (b) => net({ part: b.id, pin: 'plus' }) === v5 && grounds.includes(net({ part: b.id, pin: 'minus' })),
+    );
+    return battery ? [{ part, power, volts3: reading.volts, battery, v5, grounds }] : [];
+  });
+}
+
+/** Holding its 3.3 V: within what its load costs it. */
+const HOLDS = AMS1117_33.volts - 0.05;
+
+/** How long without a brownout counts as fixed: several of its restarts' worth. */
+const CALM_SECONDS = 2;
+
+export const POWER: Lesson = {
+  id: 'power',
+  number: 9,
+  title: 'Power',
+  goal: 'Run the ESP32 from a battery through its regulator, which you write, and find out what a motor starting does to it.',
+  parts: ['battery', 'resistor', 'led', 'motor', 'driver', 'esp32', 'ground'],
+  steps: [
+    {
+      id: 'battery',
+      title: 'Off USB',
+      detail: `Put an ESP32 on the board, select it, and set its USB cable to Unplugged: now nothing powers it. Put a battery beside it, set to 6 V (4 × AA, what a robot kit’s battery holder takes), and wire its + to the board’s 5V pin and its − to GND. The 5 V goes into the board’s regulator, which makes the chip’s 3.3 V. That regulator is yours to write: the Your turn card has the jobs, and job 1 is enough to begin.`,
+      passes: (state) => onBattery(state).some(({ power }) => power.state === 'running'),
+    },
+    {
+      id: 'measure',
+      title: 'What comes out?',
+      detail: `Guess first: 6 V goes in at the 5V pin. What will the 3V3 pin read? Then measure it: the voltmeter’s red lead on 3V3, the black one on GND. A regulator can only take voltage away, never add any: it holds ${String(AMS1117_33.volts)} V by dropping the rest across itself, as heat.`,
+      passes: (state) => {
+        const leads = leadNets(state);
+        const net = netsOf(state.board);
+        return (
+          leads !== undefined &&
+          onBattery(state).some(
+            ({ part, power, volts3, grounds }) =>
+              power.state === 'running' && volts3 >= HOLDS && leads[0] === net({ part: part.id, pin: 'v3' }) && grounds.includes(leads[1]),
+          )
+        );
+      },
+    },
+    {
+      id: 'worn',
+      title: 'A worn pack',
+      detail: `Batteries wear. Set the pack to 4.8 V (4 × AA, worn): each cell is down to about 1.2 V, and the resistance inside it is more than twice a fresh one’s. The board still runs, and 3V3 still reads 3.3 V: the regulator needs ${String(AMS1117_33.volts)} + ${String(AMS1117_33.dropout)} = 4.4 V coming in, and the pack still gives it about 4.65 V. Before the next step, write jobs 2 and 3 of your regulator: what it does with less room than that.`,
+      passes: (state) =>
+        onBattery(state).some(({ power, volts3, battery }) => power.state === 'running' && volts3 >= HOLDS && supplyFor(battery.props.supply).id === '4aa-worn'),
+    },
+    {
+      id: 'brownout',
+      title: 'A motor on the same pack',
+      detail: `Now a motor, wired as in Lesson 8: a Motor driver with VCC on 3V3, GND on GND, and STBY, AIN1, AIN2 and PWMA on four GPIOs; a motor across AO1 and AO2, set to the TT gear motor; and the driver’s VMOT on the same pack’s +. In your program’s setup(), start it (STBY, AIN1 and PWMA HIGH, AIN2 LOW) and print that it has: Serial.println("start"). Guess first: what happens when the motor starts? Then watch the Serial Monitor, and the board’s Graph. (This needs your regulator’s jobs 2 and 3: with job 1 alone, it would hand on whatever came in, which no real regulator can.)`,
+      passes: (state) => {
+        const net = netsOf(state.board);
+        return onBattery(state).some(
+          ({ power, v5 }) =>
+            power.brownouts > 0 && driven(state).some(({ driver }) => net({ part: driver.part.id, pin: 'vm' }) === v5),
+        );
+      },
+    },
+    {
+      id: 'own-pack',
+      title: 'Its own pack',
+      detail: `That was a brownout. Starting, the motor draws over half an amp, and the worn pack’s resistance turns that into a dip: its 4.65 V falls to about 3.2 V, the regulator can only give 1.1 V less than that, and below ${String(ESP32_CHIP.brownoutVolts)} V the chip resets. Its pins let go, the driver stops the motor, the pack recovers, the chip starts again, and starts the motor. Fix it the way robots do: give the motor its own pack. A second battery, its + to the driver’s VMOT, its − to the board’s GND. The dip stays on the motor’s side.`,
+      passes: (state) =>
+        onBattery(state).some(
+          ({ power }) =>
+            power.state === 'running' &&
+            (power.sinceBrownout === undefined || power.sinceBrownout >= CALM_SECONDS) &&
+            driven(state).some(
+              ({ motor }) => !motor.held && Math.abs(motor.averageRpm ?? 0) >= 0.5 * motor.spec.noLoadRpm,
+            ),
+        ),
+    },
+  ],
+  outro:
+    'A regulator holds its voltage by throwing the rest away, and it needs room to do it. A battery sags by its internal resistance times what’s drawn from it, and a worn cell’s resistance is twice a fresh one’s or more: a motor starting pulls it below what the regulator needs, and the chip resets. So robots keep logic power and motor power apart, or use cells with less resistance inside. Next, the car. Build mode has the regulator too, on every ESP32.',
+};
+
+export const LESSONS: readonly Lesson[] = [LIGHT_AN_LED, SWITCHES_AND_BUTTONS, A_KNOB, CAPACITORS, TRANSISTORS, MICROCONTROLLER, MOTORS, DIRECTION, POWER];
 
 export const lessonById = (id: string) => LESSONS.find((lesson) => lesson.id === id);
 
 /** What's coming, from the roadmap: shown locked, so the path ahead is visible. */
 export const COMING: readonly { readonly number: number; readonly title: string; readonly blurb: string }[] = [
-  { number: 9, title: 'Power', blurb: 'The ESP32 from a battery, through its regulator, and what happens when the battery can’t keep up.' },
   { number: 10, title: 'The car', blurb: 'A 2D robot body, steered by your phone.' },
 ];

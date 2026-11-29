@@ -1,6 +1,12 @@
 import { attach, HIGH, LOW, ProgramMistake, type Host, type PinLevel, type PinMode, type Waiting } from './arduino';
 import type { Level } from '../lesson-6-microcontroller/gpio';
 
+/**
+ * GPIO6 to 11: wired to the module's flash memory on an ESP32-WROOM-32, the ESP32 reading its program through them.
+ * Espressif's ESP32-DevKitC V4 user guide: "not recommended for other uses".
+ */
+const FLASH_PINS = { from: 6, to: 11 };
+
 /** A program: setup() once, then loop() over and over. Either may be async, to `await delay()`. */
 export interface Program {
   setup?(): void | Promise<void>;
@@ -31,22 +37,28 @@ export interface Writes {
   readonly floating: number[];
   /** Pins it read with analogRead(). */
   readonly analog: number[];
+  /** Servo pulses it set, in order: a pin, and each pulse's width in µs (null: it stopped sending them). */
+  readonly servos: (readonly [pin: number, microseconds: number | null])[];
 }
 
 /** A Host that reads from a snapshot and writes down what the program does. */
 class SnapshotHost implements Host {
-  readonly writes: { modes: [number, PinMode][]; levels: [number, boolean][]; printed: string; floating: number[]; analog: number[] } = {
-    modes: [],
-    levels: [],
-    printed: '',
-    floating: [],
-    analog: [],
-  };
+  readonly writes: {
+    modes: [number, PinMode][];
+    levels: [number, boolean][];
+    printed: string;
+    floating: number[];
+    analog: number[];
+    servos: [number, number | null][];
+  } = { modes: [], levels: [], printed: '', floating: [], analog: [], servos: [] };
 
   constructor(private readonly snapshot: Snapshot) {}
 
   private pin(pin: number) {
     const found = this.snapshot.pins[pin];
+    if (Number.isInteger(pin) && pin >= FLASH_PINS.from && pin <= FLASH_PINS.to) {
+      throw new ProgramMistake(`GPIO${String(pin)} is wired to the flash memory that holds your program, so it can’t be used for anything else.`);
+    }
     if (!Number.isInteger(pin) || !found) throw new ProgramMistake(`GPIO${String(pin)} isn’t one of this board’s pins.`);
     return found;
   }
@@ -84,6 +96,13 @@ class SnapshotHost implements Host {
     if (value === undefined) throw new ProgramMistake(`GPIO${String(pin)} can’t be read with analogRead() on this board.`);
     this.writes.analog.push(pin);
     return value;
+  }
+
+  servo(pin: number, microseconds: number | undefined): void {
+    if (this.pin(pin).inputOnly) {
+      throw new ProgramMistake(`GPIO${String(pin)} can only read: it has no output driver to send a servo its pulses.`);
+    }
+    this.writes.servos.push([pin, microseconds ?? null]);
   }
 
   print(text: string): void {

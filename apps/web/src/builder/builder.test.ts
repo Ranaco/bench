@@ -1,6 +1,5 @@
 import { Battery, Circuit, GROUND, JUMPER, Led, RED_LED, Resistor, THERMAL_VOLTAGE, Wire, type Node } from '@bench/engine';
 import { describe, expect, it } from 'vitest';
-import { SUPPLIES } from '../kit';
 import {
   addPart,
   connect,
@@ -18,15 +17,23 @@ import {
   removePart,
   removeWire,
   rotatePart,
+  turnPartTo,
+  raiseParts,
+  setWirePath,
+  MAX_RAISED,
   setProp,
+  namePart,
+  partTitle,
+  PART_NAME_LENGTH,
 } from './board';
 import { CATALOG, GRID, pinAt } from './catalog';
 import { boxBetween, inBox, partBox, routeBetween, simplify, tapPoint, wireRoute } from './route';
 import { parseBoard } from './save';
 import { ledLoop, partOf, place, run } from './fixtures';
 import { BoardSim } from '../sim';
+import { supplyFor } from '../kinds/battery/model';
 
-const NINE_VOLT = SUPPLIES[2];
+const NINE_VOLT = supplyFor('9v');
 
 describe('the board', () => {
   it('labels parts by kind, reusing the lowest free number', () => {
@@ -65,6 +72,86 @@ describe('the board', () => {
     expect(pinAt(board.parts[0], 'b')).toEqual({ x: 100, y: 160 });
     for (let i = 0; i < 3; i++) board = rotatePart(board, id);
     expect(board.parts[0].rotation).toBe(0);
+  });
+
+  it('turns one part straight to the way it’s asked to face, leaving the board alone if it already does', () => {
+    const board = place(EMPTY_BOARD, 'resistor', 100, 100).board;
+    const id = board.parts[0].id;
+    const turned = turnPartTo(board, id, 270);
+    expect(turned.parts[0].rotation).toBe(270);
+    expect(pinAt(turned.parts[0], 'b')).toEqual({ x: 100, y: 40 });
+    expect(turnPartTo(board, id, 0).parts[0]).toBe(board.parts[0]);
+  });
+
+  it('raises a part off the table in whole millimetres, never below it nor past the most allowed, and saves no height on the table', () => {
+    const board = place(EMPTY_BOARD, 'resistor', 100, 100).board;
+    const id = board.parts[0].id;
+    const up = raiseParts(board, [id], 12.4);
+    expect(up.parts[0].raised).toBe(12);
+    expect(raiseParts(up, [id], 1000).parts[0].raised).toBe(MAX_RAISED);
+    const down = raiseParts(up, [id], -50);
+    expect(down.parts[0].raised).toBeUndefined();
+    expect(JSON.stringify(down)).toBe(JSON.stringify(board));
+    expect(raiseParts(board, [id], -5)).toBe(board);
+    expect(parseBoard(JSON.stringify(up))?.parts[0].raised).toBe(12);
+    const tooHigh = { ...board, parts: [{ ...board.parts[0], raised: 9999 }] };
+    expect(parseBoard(JSON.stringify(tooHigh))?.parts[0].raised).toBe(MAX_RAISED);
+    const onTable = parseBoard(JSON.stringify({ ...board, parts: [{ ...board.parts[0], raised: -3 }] }));
+    expect(onTable && 'raised' in onTable.parts[0]).toBe(false);
+  });
+
+  it('keeps a wire’s bends: saved and loaded, moved with a whole group, offset when pasted, and tidied away', () => {
+    let board = place(EMPTY_BOARD, 'resistor', 100, 100).board;
+    const r1 = board.parts[0].id;
+    board = place(board, 'resistor', 300, 200).board;
+    const r2 = board.parts[1].id;
+    board = addWire(board, { part: r1, pin: 'b' }, { part: r2, pin: 'a' });
+    const wire = board.wires[0].id;
+    const routeOf = (b: typeof board) => wireRoute(new Map(b.parts.map((p) => [p.id, p])), b.wires[0]);
+    const bent = setWirePath(board, wire, [{ x: 200, y: 60 }], '2d');
+    expect(routeOf(bent)).toEqual([{ x: 160, y: 100 }, { x: 200, y: 60 }, { x: 240, y: 200 }]);
+    expect(parseBoard(JSON.stringify(bent))?.wires[0].bends).toEqual([{ x: 200, y: 60 }]);
+    expect(moveParts(bent, [r1, r2], 20, 40).wires[0].bends).toEqual([{ x: 220, y: 100 }]);
+    // One end moved alone: the bends stay where they are.
+    expect(moveParts(bent, [r1], 20, 40).wires[0].bends).toEqual([{ x: 200, y: 60 }]);
+    const pasted = pasteClip(bent, copyParts(bent, [r1, r2]), 40, 0).board;
+    expect(pasted.wires[1].bends).toEqual([{ x: 240, y: 60 }]);
+    const tidied = setWirePath(bent, wire, undefined, '2d');
+    expect(JSON.stringify(tidied)).toBe(JSON.stringify(board));
+  });
+
+  it('keeps a wire’s bends in 3D apart from its bends on the 2D board: each drawing has its own', () => {
+    let board = place(EMPTY_BOARD, 'resistor', 100, 100).board;
+    const r1 = board.parts[0].id;
+    board = place(board, 'resistor', 300, 200).board;
+    const r2 = board.parts[1].id;
+    board = addWire(board, { part: r1, pin: 'b' }, { part: r2, pin: 'a' });
+    const wire = board.wires[0].id;
+    const parts = new Map(board.parts.map((p) => [p.id, p]));
+    const clean = wireRoute(parts, board.wires[0]);
+    // Bent in 3D: the 2D board draws it exactly as before.
+    const bent3d = setWirePath(board, wire, [{ x: 203.7, y: 61.2 }], '3d');
+    expect(wireRoute(parts, bent3d.wires[0])).toEqual(clean);
+    expect(bent3d.wires[0].bends).toBeUndefined();
+    const loaded = parseBoard(JSON.stringify(bent3d));
+    expect(loaded?.wires[0].bends3d).toEqual([{ x: 203.7, y: 61.2 }]);
+    // Both, and each moves with a whole group and comes off on its own.
+    const both = setWirePath(bent3d, wire, [{ x: 200, y: 60 }], '2d');
+    const moved = moveParts(both, [r1, r2], 20, 0).wires[0];
+    expect([moved.bends, moved.bends3d]).toEqual([[{ x: 220, y: 60 }], [{ x: 223.7, y: 61.2 }]]);
+    expect(setWirePath(both, wire, undefined, '2d').wires[0].bends3d).toEqual([{ x: 203.7, y: 61.2 }]);
+  });
+
+  it('reads the bends an earlier build saved as `path` as 3D bends: that was the only place they could be made', () => {
+    let board = place(EMPTY_BOARD, 'resistor', 100, 100).board;
+    const r1 = board.parts[0].id;
+    board = place(board, 'resistor', 300, 200).board;
+    board = addWire(board, { part: r1, pin: 'b' }, { part: board.parts[1].id, pin: 'a' });
+    const old = { ...board, wires: [{ ...board.wires[0], path: [{ x: 203.7, y: 61.2 }] }] };
+    const loaded = parseBoard(JSON.stringify(old));
+    expect(loaded?.wires[0].bends3d).toEqual([{ x: 203.7, y: 61.2 }]);
+    expect(loaded?.wires[0].bends).toBeUndefined();
+    expect(JSON.stringify(loaded)).not.toContain('"path"');
   });
 
   it('saves and loads as JSON, and refuses anything else', () => {
@@ -525,5 +612,56 @@ describe('Pasting parts', () => {
     const pasted = pasteClip(led.board, copyParts(led.board, [chip.id, led.id]), 40, 40);
     expect([...pasted.renamed.keys()].sort()).toEqual([chip.id, led.id].sort());
     expect(new Set(pasted.renamed.values())).toEqual(new Set(pasted.parts));
+  });
+});
+
+describe('Your own names for parts', () => {
+  it('keeps a name trimmed and cut to length, and a blank one takes it away', () => {
+    const { board, id } = place(EMPTY_BOARD, 'knob');
+    const named = namePart(board, id, '  Steering knob ');
+    expect(named.parts[0].name).toBe('Steering knob');
+    expect(partTitle(named.parts[0])).toBe('Steering knob · RV1');
+    expect(namePart(board, id, 'x'.repeat(PART_NAME_LENGTH + 10)).parts[0]?.name).toHaveLength(PART_NAME_LENGTH);
+    const cleared = namePart(named, id, '   ');
+    expect(cleared.parts[0].name).toBeUndefined();
+    expect(partTitle(cleared.parts[0])).toBe('RV1');
+    expect(JSON.stringify(cleared)).not.toContain('name');
+  });
+
+  it('changes nothing when the name is the same, so there’s nothing to undo', () => {
+    const { board, id } = place(EMPTY_BOARD, 'knob');
+    const named = namePart(board, id, 'Steering');
+    expect(namePart(named, id, ' Steering ')).toBe(named);
+    expect(namePart(board, 'nope', 'Steering')).toBe(board);
+  });
+
+  it('is saved and read back with the board; a board from before names loads as it was', () => {
+    const { board, id } = place(EMPTY_BOARD, 'motor');
+    const named = namePart(board, id, 'Rear motor');
+    expect(parseBoard(JSON.stringify(named))?.parts[0]?.name).toBe('Rear motor');
+    const raw = JSON.parse(JSON.stringify(board)) as { parts: Record<string, unknown>[] };
+    expect(parseBoard(JSON.stringify(raw))?.parts[0]?.name).toBeUndefined();
+    raw.parts[0] = { ...raw.parts[0], name: 42 };
+    expect(parseBoard(JSON.stringify(raw))?.parts[0]?.name).toBeUndefined();
+    raw.parts[0] = { ...raw.parts[0], name: `  ${'y'.repeat(50)}` };
+    expect(parseBoard(JSON.stringify(raw))?.parts[0]?.name).toBe('y'.repeat(PART_NAME_LENGTH));
+  });
+
+  it('goes with a copy, which gets a label of its own', () => {
+    const { board, id } = place(EMPTY_BOARD, 'knob');
+    const named = namePart(board, id, 'Steering');
+    const pasted = pasteClip(named, copyParts(named, [id]), 40, 0);
+    expect(pasted.board.parts.map((p) => partTitle(p))).toEqual(['Steering · RV1', 'Steering · RV2']);
+  });
+
+  it('changes nothing electrical: a burnt-out LED renamed is still the same, burnt-out LED', () => {
+    const { board, led } = ledLoop(68);
+    const sim = new BoardSim();
+    sim.sync(board);
+    run(sim, 6);
+    expect(partOf(sim, led).burnt).toBe(true);
+    sim.sync(namePart(board, led, 'Warning light'));
+    run(sim, 1 / 60);
+    expect(partOf(sim, led).burnt).toBe(true);
   });
 });

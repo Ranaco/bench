@@ -13,6 +13,7 @@ import { knob } from './knob/model';
 import { led } from './led/model';
 import { motor } from './motor/model';
 import { resistor } from './resistor/model';
+import { servo } from './servo/model';
 import { slideSwitch } from './switch/model';
 import { transistor } from './transistor/model';
 
@@ -29,6 +30,7 @@ export const KINDS: Readonly<Record<PartKind, KindModel>> = {
   motor,
   driver,
   esp32,
+  servo,
   ground,
   junction,
 };

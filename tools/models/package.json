@@ -1,0 +1,14 @@
+{
+  "name": "bench-models",
+  "private": true,
+  "type": "module",
+  "description": "Turns reused STEP models (KiCad, Adafruit) into the .glb outsides Bench ships. Run by hand; never part of the site's build.",
+  "scripts": {
+    "inspect": "node inspect.js",
+    "convert": "node convert.js"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "4.5.1",
+    "occt-import-js": "0.0.23"
+  }
+}

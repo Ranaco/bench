@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { homeStatus, setHome, type HomeStatus } from '../files/store';
 import { setVimKeys, vimKeys } from '../code/prefs';
 import { HREF } from '../routes';
+import { BackupCard } from './BackupCard';
+import { CreditsCard } from './CreditsCard';
 
 /** A folder beside Bench's own repo, for someone choosing for the first time. */
 const suggestion = (repo: string) => `${repo.replace(/\/[^/]*$/, '')}/bench-home`;
@@ -116,6 +118,8 @@ export function Settings() {
           )}
         </section>
 
+        <BackupCard />
+
         <section className="settings-card" aria-labelledby="editor-title">
           <h2 id="editor-title">The code editor</h2>
           <label className="settings-toggle">
@@ -133,6 +137,8 @@ export function Settings() {
             </span>
           </label>
         </section>
+
+        <CreditsCard />
       </div>
     </main>
   );

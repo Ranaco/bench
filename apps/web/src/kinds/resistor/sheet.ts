@@ -6,6 +6,7 @@ const RESISTOR_SHEET: SpecSheet = {
   model: '¼ W carbon film',
   description: 'The resistor in every starter kit',
   document: 'Typical ratings for the type, not one datasheet',
+  in3d: 'In 3D its body and leads are KiCad’s model of an axial resistor this size (R_Axial_DIN0207; CC-BY-SA 4.0, Credits in Settings), which fits the sizes Yageo prints for its CFR-25: 6.3 mm long, 2.4 mm across. The colour bands are Bench’s own, painted for its value.',
   sections: [
     {
       title: 'Rating',
