@@ -86,7 +86,7 @@ export function panelSize(title: string, text: Pick<CalloutText, 'rows' | 'flag'
   };
 }
 
-interface Box {
+export interface Box {
   readonly x: number;
   readonly y: number;
   readonly width: number;
@@ -105,6 +105,13 @@ export function keepOff(view: Size, heat: boolean): readonly Box[] {
     ...(heat ? [{ x: view.width - 256, y: view.height - 344, width: 256, height: 344 }] : []),
   ];
 }
+
+/**
+ * The narrowest view a callout is shown in, px. The panel is 200 to 250 wide: on a board narrower than this (a phone
+ * held upright) there's nowhere beside a part for it that isn't on the part or on the board's buttons. The Inspector
+ * says the same numbers, and on a phone it's the next thing down the page.
+ */
+export const NARROWEST_FOR_CALLOUT = 480;
 
 /** How far past the view's edge a part can be and still have its callout, px: its model is bigger than a point. */
 export const OFF_VIEW = 24;
@@ -134,15 +141,24 @@ const EDGE = 10;
  * Where the panel goes for a part at `anchor` (pixels from the view's corner): up and to the right of it, or to the
  * left if there's no room on the right or the right is taken (`avoid`: the view's own controls). It's kept inside
  * the view, whatever that does to the leader: a part out of the view has no callout at all (`inView`).
+ *
+ * `under` is what it goes below sooner than be on (the row that says what's in focus, which is in the middle of the
+ * top of the view, over where a part in focus has its panel on a short board): the panel comes down to just under
+ * it, nearer the part.
  */
-export function placeCallout(anchor: Point, panel: Size, view: Size, avoid: readonly Box[] = []): CalloutPlace {
+export function placeCallout(anchor: Point, panel: Size, view: Size, avoid: readonly Box[] = [], under: readonly Box[] = []): CalloutPlace {
   const at = (side: 'left' | 'right') => {
     const way = side === 'right' ? 1 : -1;
     // The corner the leader comes into, before the panel is kept inside the view.
     const wanted = { x: anchor.x + way * STAND_OFF.across, y: anchor.y - STAND_OFF.up };
     const left = side === 'right' ? wanted.x : wanted.x - panel.width;
     const keptLeft = Math.min(Math.max(left, EDGE), Math.max(EDGE, view.width - panel.width - EDGE));
-    const bottom = Math.min(Math.max(wanted.y, panel.height + EDGE), Math.max(panel.height + EDGE, view.height - EDGE));
+    const lowest = Math.max(panel.height + EDGE, view.height - EDGE);
+    let bottom = Math.min(Math.max(wanted.y, panel.height + EDGE), lowest);
+    for (const other of under) {
+      const onIt = keptLeft < other.x + other.width && other.x < keptLeft + panel.width && bottom - panel.height < other.y + other.height && other.y < bottom;
+      if (onIt) bottom = Math.min(other.y + other.height + EDGE + panel.height, lowest);
+    }
     const corner = { x: side === 'right' ? keptLeft : keptLeft + panel.width, y: bottom };
     const box = { x: keptLeft, y: bottom - panel.height, width: panel.width, height: panel.height };
     const moved = Math.abs(keptLeft - left) + Math.abs(bottom - wanted.y);

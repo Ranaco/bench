@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import type { PlacedPart } from '../builder/board';
 import { CATALOG } from '../builder/catalog';
 import type { TableCamera } from '../builder/tilt';
 import { UNITS_PER_MM } from '../three/board/scale';
+import { barPlace } from './focusBarPlace';
 import { middleOf } from './focusDive';
 
 /**
@@ -109,12 +110,79 @@ interface FocusBarProps {
   readonly onLeave: () => void;
   /** Told the place in the row where the part's kind puts buttons of its own (unroll a capacitor's foil). */
   readonly toolsRef: (place: HTMLElement | null) => void;
+  /** Told where the row is each time it's placed, px from the board's corner, and that it's gone: the part's callout keeps under it. */
+  readonly onPlaced: Placed;
+}
+
+/**
+ * What else is at the top of the board, that the row keeps off: the zoom buttons at the right, and at the left the
+ * view switch, a row of it at a time (they're different widths, and the row may fit beside the shorter of them).
+ */
+const AT_THE_TOP = '.zoom, .view-switch > *';
+/** What changes size when any of that does. */
+const HOLDING_THEM = '.zoom, .view-switch';
+
+type Placed = (box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | undefined) => void;
+
+/**
+ * A row (the ref it gives back is for it) put in the middle of the top of the board where there's room for it there, and under or beside what's in
+ * its way where there isn't (see `barPlace`): measured, since how wide the row is depends on the part and on what's
+ * said in it, and how wide the board is depends on how the windows are laid out. Measured again whenever any of that
+ * changes size.
+ */
+function usePlacedAtTop(onPlaced: Placed | undefined): RefObject<HTMLDivElement | null> {
+  const row = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const bar = row.current;
+    const board = bar?.offsetParent;
+    if (!bar || !(board instanceof HTMLElement)) return;
+    let placed = '';
+    const place = () => {
+      const around = board.getBoundingClientRect();
+      const taken = [...board.querySelectorAll(AT_THE_TOP)]
+        .map((one) => one.getBoundingClientRect())
+        .filter((box) => box.width > 0 && box.height > 0)
+        .map((box) => ({ from: box.left - around.left, to: box.right - around.left, top: box.top - around.top, bottom: box.bottom - around.top }));
+      // Its size as it's laid out: moving it to one side (below) doesn't change that.
+      const size = { width: bar.offsetWidth, height: bar.offsetHeight };
+      const at = barPlace(around.width, size, taken);
+      const [top, shift] = [at.top, Math.round(at.shift)];
+      const next = `${String(top)} ${String(shift)} ${String(size.width)} ${String(size.height)}`;
+      if (next === placed) return;
+      // The first time, it's put there: it doesn't slide down from the top row as it appears.
+      if (placed === '') bar.style.transition = 'none';
+      bar.style.top = `${String(top)}px`;
+      // To one side of the middle by moving it as drawn: it's laid out in the middle whatever, so how wide it is
+      // (what's measured here) doesn't depend on where this put it last time.
+      bar.style.transform = shift === 0 ? '' : `translateX(${String(shift)}px)`;
+      if (placed === '') {
+        // Read back, so the browser has it there before it's allowed to slide again.
+        bar.getBoundingClientRect();
+        bar.style.transition = '';
+      }
+      placed = next;
+      // What goes under the row is told where it ends (the note that the circuit is running slowly) and where it
+      // is (the part's callout).
+      board.style.setProperty('--focus-bar-bottom', `${String(top + size.height)}px`);
+      onPlaced?.({ x: (around.width - size.width) / 2 + shift, y: top, width: size.width, height: size.height });
+    };
+    const watch = new ResizeObserver(place);
+    for (const one of [board, bar, ...board.querySelectorAll(HOLDING_THEM)]) watch.observe(one);
+    place();
+    return () => {
+      watch.disconnect();
+      board.style.removeProperty('--focus-bar-bottom');
+      onPlaced?.(undefined);
+    };
+  }, [onPlaced]);
+  return row;
 }
 
 /** While a part is in focus: which one, taking it apart where it stands, what its kind adds, and the way back. */
-export function FocusBar({ part, apart, onApart, onLeave, toolsRef }: FocusBarProps) {
+export function FocusBar({ part, apart, onApart, onLeave, toolsRef, onPlaced }: FocusBarProps) {
+  const row = usePlacedAtTop(onPlaced);
   return (
-    <div className="focus-bar" role="toolbar" aria-label={`${part.label} is in focus`}>
+    <div ref={row} className="focus-bar" role="toolbar" aria-label={`${part.label} is in focus`}>
       <p>
         <strong>{part.label}</strong>
         <span>in focus</span>
@@ -127,6 +195,25 @@ export function FocusBar({ part, apart, onApart, onLeave, toolsRef }: FocusBarPr
       <span ref={toolsRef} className="focus-bar-tools" />
       <button type="button" className="chip" aria-keyshortcuts="Escape" onClick={onLeave}>
         Back
+      </button>
+    </div>
+  );
+}
+
+/**
+ * On a phone or tablet, with one part picked and nothing in focus: a Focus button, where the row above would be.
+ * A finger has a double tap for it, but on a knob, a push button, a switch's lever or a motor's shaft a double tap
+ * works the part; and there's no F key, and a long press opens a menu on some phones and not on others.
+ */
+export function FocusOffer({ part, onFocus }: { readonly part: PlacedPart; readonly onFocus: () => void }) {
+  const row = usePlacedAtTop(undefined);
+  return (
+    <div ref={row} className="focus-bar focus-offer" role="toolbar" aria-label={`${part.label} is picked`}>
+      <p>
+        <strong>{part.label}</strong>
+      </p>
+      <button type="button" className="chip" onClick={onFocus}>
+        Focus
       </button>
     </div>
   );

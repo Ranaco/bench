@@ -31,7 +31,11 @@ function perspectiveWorks(): boolean {
   return width > 110;
 }
 
-/** A phone or tablet: 3D stays hidden there until it's been tried on one. */
+/**
+ * A phone or tablet: touch and no mouse. The board is the same there; what differs is what a finger can't do (a
+ * double tap on a knob turns it, and there's no F key), so a picked part is offered a Focus button, and what's said
+ * about 3D is said in a finger's words.
+ */
 export function onTouchOnly(): boolean {
   return window.matchMedia('(hover: none) and (pointer: coarse)').matches;
 }

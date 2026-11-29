@@ -23,8 +23,6 @@ export interface BoardView {
   readonly tilt: TableCamera | undefined;
   /** Why 3D can't be chosen in this browser, once that's known. */
   readonly blocked: string | undefined;
-  /** False on a phone: 3D isn't offered there until it's been tried on one. */
-  readonly offered: boolean;
   /** A one-line note to show for a while: what can be done in 3D, or why the board just went back to 2D. */
   readonly note: string | undefined;
   readonly choose: (space: Space) => void;
@@ -73,6 +71,8 @@ function storedTrace(): boolean {
 /** Shown the first time the board goes 3D: what can be done there. */
 const HINT_3D =
   'Drag a part to move it. Click one, then drag its blue ring to turn it. Point at a part to see its pins: drag from one to another to wire them. Drag empty table to look around, or with Shift held to select what’s in a box. Double-click a part to focus on it. T shows the 2D drawing.';
+/** The same on a phone or tablet, in a finger's words, and short: the board there is small. */
+const HINT_3D_TOUCH = 'Drag a part to move it. Tap one to pick it. Drag empty table to look around, pinch to come closer. Double-tap a part to focus on it.';
 
 /** Loads the 3D parts' code ahead of time: when the pointer heads for the 3D button. */
 export const preload3d = () => import('../three/board/Board3d');
@@ -92,7 +92,6 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>, beforeSwitch?:
   const [tilted, setTilted] = useState(false);
   const [blocked, setBlocked] = useState<string | undefined>(undefined);
   const [note, setNote] = useState<string | undefined>(undefined);
-  const [offered] = useState(() => !onTouchOnly());
   const [trace, setTraceState] = useState(storedTrace);
   const [lens, setLens] = useState<Lens>('normal');
   const [light, setLightState] = useState(storedLight);
@@ -157,7 +156,7 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>, beforeSwitch?:
     setSpace('3d');
     if (!hinted.current) {
       hinted.current = true;
-      setNote(HINT_3D);
+      setNote(onTouchOnly() ? HINT_3D_TOUCH : HINT_3D);
     }
     // The first time, watch how fast the browser draws the board leaning back: too slow, and it goes back to 2D. (With
     // "reduce motion" there's no leaning back to watch, only a cut.)
@@ -240,7 +239,6 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>, beforeSwitch?:
     };
   });
   useEffect(() => {
-    if (!offered) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey || !boardMayTake(event)) return;
       if (event.key === 't' || event.key === 'T') {
@@ -263,7 +261,7 @@ export function useBoardView(canvas: RefObject<CanvasApi | null>, beforeSwitch?:
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [offered]);
+  }, []);
 
-  return { space, tilt: tilted ? camera : undefined, blocked, offered, note, choose, trace, setTrace, lens: shownLens, setLens: chooseLens, light, setLight };
+  return { space, tilt: tilted ? camera : undefined, blocked, note, choose, trace, setTrace, lens: shownLens, setLens: chooseLens, light, setLight };
 }

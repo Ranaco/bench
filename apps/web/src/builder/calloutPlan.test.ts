@@ -211,6 +211,26 @@ describe('where the panel stands', () => {
     }
   });
 
+  it('comes down to just under the row that says what’s in focus, sooner than be on it', () => {
+    // A short board (588 high, 606 wide), the part in focus in the middle of it, the row just under the Look switch.
+    const short = { width: 606, height: 588 };
+    const row = { x: 128, y: 95, width: 448, height: 41 };
+    const anchor = { x: 303, y: 250 };
+    const free = boxOf(placeCallout(anchor, panel, short));
+    // Left to itself it would be on the row.
+    expect(free.top).toBeLessThan(row.y + row.height);
+    const under = placeCallout(anchor, panel, short, [], [row]);
+    const box = boxOf(under);
+    expect(box.top).toBeGreaterThanOrEqual(row.y + row.height);
+    expect(box.top - (row.y + row.height)).toBeLessThanOrEqual(12);
+    // Still on the same side of the part and inside the view, its leader running level into its corner.
+    expect(under.side).toBe('right');
+    expect(box.bottom).toBeLessThanOrEqual(short.height);
+    expect(under.elbow.y).toBe(under.corner.y);
+    // A row it isn't on changes nothing: the part low in a tall view.
+    expect(placeCallout({ x: 600, y: 600 }, panel, view, [], [{ x: 376, y: 12, width: 448, height: 41 }])).toEqual(placeCallout({ x: 600, y: 600 }, panel, view));
+  });
+
   it('takes the other side to keep off the view’s own controls, and off the heat map’s key while that’s shown', () => {
     const corners = keepOff(view, false);
     expect(keepOff(view, true)).toHaveLength(corners.length + 1);

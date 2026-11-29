@@ -74,6 +74,25 @@ export function FocusPieces({ scene, tilt, sim, lens, redraw, part, apart, piece
   const id = part.id;
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [overChip, setOverChip] = useState<string | undefined>(undefined);
+
+  // A part with more pieces than fit across the board has a list that scrolls sideways. The wheel over it moves it
+  // along, and doesn't reach the board, where it would move the view in and out; a list that all fits leaves the
+  // wheel to the board.
+  const [list, setList] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!list) return;
+    const wheel = (event: WheelEvent) => {
+      if (list.scrollWidth <= list.clientWidth) return;
+      const turned = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+      list.scrollLeft += turned * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    list.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      list.removeEventListener('wheel', wheel);
+    };
+  }, [list]);
   const [opened, setOpened] = useState(false);
   // Its kind may have something out that has to go back before it's put together (focusExtras.ts, `hold`).
   const [held, setHeld] = useState(false);
@@ -186,7 +205,7 @@ export function FocusPieces({ scene, tilt, sim, lens, redraw, part, apart, piece
                 </button>
               </section>
             )}
-            <nav className="viewer-pieces" aria-label={`${part.label}'s pieces`}>
+            <nav ref={setList} className="viewer-pieces" aria-label={`${part.label}'s pieces`}>
               {(extras.pieces ?? model.pieces).map((one) => (
                 <button
                   key={one}

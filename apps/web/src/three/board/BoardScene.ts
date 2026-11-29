@@ -19,7 +19,7 @@ import type { Kind3d } from './kind3d';
 import { pieceSteps } from './pieceSteps';
 import { insideUnder } from './through';
 import { isLight, isOverlay, isTwoSided, KindBatch, piecesOf } from './kindBatch';
-import { pinDirectionsInWorld, pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, turnTowards, type Pose3d, type Stem } from './place';
+import { keepAboveTable, pinDirectionsInWorld, pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, turnTowards, type Pose3d, type Stem } from './place';
 import { KIND3D, NO_MODEL_NEEDED } from './registry';
 import { UNITS_PER_MM } from './scale';
 import { putOn, takeOff, type Worn } from './wear';
@@ -640,6 +640,11 @@ export class BoardScene {
     if (!model) return;
     const focused = entry.part.id === this.focus;
     model.setExplode(focused ? this.apart : 0);
+    // It stands on a table: a piece that would come off underneath comes off upwards.
+    if (focused && this.apart > 0) {
+      entry.group.updateMatrixWorld(true);
+      keepAboveTable(model);
+    }
     model.setHidden(focused ? this.marks.hidden : new Set());
     if (focused) model.setHighlight(this.marks.hovered, this.marks.selected);
     this.showInsides(entry);

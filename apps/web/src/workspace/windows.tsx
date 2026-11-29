@@ -25,11 +25,13 @@ import type { Subject } from '../three/Viewer3d';
 import { useShowWindow } from './show';
 import { preload3d, useBoardView } from './boardView';
 import { Callout } from '../builder/Callout';
+import type { Box } from '../builder/calloutPlan';
 import { boardMayTake, wiringIsOn } from '../builder/keys';
+import { onTouchOnly } from '../builder/tiltCheck';
 import { hasModel } from '../builder/modelled';
 import { reducedMotion } from '../builder/tilt';
 import { DIVE_MS, useFocusDive } from './focusDive';
-import { FocusBar, FocusBlur } from './FocusInPlace';
+import { FocusBar, FocusBlur, FocusOffer } from './FocusInPlace';
 import { PartFocus } from './partFocus';
 import { HeatLegend } from '../heat/HeatLegend';
 import { ViewControl } from './ViewControl';
@@ -82,6 +84,11 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
   const [piece, setPiece] = useState<string | undefined>(undefined);
   /** Where in the row at the top the part's kind puts buttons of its own, and how many times its shape has changed. */
   const [barTools, setBarTools] = useState<HTMLElement | null>(null);
+  /** Where the row that says what's in focus is, while there is one: the part's callout keeps under it. */
+  const [barBox, setBarBox] = useState<Box | undefined>(undefined);
+  /** On a phone or tablet the one part picked is offered a Focus button (see FocusOffer). */
+  const [touchOnly] = useState(onTouchOnly);
+  const offeredPart = selection.parts.length === 1 && selection.wires.length === 0 ? board.parts.find((part) => part.id === selection.parts[0]) : undefined;
   const [shape, setShape] = useState({ changes: 0, extended: false });
   const reshaped = useCallback((extended: boolean) => {
     setShape((was) => ({ changes: was.changes + 1, extended }));
@@ -291,7 +298,7 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
                     setStanding(new Set(ids));
                   }}
                 />
-                {[besideIn(shown.parts, shown.held)].map((part) => part && view.tilt && <Callout key={part.id} tilt={view.tilt} sim={sim} part={part} lens={view.lens} />)}
+                {[besideIn(shown.parts, shown.held)].map((part) => part && view.tilt && <Callout key={part.id} tilt={view.tilt} sim={sim} part={part} lens={view.lens} under={barBox} />)}
               </Suspense>
             ))
         }
@@ -310,7 +317,7 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
                 ? () => {
                     setApart(!apart);
                   }
-                : view.space === '2d' && view.offered && view.blocked === undefined && hasModel(focusedPart.kind)
+                : view.space === '2d' && view.blocked === undefined && hasModel(focusedPart.kind)
                   ? () => {
                       setToOpen(focusedPart.id);
                       view.choose('3d');
@@ -319,6 +326,15 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
             }
             onLeave={leaveFocus}
             toolsRef={setBarTools}
+            onPlaced={setBarBox}
+          />
+        )}
+        {!focusedPart && touchOnly && offeredPart && (
+          <FocusOffer
+            part={offeredPart}
+            onFocus={() => {
+              focusOn(offeredPart.id);
+            }}
           />
         )}
         {board.parts.length === 0 && !ghost && (

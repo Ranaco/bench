@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { partTitle, type PlacedPart } from './board';
-import { calloutOf, inView, keepOff, panelSize, placeCallout } from './calloutPlan';
+import { calloutOf, inView, keepOff, NARROWEST_FOR_CALLOUT, panelSize, placeCallout, type Box } from './calloutPlan';
 import { CATALOG } from './catalog';
 import type { Lens } from './lens';
 import type { TableCamera } from './tilt';
@@ -54,6 +54,8 @@ interface CalloutProps {
   readonly part: PlacedPart;
   /** How the board is looked at: for heat and through x-ray its line is white, as everything that glows is then. */
   readonly lens: Lens;
+  /** Where the row that says what's in focus is, while there is one, px from the view's corner: the panel goes under it. */
+  readonly under?: Box | undefined;
 }
 
 /**
@@ -61,7 +63,7 @@ interface CalloutProps {
  * It says what the Inspector says, the first few rows of it, four times a second. It's only to look at: presses go
  * through it to the board, and the Inspector is where a screen reader hears the same numbers.
  */
-export function Callout({ tilt, sim, part, lens }: CalloutProps) {
+export function Callout({ tilt, sim, part, lens, under }: CalloutProps) {
   // Drawn again as the camera moves, and when the 3D layer says how tall the part's model is.
   useSyncExternalStore(tilt.subscribe, tilt.getPose);
   useSyncExternalStore(tilt.subscribeTops, tilt.getTopsSeen);
@@ -71,10 +73,12 @@ export function Callout({ tilt, sim, part, lens }: CalloutProps) {
   const raised = (part.raised ?? 0) * UNITS_PER_MM;
   const anchor = tilt.screenAt({ x: part.x, y: part.y }, raised + (tilt.topOf(part.id) ?? 0) * INTO);
   const view = tilt.getSize();
+  // No room for it on a board this narrow.
+  if (view.width < NARROWEST_FOR_CALLOUT) return null;
   // The part has left the view (zoomed in on something else, or it's behind the camera): nothing to point at.
   if (!anchor || !inView(anchor, view)) return null;
   const size = panelSize(`${partTitle(part)} ${CATALOG[part.kind].name}`, text);
-  const place = placeCallout(anchor, size, view, keepOff(view, lens === 'heat'));
+  const place = placeCallout(anchor, size, view, keepOff(view, lens === 'heat'), under ? [under] : []);
   const left = place.side === 'right' ? place.corner.x : place.corner.x - size.width;
 
   return (

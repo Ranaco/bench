@@ -34,7 +34,6 @@ export function ViewControl({ view }: { readonly view: BoardView }) {
     };
   }, [in3d]);
 
-  if (!view.offered) return null;
   return (
     <div
       ref={holder}

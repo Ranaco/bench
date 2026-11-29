@@ -108,6 +108,19 @@ export function pinsInWorld(part: PlacedPart, kind: Kind3d, model: Model3d): Map
 }
 
 /**
+ * On a table, nothing comes apart downwards. A model is drawn to come apart in a view of its own, where a piece can
+ * come off underneath (a motor's end cap and terminals, off the back of it): standing on the board, underneath is
+ * under the table, where nothing is drawn. So once a standing model has been taken apart some way (`setExplode`),
+ * any piece of it that has moved down is moved as far up instead.
+ */
+export function keepAboveTable(model: Model3d): void {
+  for (const piece of model.pieces) {
+    const lifted = liftedBy(model, piece);
+    if (lifted && lifted.y < -1e-9) model.root.getObjectByName(piece)?.position.negate();
+  }
+}
+
+/**
  * How far one of a model's pieces is from where it sits when the part is together, in the world: nothing, unless
  * the part is taken apart and that piece is one that lifts.
  */

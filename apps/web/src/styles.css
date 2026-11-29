@@ -556,9 +556,9 @@ input {
   pointer-events: none;
 }
 
-/* With a part in focus, the row that says so is where the note would be: the note goes under it. */
+/* With a part in focus, the row that says so is where the note would be: the note goes under it, wherever it is. */
 .pane-board:has(.focus-bar) .pace-note {
-  top: 58px;
+  top: calc(var(--focus-bar-bottom, 46px) + 12px);
 }
 
 /* The 3D parts, over the tilted board and under the meter: they take no pointer events (the board asks them). */
@@ -3387,6 +3387,11 @@ kbd {
   pointer-events: auto;
 }
 
+/* No wider than the board: a part with more pieces than fit across it has a list that scrolls sideways. */
+.focus-pieces .viewer-pieces {
+  max-width: 100%;
+}
+
 /* Labels on the part in focus, where its model's own label points are (three/board/FocusLabels.tsx): over the
    layer that puts the rest of the board out of focus, as the part's callout is. Each is moved to its place. */
 .focus-labels {
@@ -3403,33 +3408,35 @@ kbd {
   left: 0;
 }
 
-/* What's in focus, and the way back: one small row at the top of the board. */
+/*
+ * What's in focus, and the way back: one small row at the top of the board, in the middle of it. How far down it is
+ * (`top`), and on a narrow board how far to one side (`transform`), is worked out from what else is up there and how
+ * wide the board is (see FocusBar): under or beside the view switch and the zoom buttons where it would reach them.
+ * It's never wider than the board: on a narrow one, what's in it wraps.
+ */
 .focus-bar {
   position: absolute;
   top: 12px;
-  left: 50%;
+  right: 12px;
+  left: 12px;
   z-index: 3;
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   align-items: center;
+  justify-content: center;
+  width: fit-content;
+  margin-inline: auto;
   padding: 5px 6px 5px 12px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  /* A pill while it's one line; rounded corners when it's two. */
+  border-radius: 24px;
   background: color-mix(in srgb, var(--bg) 86%, transparent);
   backdrop-filter: blur(6px);
-  transform: translateX(-50%);
+  transition:
+    top 180ms ease,
+    transform 180ms ease;
   animation: focus-dim 320ms ease-out;
-}
-
-/* On a phone the board is narrow, and the middle of its top is where the zoom buttons reach to: the row goes under them. */
-@media (max-width: 900px) {
-  .focus-bar {
-    top: 54px;
-  }
-
-  .pane-board:has(.focus-bar) .pace-note {
-    top: 100px;
-  }
 }
 
 /* A kind's own slider in the row (a knob's turn): as wide as a button or two, not as wide as it likes. */
@@ -4164,6 +4171,72 @@ a.lesson-card:active {
     position: static;
     justify-content: flex-end;
     margin-top: 6px;
+  }
+}
+
+/*
+ * The board on a phone held upright (docs/3d.md, Phones): about 360 px across. What's over it is made to fit.
+ */
+@media (max-width: 560px) {
+  /* The view switch is two rows, not four: the two 3D tools are icons beside the Look. */
+  .view-switch {
+    grid-template-columns: auto auto;
+    justify-content: start;
+  }
+
+  .view-switch > .segmented:first-child,
+  .view-switch > .light-panel,
+  .view-switch > .view-note {
+    grid-column: 1 / -1;
+  }
+
+  .view-tools {
+    display: flex;
+    gap: 6px;
+  }
+
+  /* An icon each: their words are still there for a screen reader. */
+  .view-trace {
+    gap: 0;
+    width: 40px;
+    font-size: 0;
+  }
+
+  .view-trace svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  /* The heat map's key is its scale alone, above the meter's sockets: the Inspector has the numbers. */
+  .heat-legend,
+  .pane-board:has(.focus-pieces) .heat-legend {
+    bottom: 84px;
+    width: 196px;
+  }
+
+  .heat-legend > :not(h3, .heat-scale) {
+    display: none;
+  }
+
+  /* A piece's card leaves the part to be seen: what doesn't fit scrolls. */
+  .focus-pieces .viewer-card {
+    max-height: 168px;
+  }
+}
+
+/* Under a finger: the board's own buttons are tall enough to hit. */
+@media (pointer: coarse) {
+  .zoom button {
+    min-width: 36px;
+    height: 36px;
+  }
+
+  .view-switch .segmented button {
+    padding-block: 9px;
+  }
+
+  .view-trace {
+    min-height: 36px;
   }
 }
 

@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { PartKind, PlacedPart, Rotation } from '../../builder/board';
 import { CATALOG, GRID, rotate } from '../../builder/catalog';
 import { cameraFrame } from '../../builder/homography';
-import { pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, turnTowards } from './place';
+import { keepAboveTable, pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, turnTowards } from './place';
 import { MOTOR_MODELS } from '../../kinds/motor/model';
 import { SUPPLIES } from '../../kit';
 import { outsideBox } from '../core/model';
@@ -108,6 +108,29 @@ describe('models on the board', () => {
         const ids = new Set(model.pins.map((pin) => pin.id));
         for (const [partPin, modelPin] of Object.entries(map)) expect(ids.has(modelPin), `${partPin} → ${modelPin}`).toBe(true);
         model.dispose();
+      });
+
+      it('comes apart upwards on the table: no piece goes lower than it sits, however the part is turned', () => {
+        for (const rotation of ROTATIONS) {
+          const part = partOf(kind, rotation, props);
+          const model = kind3d.build(part.props);
+          if (!model) throw new Error(`${kind} builds nothing by default`);
+          const { group } = place(part, kind3d, model);
+          const heights = () => {
+            group.updateMatrixWorld(true);
+            // (A piece that isn't in the model just now, a transistor's sketched layers, has nowhere to be.)
+            return new Map(model.pieces.flatMap((piece) => model.root.getObjectByName(piece)?.getWorldPosition(new THREE.Vector3()).y ?? []).map((y, n) => [n, y] as const));
+          };
+          const together = heights();
+          model.setExplode(1);
+          group.updateMatrixWorld(true);
+          keepAboveTable(model);
+          for (const [piece, y] of heights()) expect(y, `piece ${String(piece)}, turned ${String(rotation)}°`).toBeGreaterThanOrEqual((together.get(piece) ?? 0) - 1e-9);
+          // And put together, every piece is back where it sits.
+          model.setExplode(0);
+          for (const [piece, y] of heights()) expect(y, `piece ${String(piece)}, together again`).toBeCloseTo(together.get(piece) ?? 0, 9);
+          model.dispose();
+        }
       });
 
       it('takes a pin with the piece it’s on when it’s taken apart, and brings it back when it’s put together', () => {

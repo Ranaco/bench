@@ -167,8 +167,9 @@ Inspector shows its own length and resistance.
 The buttons at the top-left of the Board (or <kbd>2</kbd> and <kbd>3</kbd>) switch it between the drawing and the
 real thing: the same board tilted back into a table, with every part standing on it as a model of the real part,
 to scale, and the wires as wires. Nothing is drawn twice and nothing is restarted: the selection, the meter, a
-running program and undo all carry across. three.js is fetched the first time 3D is chosen. Neither 3D nor the
-looks below are offered on phones yet.
+running program and undo all carry across. three.js is fetched the first time 3D is chosen. On a phone it's
+the same, by finger: drag empty table to turn the view, pinch to come closer, tap a part to pick it, double-tap
+(or its Focus button) to focus on it.
 
 - **Looking round.** Drag empty table to turn the view, right-drag (or Space and drag) to slide it, scroll to
   zoom; the buttons at the top right do the same. <kbd>T</kbd> shows the 2D drawing faintly under the models.
