@@ -52,7 +52,7 @@ describe('What a piece wears through x-ray', () => {
     look.dispose();
   });
 
-  it('is light that adds up and hides nothing, with the canvas left as see-through as it was', () => {
+  it('is light that adds up, marking the canvas covered by as much as it adds, so every browser draws it', () => {
     const look = new XrayLook();
     const finishes: readonly THREE.Material[] = [look.dense, look.soft, look.copies.oneSided];
     for (const finish of finishes) {
@@ -67,7 +67,8 @@ describe('What a piece wears through x-ray', () => {
       expect(finish.blending).toBe(THREE.CustomBlending);
       expect(finish.blendEquation).toBe(THREE.AddEquation);
       expect([finish.blendSrc, finish.blendDst]).toEqual([THREE.OneFactor, THREE.OneFactor]);
-      expect([finish.blendEquationAlpha, finish.blendSrcAlpha, finish.blendDstAlpha]).toEqual([THREE.AddEquation, THREE.ZeroFactor, THREE.OneFactor]);
+      // Its cover summed too: a sum of colours each no more than its cover is no more than the sum of the covers.
+      expect([finish.blendEquationAlpha, finish.blendSrcAlpha, finish.blendDstAlpha]).toEqual([THREE.AddEquation, THREE.OneFactor, THREE.OneFactor]);
       expect(isLight(finish)).toBe(false);
     }
     look.dispose();
@@ -82,7 +83,9 @@ describe('What a piece wears through x-ray', () => {
     expect(program).toContain('pow( 1.0 - abs( dot( normal, viewDir ) ), 2.0 )');
     // On the screen's own scale of grey, where the sum is done.
     expect(program).toContain('vec3( 2.2 ) );');
-    expect(program.split('\n').filter((line) => !THREES.includes(line.trim()) && line.trim() !== '')).toHaveLength(1);
+    // Its cover, after the last step to the screen's scale: its brightest colour, never less.
+    expect(program).toContain('#include <colorspace_fragment>\n\tgl_FragColor.a = max( max( gl_FragColor.r, gl_FragColor.g ), gl_FragColor.b );');
+    expect(program.split('\n').filter((line) => !THREES.includes(line.trim()) && line.trim() !== '')).toHaveLength(2);
     // Metal, the rest and the batches' copies are one program: only their strength differs.
     expect(compiled(look.soft)).toBe(program);
     expect(compiled(look.copies.oneSided)).toBe(program);
@@ -96,6 +99,7 @@ describe('What a piece wears through x-ray', () => {
     expect(compiled(look.dense, MOVED)).toBe(MOVED);
     expect(look.dense.color.r).toBeLessThan(0.3);
     expect(look.dense.blendEquation).toBe(THREE.AddEquation);
+    expect(look.dense.blendSrcAlpha).toBe(THREE.ZeroFactor);
     look.dispose();
   });
 

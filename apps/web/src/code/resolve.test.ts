@@ -6,6 +6,7 @@ import { BoardSim } from '../sim';
 import { build, chooseAll, choose, NO_FILES, type CodeFiles, type CodeScope } from './resolve';
 import { defaultText } from './actions';
 import { LESSON_MODULES } from './sources';
+import { LESSONS } from '../lessons/lessons';
 
 const LED = 'export class Led { readonly mine = true; }';
 const files = (over: Partial<CodeFiles>): CodeFiles => ({ ...NO_FILES, ...over });
@@ -54,6 +55,19 @@ describe('Which code a part runs', () => {
     expect(choose('regulator', { lesson: 'power' }, yours, unfinished, order).origin).toBe('lesson');
     // A part from an earlier lesson, unfinished, is still yours in a later one.
     expect(choose('gpio', { lesson: 'power' }, NO_FILES, unfinished, order).origin).toBe('lesson');
+  });
+
+  it('the servo: Bench’s own in Build and in Lessons 1 to 9, and the stub of yours only from Lesson 10, Steering', () => {
+    const order = (lesson: string) => LESSONS.find((one) => one.id === lesson)?.number ?? 0;
+    expect(order('steering')).toBe(10);
+    expect(choose('servo', project, NO_FILES, unfinished, order).origin).toBe('default');
+    for (const lesson of LESSONS.filter((one) => one.id !== 'steering')) {
+      expect(choose('servo', { lesson: lesson.id }, NO_FILES, unfinished, order), lesson.id).toEqual({ origin: 'default', source: undefined });
+    }
+    const steering = choose('servo', { lesson: 'steering' }, NO_FILES, unfinished, order);
+    expect(steering.origin).toBe('lesson');
+    expect(steering.source?.file).toBe('lessons/servo.ts');
+    expect(steering.source?.text).toContain('NotWrittenYet');
   });
 
   it('a project’s own source, over the base, whatever the base is', () => {

@@ -28,6 +28,7 @@ import gpioStub from '../../../../packages/engine/src/lesson-6-microcontroller/g
 import motorStub from '../../../../packages/engine/src/lesson-7-motors/motor.ts?raw';
 import driverStub from '../../../../packages/engine/src/lesson-8-direction/driver.ts?raw';
 import regulatorStub from '../../../../packages/engine/src/lesson-9-power/regulator.ts?raw';
+import servoStub from '../../../../packages/engine/src/lesson-10-steering/servo.ts?raw';
 import programStub from '../../../../packages/engine/src/lesson-6-microcontroller/program.ts?raw';
 
 /**
@@ -84,6 +85,7 @@ export const LESSON_MODULES = {
   motor: 'motors',
   driver: 'direction',
   regulator: 'power',
+  servo: 'steering',
 } as const satisfies Partial<Record<ModuleId, string>>;
 
 export type LessonModule = keyof typeof LESSON_MODULES;
@@ -101,6 +103,7 @@ export const STUB_SOURCES: Readonly<Record<LessonModule, string>> = {
   motor: motorStub,
   driver: driverStub,
   regulator: regulatorStub,
+  servo: servoStub,
 };
 
 /** What Lesson 6's ESP32 starts with. */

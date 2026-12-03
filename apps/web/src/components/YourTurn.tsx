@@ -30,6 +30,7 @@ const MODELS: Readonly<Record<string, readonly [withArticle: string, bare: strin
   motor: ['a motor', 'motor'],
   driver: ['a motor driver', 'motor driver'],
   regulator: ['a voltage regulator', 'regulator'],
+  servo: ['a servo', 'servo'],
 };
 
 
@@ -38,6 +39,7 @@ const STAMP_JOBS: Readonly<Record<string, string>> = {
   transistor: 'diodes() and action(), the two jobs its stamp() calls, so the solver knows how it behaves',
   'motor driver': 'drive(), which its stamp() asks which way each output goes',
   regulator: 'regulate(), which its stamp() asks what voltage to put out',
+  servo: 'aim(), which its stamp() and settle() ask where its arm goes',
 };
 
 /** What waits on the jobs left, for a part something else waits on: a program can't run on a half-written pin. */

@@ -419,7 +419,8 @@ A servo's pulses aren't drawn as a waveform: a 1–2 ms pulse is shorter than Be
 | 7 | Motors: spin one, hold it, switch it from a program, meet the kick and catch it with a diode, slow it with PWM | the motor (yours), the diode; small steps after sudden changes; transistor breakdown |
 | 8 | Direction: a motor driver runs it both ways, coasts or brakes it, and makes PWM give half speed at half on | the motor driver (its logic yours) |
 | 9 | Power: the ESP32 off USB on a battery pack through its regulator; a worn pack, a TT motor starting on it, a brownout, and the fix | the regulator (its regulate() yours), the board's power path and brownout reset, the TT gear motor, AA packs fresh and worn |
-| 10 | The car, steered by Wheel | a 2D robot body |
+| 10 | Steering: a servo turned from a program, centred on its own pulse range, steered by the knob, and held between two limits | the servo (its aim() yours); Arduino's map() and constrain() |
+| 11 | The car: a TT motor drives it and a servo steers it, on the table in 3D | a robot body |
 
 ## Layout
 

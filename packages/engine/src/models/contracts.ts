@@ -155,7 +155,8 @@ export interface ServoModel extends Part {
   readonly moving: boolean;
   /** The width of the pulses reaching its signal pin right now, µs: set by whoever wires it up. */
   pulse: () => number | undefined;
-  angleFor(microseconds: number): number;
+  /** Where the arm is after one more step, told `microseconds` and able to turn `step` degrees in it. */
+  aim(microseconds: number, step: number): number;
   mode(): ServoMode;
 }
 

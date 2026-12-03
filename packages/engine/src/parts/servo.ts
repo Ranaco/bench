@@ -99,6 +99,24 @@ export class ServoMotor implements Part {
     return Math.min(this.spec.travelDegrees, Math.max(0, share * this.spec.travelDegrees));
   }
 
+  /** The smallest change it answers, as an angle: its dead band along its travel. */
+  get deadbandDegrees(): number {
+    const [low, high] = this.spec.endPulses;
+    return (this.spec.deadbandMicroseconds / (high - low)) * this.spec.travelDegrees;
+  }
+
+  /**
+   * Where the arm is after one more step, told `microseconds` and able to turn `step` degrees in it: towards where the
+   * pulse says, no further than `step`; and not at all, holding still, for a change smaller than its dead band (once
+   * moving, it goes all the way). Lesson 10's part to write (lesson-10-steering/servo.ts) is this, in three jobs.
+   */
+  aim(microseconds: number, step: number): number {
+    const told = this.angleFor(microseconds);
+    const gap = told - this.angle;
+    if (!this.moving && Math.abs(gap) <= this.deadbandDegrees) return this.angle;
+    return this.angle + Math.sign(gap) * Math.min(Math.abs(gap), step);
+  }
+
   /** How fast it turns on `volts`, degrees a second: its rated speed, in proportion to the supply. */
   degreesPerSecond(volts: number): number {
     return (60 / this.spec.secondsPer60) * (volts / this.spec.ratedVolts);
@@ -131,14 +149,11 @@ export class ServoMotor implements Part {
       return;
     }
     const target = this.angleFor(width);
-    // A change smaller than its dead band doesn't start it; once moving, it goes all the way.
-    const deadband = (this.spec.deadbandMicroseconds / (this.spec.endPulses[1] - this.spec.endPulses[0])) * this.spec.travelDegrees;
-    const gap = target - this.angle;
     this.target = target;
-    if (!this.moving && Math.abs(gap) <= deadband) return;
-    const step = this.degreesPerSecond(volts) * dt;
-    this.angle += Math.sign(gap) * Math.min(Math.abs(gap), step);
-    this.moving = Math.abs(target - this.angle) > 1e-9;
+    const before = this.angle;
+    this.angle = this.aim(width, this.degreesPerSecond(volts) * dt);
+    // Turning while it moved this step and isn't there yet: held by its dead band, it didn't move at all.
+    this.moving = this.angle !== before && Math.abs(target - this.angle) > 1e-9;
   }
 
   mode(): ServoMode {

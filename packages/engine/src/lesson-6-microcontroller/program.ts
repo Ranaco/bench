@@ -13,6 +13,9 @@
  *   millis()                  milliseconds since the board started
  *   await delay(ms)           wait, while the rest of the circuit carries on
  *   Serial.println(value)     print a line in the Serial Monitor
+ *   map(x, inLow, inHigh, outLow, outHigh)   x from one range to another, in whole numbers
+ *   constrain(x, low, high)   x held between low and high
+ *   new Servo()               a servo: attach(pin) once, then write(angle) to turn it
  *
  * Pins are numbered as on the board: GPIO4 is pin 4. On a real board delay() just stops the program; here it's
  * `await delay(500)`, and a function that uses it is `async`: `export async function loop() { … }`.

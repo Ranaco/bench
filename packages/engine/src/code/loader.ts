@@ -66,6 +66,7 @@ const LEGACY_MODULES: Readonly<Partial<Record<string, ModuleId>>> = {
   '../lesson-7-motors/motor': 'motor',
   '../lesson-8-direction/driver': 'driver',
   '../lesson-9-power/regulator': 'regulator',
+  '../lesson-10-steering/servo': 'servo',
   '../parts/battery': 'battery',
   '../parts/diode': 'diode',
   '../parts/resistor': 'resistor',

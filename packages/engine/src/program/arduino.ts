@@ -109,6 +109,20 @@ function impossibleWait(ms: number): string | undefined {
 }
 
 /** Waits `ms` milliseconds of the board's time, while the rest of the circuit carries on. Always `await` it. */
+/**
+ * Arduino's map(): `x` from one range to another, in whole numbers. As the ESP32's Arduino core has it (WMath.cpp):
+ * its arguments are longs, so a fraction is cut off before anything else, and the division rounds towards zero.
+ * Nothing is held to the new range: a value outside the first comes out outside the second (constrain() does that).
+ */
+export function map(x: number, inMin: number, inMax: number, outMin: number, outMax: number): number {
+  return arduinoMap(toInt(x), toInt(inMin), toInt(inMax), toInt(outMin), toInt(outMax));
+}
+
+/** Arduino's constrain(): `x` held between `low` and `high`, as its macro does, whole or not. */
+export function constrain(x: number, low: number, high: number): number {
+  return x < low ? low : x > high ? high : x;
+}
+
 export function delay(ms: number): Promise<void> {
   const s = board('delay()');
   // Thrown here, not from the promise: a delay() called without `await` would lose a rejection.

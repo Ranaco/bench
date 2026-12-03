@@ -13,9 +13,12 @@ import type { BatchLook } from './kindBatch';
  *   why a hollow thing's outline is its brightest part on a real X-ray. Here that's the faces that look sideways
  *   at you.
  *
- * It is light, not paint: it's added to whatever is behind it, the table included, and hides nothing. (The canvas
- * the models are drawn on is see-through, with the table under it: the finish leaves the canvas as see-through as
- * it was, or the table would go dark under every piece.)
+ * It is light, not paint: it's added to whatever is behind it, the table included, and hides almost nothing. The
+ * canvas the models are drawn on is see-through, with the table under it, and the page puts the two together. Where
+ * a piece is drawn, the canvas is marked covered by as much as the piece is bright, never less: a browser may put
+ * the two together only for colour that has at least that much cover (Firefox does), and drew none of the models
+ * when they were left marked see-through. So the table, which is near black, is dimmed under a piece by the
+ * piece's own brightness: under a bright edge, gone; under a faint face, hardly at all.
  *
  * Like the heat lens's bands (heatLook.ts), the look is a line written into three's own program for its plainest
  * finish, and whether it fits is decided once: if it doesn't, the finish is plain see-through light, dimmer.
@@ -34,13 +37,23 @@ export const XRAY_WIRE = '#bababa';
 
 const PLAIN = 'vec3 outgoingLight = diffuseColor.rgb * matcapColor.rgb;';
 const MAIN = 'void main() {';
+/** The program's last step to the screen's own scale; after it, what's drawn is what the page gets. */
+const ON_SCREEN = '#include <colorspace_fragment>';
+/** The cover a piece marks: as much as its brightest colour, on the screen's scale, so the colour never has more. */
+const COVER = `${ON_SCREEN}\n\tgl_FragColor.a = max( max( gl_FragColor.r, gl_FragColor.g ), gl_FragColor.b );`;
 // The sum is done on the screen's own scale of grey (what's drawn is added to what's there as the screen holds it),
 // so the strength is put on that scale first: raised to 2.2, which three's last step all but undoes.
 const XRAY = `vec3 outgoingLight = pow( diffuseColor.rgb * ( ${FACE.toFixed(2)} + ${EDGE.toFixed(2)} * pow( 1.0 - abs( dot( normal, viewDir ) ), 2.0 ) ), vec3( 2.2 ) );`;
 
 /** Whether the x-ray's line fits a program (three's, for its matcap finish). */
 export function xrayFits(program: string): boolean {
-  return program.split(PLAIN).length === 2 && program.includes(MAIN) && program.includes('#include <normal_fragment_begin>') && program.includes('vec3 viewDir');
+  return (
+    program.split(PLAIN).length === 2 &&
+    program.split(ON_SCREEN).length === 2 &&
+    program.includes(MAIN) &&
+    program.includes('#include <normal_fragment_begin>') &&
+    program.includes('vec3 viewDir')
+  );
 }
 
 /** Whether a piece's own finish is a metal's: on an X-ray, the dense stuff. */
@@ -83,18 +96,18 @@ export class XrayLook {
       // Through everything: a piece behind another is still in the way of the ray.
       depthTest: false,
       toneMapped: false,
-      // Added to what's behind it, leaving the canvas as see-through as it was.
+      // Added to what's behind it, and its cover added to the cover there: summed, the colour never has more.
       blending: THREE.CustomBlending,
       blendEquation: THREE.AddEquation,
       blendSrc: THREE.OneFactor,
       blendDst: THREE.OneFactor,
       blendEquationAlpha: THREE.AddEquation,
-      blendSrcAlpha: THREE.ZeroFactor,
+      blendSrcAlpha: this.drawn ? THREE.OneFactor : THREE.ZeroFactor,
       blendDstAlpha: THREE.OneFactor,
     });
     if (!this.drawn) return material;
     material.onBeforeCompile = (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace(PLAIN, XRAY);
+      shader.fragmentShader = shader.fragmentShader.replace(PLAIN, XRAY).replace(ON_SCREEN, COVER);
     };
     material.customProgramCacheKey = () => 'xray';
     return material;

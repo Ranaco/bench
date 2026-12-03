@@ -1,4 +1,4 @@
-import { AMS1117_33, ENERGIZER_522, ESP32_CHIP, ESP32_GPIO, FAULHABER_1516_009SR, PN2222A, RED_LED, TB6612FNG, VISHAY_1N4007 } from '@bench/engine';
+import { AMS1117_33, ENERGIZER_522, ESP32_CHIP, ESP32_GPIO, FAULHABER_1516_009SR, PN2222A, RED_LED, TB6612FNG, TOWERPRO_SG90, VISHAY_1N4007 } from '@bench/engine';
 import { netsOf, type Board, type PartKind, type PinRef, type PlacedPart } from '../builder/board';
 import { CATALOG } from '../builder/catalog';
 import { supplyFor } from '../kinds/battery/model';
@@ -930,14 +930,113 @@ export const POWER: Lesson = {
     },
   ],
   outro:
-    'A regulator holds its voltage by throwing the rest away, and it needs room to do it. A battery sags by its internal resistance times what’s drawn from it, and a worn cell’s resistance is twice a fresh one’s or more: a motor starting pulls it below what the regulator needs, and the chip resets. So robots keep logic power and motor power apart, or use cells with less resistance inside. Next, the car. Build mode has the regulator too, on every ESP32.',
+    'A regulator holds its voltage by throwing the rest away, and it needs room to do it. A battery sags by its internal resistance times what’s drawn from it, and a worn cell’s resistance is twice a fresh one’s or more: a motor starting pulls it below what the regulator needs, and the chip resets. So robots keep logic power and motor power apart, or use cells with less resistance inside. Next, steering: a servo. Build mode has the regulator too, on every ESP32.',
 };
 
-export const LESSONS: readonly Lesson[] = [LIGHT_AN_LED, SWITCHES_AND_BUTTONS, A_KNOB, CAPACITORS, TRANSISTORS, MICROCONTROLLER, MOTORS, DIRECTION, POWER];
+/** Each servo whose aim() is written, with what it's doing. */
+function servos({ board, snapshot }: LessonState) {
+  return ofKind(board, 'servo').flatMap((part) => {
+    const reading = snapshot.parts[part.id];
+    const servo = reading?.written ? reading.servo : undefined;
+    return servo ? [{ part, servo }] : [];
+  });
+}
+
+/** Servos getting pulses from a chip's pin, and told by them where to go. */
+const toldServos = (state: LessonState) =>
+  servos(state).flatMap(({ part, servo }) => (servo.signal.kind === 'pulses' && servo.target !== undefined ? [{ part, servo, target: servo.target }] : []));
+
+/** What analogRead() gives for each knob whose wiper is on an ESP32's pin. */
+function knobCounts(state: LessonState): number[] {
+  return chips(state).flatMap(({ part, pins }) =>
+    pins.flatMap(([pinId, pin]) => (pin.analog !== undefined && wiperOn(state.board, part, pinId) ? [pin.analog] : [])),
+  );
+}
+
+const SG90_MIDDLE = TOWERPRO_SG90.travelDegrees / 2;
+/** How near the middle counts as centred, degrees: the library's pulses come in steps of about 20 µs, 3.6°. */
+const CENTRED_WITHIN = 4;
+/** How far from where it's told the arm still has to go, degrees, to be seen turning rather than arriving. */
+const SEEN_TURNING = 60;
+/** How far from the middle a knob has to send the arm to count as steering it, degrees. */
+const STEERED = 25;
+/** How close to the knob's own angle the arm has to be told, degrees: whole-number maths and the library's steps. */
+const FOLLOWS_WITHIN = 6;
+/** analogRead() counts within this of either end: the knob turned all the way. */
+const KNOB_END = 200;
+/** A limit has to keep the arm at least this far from the end of its travel, degrees, and send it at least STEERED out. */
+const LIMIT_INSIDE = 10;
+
+export const STEERING: Lesson = {
+  id: 'steering',
+  number: 10,
+  title: 'Steering',
+  goal: 'Turn a servo from your program, steer it with the knob, and limit how far it can go each way: your car’s steering.',
+  parts: ['esp32', 'servo', 'knob', 'battery', 'ground'],
+  steps: [
+    {
+      id: 'wire',
+      title: 'Wire a servo',
+      detail:
+        'Put an ESP32 and a servo on the board. The servo has three wires: GND to the ESP32’s GND, V+ to its 5V pin (about 4.7 V with the USB cable in; the SG90 is rated for 4.8 V), and the signal to GPIO18. In your program: const steering = new Servo(); at the top, then in setup() steering.attach(18); and steering.write(90);. Servo comes from the same import line at the top as the rest. The servo itself is yours to write: the Your turn card has the jobs, and job 1 is enough to begin.',
+      passes: (state) => toldServos(state).length > 0,
+    },
+    {
+      id: 'middle',
+      title: 'Find the middle',
+      detail: `Guess first: write(90) is the middle of 0 to 180, so where is the arm? Select the servo and look. The library behind Servo (ESP32Servo) sends 544 to 2400 µs for 0 to 180, a range wider than the SG90’s 1000 to 2000, so write(90) sends 1464 µs and the arm sits at about 84°, and write(0) to write(45) all send it against its stop. Give attach() the servo’s own range: steering.attach(18, 1000, 2000). Now write(90) sends 1484 µs: the library’s timer only makes pulses in steps of about 20 µs, so 1500 comes out a little short, and the arm sits at about 87°. Close: a real car gets its steering trimmed anyway.`,
+      passes: (state) => toldServos(state).some(({ target }) => Math.abs(target - SG90_MIDDLE) <= CENTRED_WITHIN),
+    },
+    {
+      id: 'turn',
+      title: 'Watch it turn',
+      detail: `Make loop() swing it: write(0), await delay(1000), write(180), await delay(1000). Guess first: how long does it take to get from one end to the other? Its sheet says ${String(TOWERPRO_SG90.secondsPer60)} s for 60°, at ${String(TOWERPRO_SG90.ratedVolts)} V. With only job 1 written, the arm jumps there in one step: write job 2, and it turns at its own speed. Watch it in 3D. Then job 3, its dead band, before the knob.`,
+      passes: (state) => toldServos(state).some(({ servo, target }) => servo.moving && Math.abs(target - servo.angle) >= SEEN_TURNING),
+    },
+    {
+      id: 'knob',
+      title: 'Steer it with the knob',
+      detail:
+        'Wire the knob as in Lesson 6: its two end pins to 3V3 and GND, its wiper to GPIO34. Now loop() reads it and turns the servo: steering.write(map(analogRead(34), 0, 4095, 0, 180)); then await delay(20); (a servo gets a new pulse every 20 ms anyway). map() takes a number from one range to another, in whole numbers. Turn the knob: the arm follows it. That’s a steering wheel.',
+      passes: (state) => {
+        const counts = knobCounts(state);
+        return toldServos(state).some(({ target }) =>
+          counts.some((count) => {
+            const knob = (count * TOWERPRO_SG90.travelDegrees) / 4095;
+            return Math.abs(knob - SG90_MIDDLE) >= STEERED && Math.abs(target - knob) <= FOLLOWS_WITHIN;
+          }),
+        );
+      },
+    },
+    {
+      id: 'limits',
+      title: 'Limit it each way',
+      detail:
+        'A car’s wheels only turn so far before they hit something: the servo mustn’t go further. Say yours turn 30° each way. Hold the angle between the two before it’s written: steering.write(constrain(map(analogRead(34), 0, 4095, 0, 180), 60, 120));. Turn the knob all the way to one end: the arm stops at its limit, however far the knob goes.',
+      passes: (state) => {
+        const counts = knobCounts(state);
+        const ends = counts.filter((count) => count <= KNOB_END || count >= 4095 - KNOB_END);
+        return toldServos(state).some(({ servo }) =>
+          ends.some((count) => {
+            if (servo.moving) return false;
+            const travel = TOWERPRO_SG90.travelDegrees;
+            return count <= KNOB_END
+              ? servo.angle >= LIMIT_INSIDE && servo.angle <= SG90_MIDDLE - STEERED + 5
+              : servo.angle <= travel - LIMIT_INSIDE && servo.angle >= SG90_MIDDLE + STEERED - 5;
+          }),
+        );
+      },
+    },
+  ],
+  outro:
+    'A servo is told where, not how hard: its pulse’s width is an angle, and its own circuit does the rest, at its own speed, ignoring changes too small to matter. Check what range a library sends before trusting write(90), and limit what you send in your program, where it’s cheap, not with the gears. Next, the car: your motor drives it and your servo steers it. Build mode has the servo too.',
+};
+
+export const LESSONS: readonly Lesson[] = [LIGHT_AN_LED, SWITCHES_AND_BUTTONS, A_KNOB, CAPACITORS, TRANSISTORS, MICROCONTROLLER, MOTORS, DIRECTION, POWER, STEERING];
 
 export const lessonById = (id: string) => LESSONS.find((lesson) => lesson.id === id);
 
 /** What's coming, from the roadmap: shown locked, so the path ahead is visible. */
 export const COMING: readonly { readonly number: number; readonly title: string; readonly blurb: string }[] = [
-  { number: 10, title: 'The car', blurb: 'A 2D robot body, steered by your phone.' },
+  { number: 11, title: 'The car', blurb: 'Your motor drives it and your servo steers it: a car on the table in 3D.' },
 ];
