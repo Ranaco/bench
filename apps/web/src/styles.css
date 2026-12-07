@@ -291,6 +291,12 @@ input {
   display: none;
 }
 
+/* An LED's glow and current's dots are only light: a press goes through them to what's under (a part, a circuit board). */
+.live-glow,
+.live .flow {
+  pointer-events: none;
+}
+
 /* In 3D the wires on the table are 3D jumpers, drawn (and coloured) there. */
 .board.wires-3d .heat-wire {
   display: none;
@@ -612,6 +618,36 @@ input {
 
 .board.traced-3d .wire-line,
 .board.traced-3d .flow {
+  opacity: 0.4;
+}
+
+/* A USB-C cable and its plug: drawn in 3D as a cable of its own, so the flat one goes as the wires do. */
+.usb-cable {
+  pointer-events: none;
+}
+
+.usb-cable-line {
+  fill: none;
+  stroke: #3b3b40;
+  stroke-linecap: round;
+}
+
+.usb-plug {
+  fill: #2c2c30;
+  stroke: #5a5a60;
+  stroke-width: 0.6;
+}
+
+.usb-plug-grip {
+  fill: #45454b;
+}
+
+.board.wires-3d .usb-cable {
+  display: none;
+}
+
+.board.traced-3d .usb-cable {
+  display: initial;
   opacity: 0.4;
 }
 
@@ -1843,6 +1879,12 @@ kbd {
   stroke: var(--wire-live);
 }
 
+/* The rest of the picked wire's net: everything joined to it, at its voltage. */
+.board .wire-line.on-net {
+  stroke: var(--holo);
+  stroke-opacity: 0.75;
+}
+
 .part {
   cursor: grab;
   outline: none;
@@ -1866,6 +1908,13 @@ kbd {
 
 .part.selected .selection {
   opacity: 0.6;
+}
+
+/* A check has found something about it (layout/checks.ts). */
+.part.flagged .selection {
+  stroke: var(--hot);
+  stroke-dasharray: none;
+  opacity: 0.9;
 }
 
 .part:focus-visible .selection {
@@ -2069,6 +2118,12 @@ kbd {
   stroke: var(--text);
 }
 
+.pin-group.on-net .pin {
+  r: 5px;
+  fill: var(--holo);
+  stroke: var(--holo);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .pin-group:hover .pin {
     r: 6px;
@@ -2210,6 +2265,1263 @@ kbd {
   color: var(--muted);
 }
 
+/* Circuit boards, on the board under the parts, true size. */
+.circuit-board {
+  cursor: grab;
+}
+
+.board.on-hole .circuit-board {
+  cursor: crosshair;
+}
+
+.board.drawing-board,
+.board.drawing-board * {
+  cursor: crosshair;
+}
+
+/* A board being drawn: as it would go down, a little see-through, inside the rectangle the drag makes. */
+.circuit-board.draft {
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+.draw-rect {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.board-picked {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.hole-lit {
+  fill: var(--holo);
+  pointer-events: none;
+}
+
+/* In 3D, the holes a part being moved goes into; red where a leg misses a hole. */
+.landing-mark {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.landing-mark.out {
+  stroke: var(--red);
+}
+
+/* A leg of a part on a board that isn't in a hole: joined to nothing. */
+.footprint .fp-leg.loose {
+  fill: var(--red);
+  stroke: var(--bg);
+  stroke-width: 0.2;
+}
+
+/* In 3D: the size a board is being resized to, the handle that raises it, and the hole pointed at. */
+.resize-outline {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+}
+
+.board-lift-stem {
+  stroke: var(--holo);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.board-lift-grip {
+  fill: var(--bg);
+  stroke: var(--holo);
+  stroke-width: 1.5;
+  cursor: ns-resize;
+}
+
+/* Over the board in 3D, flat on the screen (whose layer lets presses through): these take them. */
+.board-hud .resize-handle,
+.board-hud .board-lift-grip {
+  pointer-events: all;
+  touch-action: none;
+}
+
+.board-lift-arrows {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.hole-cross.hud line {
+  stroke-width: 1.5;
+}
+
+/* The circuit board picked: square handles at its corners and sides, to resize it by. */
+.resize-handle {
+  fill: var(--bg);
+  stroke: var(--holo);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.resize-left-top,
+.resize-right-bottom {
+  cursor: nwse-resize;
+}
+
+.resize-right-top,
+.resize-left-bottom {
+  cursor: nesw-resize;
+}
+
+.resize-left,
+.resize-right {
+  cursor: ew-resize;
+}
+
+.resize-top,
+.resize-bottom {
+  cursor: ns-resize;
+}
+
+.board.resizing,
+.board.resizing * {
+  cursor: grabbing;
+}
+
+/* The hole pointed at: lines across the board along its row and its column, and a ring round it. */
+.hole-cross line {
+  stroke: var(--holo);
+  stroke-width: 1.5;
+  stroke-opacity: 0.9;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.hole-ring {
+  fill: none;
+  stroke: var(--holo);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.board-label {
+  fill: #8e8e93;
+  font-family: var(--mono);
+  font-size: 1.7px;
+}
+
+.board-label.on-dark {
+  fill: var(--muted);
+  font-size: 2.2px;
+}
+
+/* In 3D each board is a slab over its flat drawing: a label beside the drawing would peek out from under it. */
+.tilted .board-label {
+  display: none;
+}
+
+/* A breadboard: BusBoard's white ABS, its legend printed dark, the rails' colour legend red and black. */
+.bb-body {
+  fill: #e9e8e3;
+}
+
+.bb-channel {
+  fill: #d4d3cd;
+}
+
+.bb-hole {
+  fill: #3b3b3e;
+}
+
+.bb-rail-plus,
+.bb-rail-minus {
+  stroke-width: 0.35;
+}
+
+.bb-rail-plus {
+  stroke: #d63a2f;
+}
+
+.bb-rail-minus {
+  stroke: #26262a;
+}
+
+.bb-sign {
+  font-family: var(--sans);
+  font-size: 2.4px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+.bb-sign.plus {
+  fill: #d63a2f;
+}
+
+.bb-sign.minus {
+  fill: #26262a;
+}
+
+.bb-legend {
+  fill: #6c6c70;
+  font-family: var(--sans);
+  font-size: 1.5px;
+  text-anchor: middle;
+}
+
+/* Perfboard and stripboard: brown board, copper pads or strips; a PCB: green solder mask. Colours are stand-ins. */
+.perfboard .hb-body,
+.stripboard .hb-body {
+  fill: #9c7446;
+}
+
+.pcb .hb-body {
+  fill: #15532f;
+  stroke: #2c7a4b;
+  stroke-width: 0.3;
+}
+
+.hb-strip,
+.hb-pad {
+  fill: #c98b5a;
+}
+
+.hb-hole {
+  fill: #1b140d;
+}
+
+/* A stripboard's cut: the copper drilled away, the bare board's own colour round the hole. */
+.hb-cut {
+  fill: #9c7446;
+  stroke: #6b4d2c;
+  stroke-width: 0.2;
+}
+
+.board.cutting-strips,
+.board.cutting-strips * {
+  cursor: cell;
+}
+
+/* Solder, seen through the board as its copper is: bright tin over the pads. */
+.hb-solder {
+  fill: #d4d7dc;
+  stroke: #9a9ea6;
+  stroke-width: 0.12;
+}
+
+.hb-solder.draft {
+  opacity: 0.55;
+}
+
+/* Holding the iron: what's in a hole and not yet soldered, ringed. */
+.hole-loose {
+  fill: none;
+  stroke: var(--hot);
+  stroke-width: 0.3;
+  stroke-dasharray: 0.5 0.35;
+  pointer-events: none;
+}
+
+/* A PCB track's end that touches nothing. */
+.track-dangling {
+  fill: none;
+  stroke: var(--hot);
+  stroke-width: 0.3;
+  pointer-events: none;
+}
+
+/* In 3D, a PCB track being drawn, over the PCB's top: in a track's green. */
+.hud-track {
+  fill: none;
+  stroke: #5fb36e;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+/* The soldering iron in hand: it's what points, its tip at the pointer, so the pointer itself isn't drawn. */
+.board.soldering svg,
+.board.soldering svg * {
+  cursor: none;
+}
+
+/*
+ * The soldering iron, over the board as the meter's leads are, in screen pixels: its stand by the meter's sockets, the
+ * iron resting in it (taken up by its handle) or in hand. Only its handle, and its stand while it's in hand, take a press.
+ */
+.iron > *,
+.iron-stand > *,
+.iron-resting > *,
+.iron-held,
+.iron-held * {
+  pointer-events: none;
+}
+
+.iron .iron-hit,
+.iron .iron-stand-hit {
+  pointer-events: all;
+  fill: transparent;
+}
+
+.iron-hit {
+  cursor: grab;
+}
+
+.iron-stand-hit {
+  cursor: pointer;
+}
+
+.iron-base {
+  fill: #2c2c2e;
+  stroke: #48484a;
+  stroke-width: 1;
+}
+
+.iron-sponge {
+  fill: #c9a227;
+  opacity: 0.85;
+}
+
+.iron-coil {
+  fill: none;
+  stroke: #8e8e93;
+  stroke-width: 1.5;
+}
+
+.iron-cable {
+  fill: none;
+  stroke: #636366;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  opacity: 0.6;
+}
+
+.iron-bit {
+  fill: #c9ccd1;
+}
+
+.iron-shaft {
+  stroke: #9a9ea6;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.iron-guard {
+  stroke: #636366;
+  stroke-width: 8;
+}
+
+.iron-handle {
+  stroke: #3a3a3c;
+  stroke-width: 11;
+  stroke-linecap: round;
+}
+
+.iron-ridge {
+  stroke: #1c1c1e;
+  stroke-width: 1.5;
+}
+
+/* In hand, it's hot: its tip glows. */
+.iron-glow {
+  fill: var(--hot);
+  opacity: 0.35;
+}
+
+.iron-tip {
+  fill: #ffd60a;
+}
+
+/* Beside the stand: gets the iron out, or puts it away (its stand and all off the board). */
+.iron-toggle {
+  position: absolute;
+  bottom: 5px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.iron-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke-linecap: round;
+}
+
+.iron-toggle-bit {
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.iron-toggle-handle {
+  stroke: currentColor;
+  stroke-width: 4;
+}
+
+.iron-toggle.on {
+  color: var(--muted);
+}
+
+.iron-toggle:hover {
+  color: var(--text);
+}
+
+.board-cut {
+  margin-top: 8px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.board-cut.on {
+  border-color: var(--holo);
+  color: var(--holo);
+}
+
+.board-card-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.board-card-row .board-cut {
+  margin-top: 0;
+}
+
+.board-card-label {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.board-width {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.board-width.on {
+  background: var(--fill-raised);
+  color: var(--text);
+}
+
+/* A PCB's copper: pads round its parts' legs, tracks between them (the mask over them, as copper looks on a green board). */
+.pcb-pad {
+  fill: #c9a24a;
+}
+
+.pcb-track-copper {
+  fill: none;
+  stroke: #5fb36e;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pcb-track-copper.draft {
+  stroke: var(--holo);
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+.pcb-track-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-linecap: round;
+  cursor: pointer;
+}
+
+.pcb-track.picked .pcb-track-copper {
+  stroke: var(--holo);
+}
+
+.board.drawing-tracks .pin-group,
+.board.drawing-tracks .pin-group * {
+  cursor: crosshair;
+}
+
+/* A part on a circuit board is small, true size: its label in smaller type, its pins the size of its legs. */
+.part.on-board .label,
+.part.on-board .value,
+.part.on-board .sign,
+.part.on-board .temperature {
+  font-size: 6.5px;
+}
+
+.temperature.on-board {
+  font-size: 6px;
+}
+
+/* A lit LED on a circuit board: its lens glows its own size. */
+.led-lens-light {
+  fill: var(--led);
+  pointer-events: none;
+}
+
+.pin-group.on-board .pin,
+.pin-group.on-board.connected .pin,
+.pin-group.on-board.open .pin {
+  r: 0.9px;
+  stroke-width: 0.4;
+}
+
+.pin-group.on-board.lit .pin,
+.pin-group.on-board.on-net .pin {
+  r: 1.4px;
+}
+
+.pin-group.on-board .pin-hit {
+  r: 2.6px;
+}
+
+/* A part on a circuit board, seen from above, true size. Colours are stand-ins (the 3D models have measured ones). */
+.footprint .fp-leg {
+  fill: #b9b9be;
+  stroke: #6c6c70;
+  stroke-width: 0.15;
+}
+
+.footprint .fp-lead {
+  stroke: #b9b9be;
+  stroke-width: 0.55;
+}
+
+.footprint .fp-body {
+  stroke: rgb(0 0 0 / 0.35);
+  stroke-width: 0.15;
+}
+
+.fp-resistor-body {
+  fill: #d8c29d;
+}
+
+.fp-dark {
+  fill: #232326;
+}
+
+.fp-band,
+.fp-stripe {
+  fill: #c9c9cc;
+}
+
+.fp-led-body {
+  fill: rgb(255 69 58 / 0.75);
+}
+
+.fp-capacitor-body {
+  fill: #1f3f86;
+}
+
+.fp-knob-body {
+  fill: #2c4f8a;
+}
+
+.fp-shaft {
+  fill: #b9b9be;
+}
+
+.fp-slider,
+.fp-cap {
+  fill: #3a3a3e;
+}
+
+.fp-carrier {
+  fill: #0f4a1f;
+}
+
+.fp-can {
+  fill: #b7b7bb;
+}
+
+/* SparkFun's boards are red: a stand-in colour, as all of these are. */
+.fp-sparkfun {
+  fill: #a4161e;
+}
+
+.fp-hole {
+  fill: #1b1b1d;
+}
+
+.fp-print {
+  fill: #e4e3cf;
+  font-family: var(--sans);
+  font-size: 2.2px;
+  text-anchor: middle;
+}
+
+/* A board's own printing by its pins (silkscreen): small, white. */
+.fp-silk {
+  fill: #f1f0e6;
+  font-family: var(--mono);
+  font-size: 1.05px;
+  font-weight: 600;
+}
+
+.part.selected .footprint .fp-body {
+  stroke: var(--holo);
+  stroke-width: 0.3;
+}
+
+/* Over the board, top middle: which kind of circuit board a drag draws. */
+.board-tools {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 1;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  transform: translateX(-50%);
+}
+
+.board-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 5px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .board-tool:hover {
+    color: var(--text);
+  }
+}
+
+.board-tool.on {
+  background: var(--fill-raised);
+  color: var(--text);
+}
+
+.board-tool .palette-icon {
+  width: 22px;
+  height: 22px;
+}
+
+@media (pointer: coarse) {
+  .board-tool {
+    min-height: 44px;
+  }
+}
+
+/* A narrow board: the kinds by their pictures alone (each still says its name when pointed at). */
+@media (max-width: 1100px) {
+  .board-tool {
+    padding: 3px 5px;
+  }
+
+  .board-tool-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+.board-hint {
+  position: absolute;
+  top: 58px;
+  left: 50%;
+  z-index: 1;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* A circuit board in the Inspector: what's on it. */
+.board-on {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.hole-tip {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  gap: 2px;
+  max-width: 300px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12.5px;
+  pointer-events: none;
+}
+
+.hole-tip strong {
+  font-weight: 500;
+}
+
+.hole-tip span {
+  color: var(--muted);
+}
+
+.hole-tip .hole-tip-in {
+  color: var(--text);
+}
+
+.hole-tip .hole-tip-volts {
+  color: var(--holo);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Bottom middle of the board: the things to check, opening to the list. */
+.board-checks {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: min(420px, calc(100% - 24px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.board-checks > * {
+  pointer-events: auto;
+}
+
+.board-checks-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--hot) 45%, var(--line));
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.board-checks-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--hot);
+  color: #000;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.board-checks-list {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  list-style: none;
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.6);
+}
+
+.board-checks-list button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .board-checks-list button:hover {
+    background: var(--fill);
+  }
+}
+
+.board-checks-list strong {
+  font-weight: 500;
+  color: var(--hot);
+}
+
+.board-checks-list span {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* A kind of board's icon, on its tile. */
+.bi-body {
+  fill: #9c7446;
+}
+
+.breadboard .bi-body {
+  fill: #e9e8e3;
+}
+
+.pcb .bi-body {
+  fill: #15532f;
+}
+
+.bi-channel {
+  stroke: #b9b8b2;
+  stroke-width: 1.2;
+}
+
+.bi-plus {
+  stroke: #d63a2f;
+  stroke-width: 0.8;
+}
+
+.bi-minus {
+  stroke: #26262a;
+  stroke-width: 0.8;
+}
+
+.bi-strip {
+  fill: #c98b5a;
+}
+
+.bi-trace {
+  fill: none;
+  stroke: #d9a441;
+  stroke-width: 1.4;
+}
+
+.bi-hole {
+  fill: #2a2016;
+}
+
+.breadboard .bi-hole {
+  fill: #48484a;
+}
+
+/* The parts box: a search, then the parts by group, each group folding away. */
+.parts-box {
+  display: grid;
+  gap: 10px;
+}
+
+.parts-search,
+.picker-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--fill);
+  outline: none;
+  transition: border-color 150ms ease;
+}
+
+.parts-search:focus {
+  border-color: var(--faint);
+}
+
+.parts-search::placeholder,
+.picker-search input::placeholder {
+  color: var(--faint);
+}
+
+.parts-none,
+.picker-none {
+  margin: 4px 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.parts-group {
+  display: grid;
+  gap: 8px;
+}
+
+.parts-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 2px 2px;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .parts-group-head:hover {
+    color: var(--text);
+  }
+}
+
+.parts-group-chevron {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 150ms var(--ease-out);
+}
+
+.parts-group-head[aria-expanded='false'] .parts-group-chevron {
+  transform: rotate(-90deg);
+}
+
+.parts-group-count {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.palette-value {
+  margin-top: -3px;
+  font-size: 11px;
+  color: var(--holo);
+}
+
+/* + Add part, first in the board's tool row; a gap between it and the view's own buttons. */
+.zoom .add-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.zoom .add-part[aria-expanded='true'] {
+  background: var(--fill-raised);
+}
+
+.zoom .add-part:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+
+.zoom-gap {
+  width: 1px;
+  margin: 4px 3px;
+  background: var(--line);
+}
+
+/* The Add part picker: under the board's tool row, top right. */
+.part-picker {
+  position: absolute;
+  top: 54px;
+  right: 12px;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  width: min(520px, calc(100% - 24px));
+  max-height: calc(100% - 66px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 0.7);
+  overflow: hidden;
+  transform-origin: top right;
+  animation: menu-in 140ms var(--ease-out);
+}
+
+.picker-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.picker-search svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.picker-search input {
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  font-size: 15px;
+}
+
+.picker-body {
+  display: flex;
+  min-height: 0;
+  overflow: auto;
+}
+
+.picker-browse {
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+}
+
+.picker-browse h4 {
+  margin: 0 0 6px 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.picker-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.picker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--fill);
+  font-size: 13px;
+  cursor: grab;
+  touch-action: none;
+  transition:
+    border-color 150ms ease,
+    opacity 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .picker-chip:hover {
+    border-color: var(--faint);
+  }
+}
+
+.picker-chip .palette-icon,
+.picker-result .palette-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.picker-chip.carried,
+.picker-result.carried {
+  opacity: 0.5;
+}
+
+.picker-results {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+}
+
+.picker-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.picker-result.on {
+  background: var(--fill-raised);
+}
+
+.picker-result-name {
+  display: grid;
+  font-size: 14px;
+}
+
+.picker-value {
+  font-size: 12px;
+  color: var(--holo);
+}
+
+.picker-result kbd {
+  margin-left: auto;
+}
+
+.picker-detail {
+  flex: none;
+  width: 180px;
+  padding: 14px;
+  border-left: 1px solid var(--line);
+}
+
+.picker-detail .palette-icon {
+  width: 64px;
+  height: 64px;
+}
+
+.picker-detail h3 {
+  margin: 8px 0 4px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.picker-detail p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.picker-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--faint);
+}
+
+@media (max-width: 560px) {
+  .picker-detail {
+    display: none;
+  }
+}
+
+/* The Project list: everything on the board, by group. */
+.pane-project {
+  padding: 12px;
+}
+
+.project-list {
+  display: grid;
+  gap: 14px;
+}
+
+.project-list h3 {
+  display: flex;
+  align-items: center;
+  margin: 0 2px 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.project-list ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .project-row:hover {
+    background: var(--fill);
+  }
+}
+
+.project-row.picked {
+  background: var(--fill-raised);
+}
+
+.project-row .palette-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.project-label {
+  flex: none;
+  min-width: 34px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.project-what {
+  display: grid;
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.project-value {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-count {
+  margin: 0 2px;
+  font-size: 12px;
+  color: var(--faint);
+}
+
 /* Build mode: what's selected */
 .inspector {
   display: flex;
@@ -2219,6 +3531,13 @@ kbd {
 
 .inspector h2 {
   margin: 0;
+}
+
+.inspector-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .inspector-blurb,
@@ -4718,4 +6037,92 @@ a.lesson-card:active {
 /* A servo's arm, pointing where it's turned to */
 .servo-arm {
   stroke-width: 4;
+}
+
+/* A car's chassis: a smoked acrylic plate with rows of fixing holes. Colours are stand-ins. */
+.chassis .ch-body {
+  fill: #2b3440;
+  stroke: #4a5666;
+  stroke-width: 0.4;
+}
+
+.ch-hole {
+  fill: #151a21;
+}
+
+.board-icon.chassis .bi-body {
+  fill: #2b3440;
+  stroke: #4a5666;
+}
+
+.board-icon .bi-wheel {
+  fill: #e8e8ea;
+}
+
+/* The Drive window: the car's room in 3D, its readings and buttons over it. */
+.pane-drive {
+  position: relative;
+  height: 100%;
+  min-height: 320px;
+  overflow: hidden;
+}
+
+.drive {
+  position: absolute;
+  inset: 0;
+}
+
+.drive-hud {
+  position: absolute;
+  inset: 8px 8px auto 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.drive-hud > * {
+  pointer-events: auto;
+}
+
+.drive-readings {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 12px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgb(15 16 19 / 78%);
+  font-size: 12px;
+}
+
+.drive-readings dt {
+  color: var(--muted, #9a9aa0);
+}
+
+.drive-readings dd {
+  margin: 0;
+  font-family: var(--mono, monospace);
+}
+
+.drive-problems,
+.drive-note {
+  max-width: 340px;
+  margin: 0;
+  padding: 8px 10px 8px 24px;
+  border-radius: 8px;
+  background: rgb(15 16 19 / 78%);
+  font-size: 12px;
+}
+
+.drive-note {
+  padding-left: 10px;
+}
+
+.drive-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }

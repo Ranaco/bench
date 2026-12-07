@@ -7,6 +7,7 @@ import type { HeatWindow, KindHeat } from '../sim/heat';
 import type { Circuit, Code, ModuleId, Node, Part } from '@bench/engine';
 import type { PartKind, PlacedPart } from '../builder/board';
 import type { ChipReadout, ChipPin, PartReading, ServoSignal, Trace } from '../sim/readings';
+import type { PartGroup } from './groups';
 
 /** A part's settings, as saved with the board. */
 export type Props = Readonly<Record<string, string | number>>;
@@ -75,6 +76,10 @@ export interface KindModel<P extends Part = Part, M = unknown> {
   /** What its tile in the Parts window says, when the name is too long for a tile. */
   readonly tile?: string;
   readonly blurb: string;
+  /** The group it's found under in the parts box and the Add part picker; left out, it's never offered (a junction). */
+  readonly group?: PartGroup;
+  /** Other words people use for it, which find it in a search: "light" for an LED, "pot" for a knob. */
+  readonly aliases?: readonly string[];
   readonly pins: readonly PinDef[];
   readonly box: Box;
   /** Its name goes above it even though it's tall: there's no room beside it (pins all the way down both sides). */
@@ -128,6 +133,7 @@ export const PLAIN: Omit<PartReading, 'amps' | 'volts' | 'watts' | 'written'> = 
   driver: undefined,
   chip: undefined,
   servo: undefined,
+  axle: undefined,
   flips: undefined,
   glowing: undefined,
   peakAmps: undefined,

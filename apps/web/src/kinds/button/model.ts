@@ -6,6 +6,8 @@ export const button = defineKind<SwitchModel>({
   name: 'Push button',
   tile: 'Button',
   blurb: 'Connects its two pins only while it’s held down',
+  group: 'controls',
+  aliases: ['push', 'pushbutton', 'tact', 'tactile', 'momentary', 'press'],
   pins: [
     { id: 'a', x: -60, y: 0, name: 'left' },
     { id: 'b', x: 60, y: 0, name: 'right' },

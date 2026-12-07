@@ -5,6 +5,8 @@ export const diode = defineKind<DiodeModel>({
   kind: 'diode',
   name: 'Diode',
   blurb: 'Lets current through one way only, anode to cathode: your LED without the light',
+  group: 'chips',
+  aliases: ['1n4007', 'rectifier', 'flyback', 'one way'],
   pins: [
     { id: 'anode', x: 0, y: -60, name: 'anode (+)' },
     { id: 'cathode', x: 0, y: 60, name: 'cathode (−), the band' },

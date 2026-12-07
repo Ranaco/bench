@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PinRef, PlacedPart, WireDoc } from '../../builder/board';
+import type { CircuitBoardDoc } from '../../layout/doc';
 import type { Point } from '../../geometry';
 import type { Lens } from '../../builder/lens';
 import type { Light } from '../../builder/light';
@@ -16,7 +17,11 @@ interface Board3dProps {
   readonly parts: readonly PlacedPart[];
   /** Its wires: each drawn as a jumper in 3D, from pin to pin. */
   readonly wires: readonly WireDoc[];
+  /** The circuit boards on the table: slabs, which the parts on them stand on. */
+  readonly circuitBoards: readonly CircuitBoardDoc[];
   readonly selected: readonly string[];
+  /** The circuit boards selected: their slabs glow, as a selected part's model does. */
+  readonly selectedBoards: readonly string[];
   readonly selectedWires: readonly string[];
   /** The part whose model is under the pointer. */
   readonly hovered: string | undefined;
@@ -33,7 +38,17 @@ interface Board3dProps {
   /** The parts whose pins show as points to wire from: every part's, while a wire is being drawn. */
   readonly pads: readonly string[] | 'all';
   /** A wire being drawn in 3D. */
-  readonly draft: { readonly from: PinRef; readonly to: PinRef | undefined; readonly at: Point } | undefined;
+  readonly draft:
+    | {
+        /** Where it starts: a pin, or (a hole in a circuit board's top) a spot, drawing units, `up` above the table. */
+        readonly from: PinRef | undefined;
+        readonly fromSpot?: { readonly x: number; readonly y: number; readonly up: number };
+        /** Where it would land: a pin, or a hole's spot; else the pointer, on the table. */
+        readonly to: PinRef | undefined;
+        readonly toSpot?: { readonly x: number; readonly y: number; readonly up: number };
+        readonly at: Point;
+      }
+    | undefined;
   /**
    * The piece of a model the pointer is on, and where the pointer came onto it: looked through, or on the part in
    * focus. Its card goes there.
@@ -53,7 +68,7 @@ const idsOf = (joined: string): Set<string> => new Set(joined === '' ? [] : join
  * comes with it. It draws only when the camera, the parts, the live circuit or the selection change, never in a loop.
  */
 export default function Board3d(props: Board3dProps) {
-  const { tilt, sim, parts, wires, selected, selectedWires, hovered, held, lifter, trace, light, lens, pads, draft, pointed, focus, onStanding } = props;
+  const { tilt, sim, parts, wires, circuitBoards, selected, selectedBoards, selectedWires, hovered, held, lifter, trace, light, lens, pads, draft, pointed, focus, onStanding } = props;
   const holder = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<BoardScene | undefined>(undefined);
   const draw = useRef<() => void>(() => undefined);
@@ -172,6 +187,14 @@ export default function Board3d(props: Board3dProps) {
       draw.current();
     });
   }, [scene, parts, wires, selectedKey, selectedWiresKey, hovered, heldKey, lifter, trace, padsKey, draftKey]);
+
+  // The circuit boards, as thick as they are; the ones selected glowing.
+  const selectedBoardsKey = selectedBoards.join(' ');
+  useEffect(() => {
+    if (!scene) return;
+    scene.setCircuitBoards(circuitBoards, new Set(selectedBoardsKey === '' ? [] : selectedBoardsKey.split(' ')));
+    draw.current();
+  }, [scene, circuitBoards, selectedBoardsKey]);
 
   // The sun, wherever the light dial puts it.
   useEffect(() => {

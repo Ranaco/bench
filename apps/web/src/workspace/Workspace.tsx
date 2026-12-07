@@ -1,6 +1,8 @@
 import type { DockviewApi } from 'dockview-react';
-import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { PALETTE } from '../builder/catalog';
+import { ALL_BOARD_KINDS, type BoardKind } from '../layout/boards';
+import { announce, withdraw } from '../builder/seat';
 import { SessionContext, useSession, useSessionState, type SessionSource } from '../builder/session';
 import type { Lesson } from '../lessons/lessons';
 import { LessonContext, useLessonProgress } from '../lessons/progress';
@@ -8,17 +10,23 @@ import { Dock } from './Dock';
 import { openWindow, type Mode, type WindowId } from './layout';
 import { ShowWindowContext } from './show';
 import { WindowsMenu } from './WindowsMenu';
+
+/** A lesson with no circuit boards of its own. */
+const NO_BOARDS: readonly BoardKind[] = [];
 import {
   BoardWindow,
   CodeWindow,
   GraphWindow,
   InspectorWindow,
+  IronWindow,
   LessonWindow,
   MeterWindow,
   PartsWindow,
+  ProjectWindow,
   SerialWindow,
   SpecWindow,
   View3dWindow,
+  DriveWindow,
 } from './windows';
 
 /** Below this width the windows stack in one scrolling column instead of docking. */
@@ -43,11 +51,14 @@ function useMediaQuery(query: string): boolean {
  */
 export function Workspace({
   lesson,
+  project,
   source,
   nav,
   actions,
 }: {
   readonly lesson: Lesson | undefined;
+  /** The project open, by its folder name: in Build. */
+  readonly project?: string;
   /** Where the board comes from and is saved, and how its parts and programs run. */
   readonly source: SessionSource;
   readonly nav: ReactNode;
@@ -55,12 +66,26 @@ export function Workspace({
   readonly actions?: ReactNode;
 }) {
   const mode: Mode = lesson ? 'lessons' : 'build';
-  const session = useSessionState(source, lesson?.parts ?? PALETTE);
+  // Circuit boards are Build's: a lesson keeps to its own parts, and its own boards if it has any (Lesson 11's chassis).
+  // A board copied in Build isn't pasted where it isn't.
+  const boards = lesson ? (lesson.boards ?? NO_BOARDS) : ALL_BOARD_KINDS;
+  const session = useSessionState(source, lesson?.parts ?? PALETTE, boards);
   const progress = useLessonProgress(lesson, session.sim, session.board, session.meter);
   const narrow = useMediaQuery(NARROW);
   const [api, setApi] = useState<DockviewApi | undefined>(undefined);
   // The stacked layout closes the dock: forget its controls, so going wide again waits for the new dock's.
   if (narrow && api) setApi(undefined);
+  // What's open, said after every change drawn (once the circuit has it): for Claude's control channel (builder/seat.ts).
+  const [owner] = useState(() => ({}));
+  useEffect(() => {
+    announce(owner, { scope: lesson ? { kind: 'lesson', id: lesson.id, title: lesson.title } : { kind: 'project', slug: project ?? '' }, session, boards });
+  });
+  useEffect(
+    () => () => {
+      withdraw(owner);
+    },
+    [owner],
+  );
   const showWindow = (id: WindowId) => {
     if (api) openWindow(api, id);
     else document.getElementById(`stack-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -132,6 +157,28 @@ function Stacked3d() {
   );
 }
 
+/** The Drive window on a phone: closed until you open it, as Part in 3D is; there only while there's a car on the board. */
+function StackedDrive() {
+  const [open, setOpen] = useState(false);
+  return (
+    <section id="stack-drive" className={`stack-card${open ? ' stack-3d' : ''}`} aria-label="Drive">
+      <div className="stack-3d-head">
+        <h2>Drive</h2>
+        <button
+          type="button"
+          className="ghost"
+          onClick={() => {
+            setOpen(!open);
+          }}
+        >
+          {open ? 'Close it' : 'Open it'}
+        </button>
+      </div>
+      {open ? <DriveWindow /> : <p className="stack-3d-note">Your car on its floor, driving as you built it.</p>}
+    </section>
+  );
+}
+
 /**
  * Phones and narrow windows: every window in one column, the page scrolling as usual. The Serial Monitor joins them
  * while there's an ESP32 on the board (a program to print anything).
@@ -140,6 +187,7 @@ function Stacked({ mode }: { readonly mode: Mode }) {
   const { sim } = useSession();
   // Just whether there's a program: this re-renders when one comes or goes, not every frame.
   const programmed = useSyncExternalStore(sim.subscribe, () => sim.getSnapshot().program !== undefined);
+  const car = useSyncExternalStore(sim.subscribe, () => sim.getSnapshot().vehicle !== undefined);
   return (
     <main className="stacked">
       {mode === 'lessons' && (
@@ -151,10 +199,13 @@ function Stacked({ mode }: { readonly mode: Mode }) {
         <BoardWindow />
       </section>
       <Stacked3d />
+      {car && <StackedDrive />}
       {(
         [
           ['parts', 'Parts', PartsWindow],
+          ['project', 'Project', ProjectWindow],
           ['meter', 'Meter', MeterWindow],
+          ...(mode === 'build' ? ([['iron', 'Soldering iron', IronWindow]] as const) : []),
           ['inspector', 'Inspector', InspectorWindow],
           ...(programmed ? ([['serial', 'Serial Monitor', SerialWindow]] as const) : []),
           ['spec', 'Spec sheet', SpecWindow],

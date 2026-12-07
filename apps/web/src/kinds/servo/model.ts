@@ -9,6 +9,8 @@ export const servo = defineKind<ServoModel>({
   name: 'Servo',
   blurb:
     'A hobby servo: a motor, gears and a position sensor in one case. The width of the pulses on its signal wire says where its arm points, and it holds it there',
+  group: 'output',
+  aliases: ['sg90', 'steering', 'arm', 'angle'],
   // As its three wires come out of the case: brown, red, orange.
   pins: [
     { id: 'gnd', x: -60, y: -20, name: 'GND (brown)' },

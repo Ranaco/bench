@@ -77,6 +77,8 @@ export const esp32 = defineKind<Esp32Model, ChipMemo>({
   name: 'ESP32 board',
   tile: 'ESP32',
   blurb: 'An ESP32-DevKitC: a microcontroller that runs your program, powered from USB or a battery on its 5V pin',
+  group: 'chips',
+  aliases: ['microcontroller', 'mcu', 'brain', 'arduino', 'devkit', 'controller', 'chip', 'wifi'],
   pins: ESP32_PINS.map(({ id, name, x, y }) => ({ id, name, x, y })),
   box: { x: -ESP32_BODY.halfX - 20, y: -ESP32_BODY.halfY, width: 2 * ESP32_BODY.halfX + 40, height: 2 * ESP32_BODY.halfY },
   labelAbove: true,

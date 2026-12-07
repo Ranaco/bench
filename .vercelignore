@@ -1,6 +1,9 @@
 # Built on Vercel from the source alone. Never upload your home folder's settings (bench.local.json names it), and a
 # build made from it would carry your own lesson code: Vercel can't see that folder, so its build is a clean Bench.
 bench.local.json
+# The voice assistant's settings (its working folder): this machine's, never the site's.
+bench.assistant.local.json
+__pycache__
 .env*
 node_modules
 dist

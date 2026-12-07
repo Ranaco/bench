@@ -3,9 +3,17 @@ import { bandsFor } from '../../bands';
 import { formatSI } from '../../format';
 import { RESISTOR_VALUES } from './model';
 
+/** Where a value sits among the kit's: its own stop, or (one set some other way) the stop nearest it. */
+function stopOf(ohms: number): number {
+  const exact = RESISTOR_VALUES.indexOf(ohms);
+  if (exact >= 0 || ohms <= 0) return Math.max(0, exact);
+  const off = (one: number) => Math.abs(Math.log(one / ohms));
+  return RESISTOR_VALUES.reduce((best, one, i) => (off(one) < off(RESISTOR_VALUES[best]) ? i : best), 0);
+}
+
 /** Picks a value from the kit's resistors, with its colour bands. */
 export function ResistorPicker({ ohms, onChange }: { readonly ohms: number; readonly onChange: (ohms: number) => void }) {
-  const index = Math.max(0, RESISTOR_VALUES.indexOf(ohms));
+  const index = stopOf(ohms);
   const last = RESISTOR_VALUES.length - 1;
   const bands = bandsFor(ohms);
   const label = formatSI(ohms, 'Ω', { trim: true });

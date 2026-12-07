@@ -34,6 +34,11 @@ const EDGE = 0.45;
 export const SOFT = 0.35;
 /** The grey a wire's copper is drawn in: solid, so a thin strand reads, and short of white, which current's dots are. */
 export const XRAY_WIRE = '#bababa';
+/**
+ * How much light each face of a circuit board's metal adds, on the screen's scale: a strip's top and underside
+ * together are a plain grey, and a part over it still shows, added on top.
+ */
+const PLATE = 0.14;
 
 const PLAIN = 'vec3 outgoingLight = diffuseColor.rgb * matcapColor.rgb;';
 const MAIN = 'void main() {';
@@ -72,6 +77,11 @@ export class XrayLook {
   readonly copies: BatchLook;
   /** What a wire's copper wears: plain grey, solid. */
   readonly wire = new THREE.MeshBasicMaterial({ color: XRAY_WIRE, toneMapped: false });
+  /**
+   * What a circuit board's metal wears (boardMetal.ts): the same light, but as strong whichever way it's turned. A
+   * stripboard's strip seen from above is all face and no edge, and in the parts' finish all but vanished.
+   */
+  readonly plate: THREE.MeshBasicMaterial;
   /** What a piece that's only light or print wears: nothing. An X-ray shows neither. */
   readonly nothing = new THREE.MeshBasicMaterial({ visible: false });
 
@@ -82,11 +92,18 @@ export class XrayLook {
     this.soft = this.finish(full * SOFT);
     const white = this.finish(1);
     this.copies = { oneSided: white, twoSided: white };
+    this.plate = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(PLATE, PLATE, PLATE, THREE.SRGBColorSpace), ...this.adding() });
+    if (this.drawn) {
+      this.plate.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(ON_SCREEN, COVER);
+      };
+      this.plate.customProgramCacheKey = () => 'xray-plate';
+    }
   }
 
-  private finish(strength: number): THREE.MeshMatcapMaterial {
-    const material = new THREE.MeshMatcapMaterial({
-      color: new THREE.Color(strength, strength, strength),
+  /** How every x-ray finish is drawn: light added to what's behind it, through everything. */
+  private adding() {
+    return {
       side: THREE.DoubleSide,
       // Both sides in one go: three draws a see-through two-sided piece twice (backs, then fronts) so one hides the
       // other in the right order, and here neither hides anything.
@@ -104,7 +121,11 @@ export class XrayLook {
       blendEquationAlpha: THREE.AddEquation,
       blendSrcAlpha: this.drawn ? THREE.OneFactor : THREE.ZeroFactor,
       blendDstAlpha: THREE.OneFactor,
-    });
+    } as const;
+  }
+
+  private finish(strength: number): THREE.MeshMatcapMaterial {
+    const material = new THREE.MeshMatcapMaterial({ color: new THREE.Color(strength, strength, strength), ...this.adding() });
     if (!this.drawn) return material;
     material.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader.replace(PLAIN, XRAY).replace(ON_SCREEN, COVER);
@@ -120,6 +141,6 @@ export class XrayLook {
   }
 
   dispose(): void {
-    for (const material of [this.dense, this.soft, this.copies.oneSided, this.wire, this.nothing]) material.dispose();
+    for (const material of [this.dense, this.soft, this.copies.oneSided, this.wire, this.plate, this.nothing]) material.dispose();
   }
 }

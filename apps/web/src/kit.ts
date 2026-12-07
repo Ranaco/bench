@@ -27,12 +27,16 @@ export const SUPPLIES: readonly Supply[] = [
   { id: '9v', label: '9 V', detail: '9 V battery', ...ENERGIZER_522 },
 ];
 
-/** The values in a beginner's resistor kit (the E6 series), after 0: a plain jumper wire instead of a resistor. */
+/**
+ * The values in a beginner's resistor kit (the E6 series), after 0: a plain jumper wire instead of a resistor. And
+ * 5.1 kΩ (E24), what a USB-C board puts from each CC pin to GND to ask for power (engine: parts/usb-c.ts).
+ */
 export const RESISTOR_STOPS: readonly number[] = [
   0,
   ...[10, 100, 1000, 10000].flatMap((decade) => [1, 1.5, 2.2, 3.3, 4.7, 6.8].map((m) => Math.round(m * decade))),
   100000,
-];
+  5100,
+].sort((a, b) => a - b);
 
 /** Points read off the Kingbright WP7113ID datasheet's "forward current vs. forward voltage" graph. */
 export const DATASHEET_POINTS: readonly IvPoint[] = [

@@ -65,12 +65,113 @@ Pop-out windows (a window in its own browser window, for a second screen) are no
 
 ## On the board
 
-- Drag a part from **Parts** onto the board, or click it to drop one in the middle of the view.
+- **Add part** (top right of the board, or <kbd>+</kbd> or <kbd>/</kbd> with the pointer over the board) finds any
+  part as you type: by its name, by the plain word for it ("light" finds the LED, "pot" the knob, "brain" the
+  ESP32), or by the value you want ("1k" is a resistor already set to 1 kΩ, "470uf" a capacitor, "9v" a 9 V
+  battery, "tt" the TT gear motor). Every word typed has to match. Before you type it offers the parts you added
+  last, the kinds already on the board, and every part by group. <kbd>Enter</kbd> or a click puts it where the
+  pointer was (or in the middle of the view); drag it to put it somewhere else.
+- **Parts** has the same groups, folding away (remembered), with a search at the top: drag a part onto the board, or
+  click it to drop one in the middle of the view.
+- **Circuit boards** (in Build): pick Breadboard, Perfboard, Stripboard or PCB in the row over the board, then drag a
+  rectangle on the board: the circuit board fills it, true size, beside your parts. A breadboard is as long as the
+  drag in whole columns and as wide as a breadboard is (with power rails if drawn wide enough), laid out as BusBoard's
+  BB830, BB400 and BB170 are (holes 2.54 mm apart, 7.62 mm across the channel). A perfboard or stripboard is the
+  rectangle in whole holes; a PCB, to the nearest 0.5 mm. Point at a hole and everything joined to it lights. On a
+  perfboard no hole is joined to another: a wire joins a leg by going into the leg's own hole (soldered to its pad,
+  0.15 mΩ of 63/37 solder: its resistivity from ALPHA's and Qualitek's sheets, the joint's shape Bench's estimate),
+  or by being drawn to the leg itself.
+  - **Soldering iron** (in Build). It stands in its stand at the bottom left of the board, by the meter's sockets, in
+    2D and 3D; the round button beside it puts it away (stand and all) or gets it out again. Take it up by its handle
+    (or <kbd>J</kbd>): in hand, its tip is at the pointer, its cable trailing back to the stand. On a stripboard or a
+    perfboard a leg, or a wire's end, through a hole is loose until it's soldered: joined to nothing, not its strip or
+    pad, nor a wire drawn straight to it, and the checks say which aren't soldered. Touch a hole with the iron's tip
+    to solder what's in it (again to take the solder off); draw it across holes to run a line of solder along them,
+    each soldered and joined to the next (a hole a quick drag skipped included). Its stand, <kbd>J</kbd> or
+    <kbd>Esc</kbd> puts it back. Solder shows on the board, in 2D and 3D, and through x-ray. The Soldering iron window
+    (a tab beside the Meter) counts the joints and bridges, and has *Solder them all*. A board drawn before the iron
+    keeps no joints: everything in its holes counts as soldered, as it always did, and the first time the iron's used
+    on it, what's in its holes is what's soldered (`layout/solder.ts`).
+  - Once drawn, a circuit board is handled as a part is. Its holes are like a part's pins (a press on one starts a
+    wire); the rest of it is like a part's body. Click it to select it: the Inspector says what it is, how big and
+    thick, what's on it, and has its own tools. Drag it to move it with everything on it, R turns it a quarter (its
+    parts, wires, cuts and tracks go round with it), Ctrl+C, Ctrl+V and Ctrl+D copy it with what's on it, and Delete
+    takes it away. It's in the Project list, a box drawn round it selects it, and right-click has its menu. In 3D,
+    click its slab: it glows as a selected part does, drags the same way, has a ring round it to turn it by, and a
+    handle above it to raise it off the table (on a chassis, say), with everything on it.
+  - Selected, it has handles at its corners and sides (in 3D, at its top's): drag one to resize it. Its holes stay where they are,
+    so what's in them stays in them, and it won't shrink past what's on it. A breadboard grows a column at a time;
+    dragged out across it gets power rails, dragged in it loses them (unless something's in them). A stripboard's
+    strips keep running the way they did.
+  - Moved over a board, a part follows the pointer a hole at a time, each leg into the hole under it (in 3D, a ring
+    marks each: blue in a hole, red where a leg misses one). A leg over the channel or off the edge isn't joined to
+    anything: it's drawn red, and the checks say so. A resistor's or diode's legs bend, as real leads do, to go into
+    the holes under them wherever they are, from a rail to a row, say (from about its body's length plus a
+    millimetre to 25 mm apart: Bench's estimates). The arrow keys move a part one hole; R turns it, its legs as
+    they are.
+  - Drop a part that goes into a board (a resistor, an LED, a chip…) onto one and its legs go into the nearest holes
+    that take them all: it's drawn as itself, seen from above, true size (and in 3D its model stands in those
+    holes). A part turns a quarter to fit if it has to (a chip to straddle the channel, an LED so its legs aren't in
+    one strip of five). Drag it off the board and it's a symbol again.
+  - Drag a wire from any pin into a hole, or from a hole: the board's strips join everything in them, with a
+    breadboard clip's contact resistance (0.5 mΩ, Global Specialties' figure; BusBoard publishes none) or a strip's
+    copper. Built on a breadboard, Lesson 1's loop lights its LED at the same 22.0 mA as drawn with wires.
+  - Over a circuit board, lines cross at the hole nearest the pointer, along its row and its column. Point at a hole
+    for its card: its row and column, the holes joined to it, what's in it, and its voltage.
+  - The voltmeter's leads go into holes too, as a real probe's tip does: one in an empty hole reads whatever its strip
+    joins. In a strip with nothing in it, the meter says its metal isn't joined to anything, so there's nothing to read.
+  - A stripboard's strips can be cut: select the board, press **Cut strips** and click a hole to cut its strip there,
+    as a track cutter does (click it again to join it).
+  - On a PCB, a part's pads go on the 0.05 in grid, and each leg is soldered to its pad with the iron. Select the
+    board, press **Draw tracks**, choose a width and drag anywhere on it, as on a real board's drawing: from a pad, a
+    track's end or bare board, to another (in 3D too, on the board's top, the track shown as it's drawn). The track
+    runs straight, then at 45°. It's 1 oz copper (34.8 µm thick), its resistance from its length and width. What
+    it joins is whatever copper it touches, now or once a part is put with a leg on it (`layout/islands.ts`): copper
+    that touches is joined, so a track run across another pad is a short, and the checks say so. Click a track for
+    its length, its resistance, the pads it touches, the current it carries (the most through any piece of it) and
+    what IPC-2221 says its width can carry warming 10 °C (a safe estimate), with a warning when it carries more.
+  - **USB-C power** (Power, in the Parts window): a **USB-C socket** goes only on a PCB (its six pins are pads on the
+    board's surface, true size, as KiCad's footprint for GCT's USB4125 has them: GND, VBUS, CC2, CC1, VBUS, GND down
+    the row, the same either way from the middle). A **power bank**'s Inspector plugs its cable into a socket, one way
+    up or the other (*Turn it over*), or unplugs it: three wires, VBUS, GND and CC. As a real USB-C port does, the
+    power bank gives 5 V only once something pulls its CC down through 5.1 kΩ for a tenth of a second; turned over,
+    its CC meets the socket's other CC pin, so a board with 5.1 kΩ on only one of them works one way up and not the
+    other. The plug touches the socket's contacts whether or not the socket's soldered; the board gets the power only
+    through pads that are.
+  - **USB-C breakout** (Power): for any board. SparkFun's USB-C Breakout (BOB-15100), true size from its board file:
+    a USB-C socket on a small board, its pins out to a row of six header pins 0.1 in apart (CC2, D+, D−, CC1, GND,
+    VBUS), so it goes into a breadboard, perfboard, stripboard or PCB like any part with legs. It has the 5.1 kΩ on
+    CC1 and on CC2 already, so a power bank plugged into it gives 5 V on its VBUS pin whichever way up: plug it in,
+    and use VBUS and GND for anything. D+ and D− are USB data, which Bench doesn't simulate. Its pin names are printed
+    beside its pins, as on the real board, kept the right way up however it's turned.
+  - **USB-C plug lead** (Power): a USB-C plug on a short cable that ends in two bare wires, red (VBUS) and black (GND).
+    Wire any supply to them and plug it into a socket or a breakout from its Inspector, as a power bank's cable is.
+    Its plug pulls CC up to VBUS through 56 kΩ, as a plain cable's does, so a board's 5.1 kΩ sees a supply; nothing
+    in it makes 5 V, so whatever's on its wires is what the board gets. Over the 5.5 V USB allows (a 9 V battery), the
+    lead and the socket say so: a 5 V board needs a regulator after a bigger battery, which is what a power bank is.
+  - A USB-C cable (a power bank's, a plug lead's) is drawn as a cable, in 2D and 3D, its plug in the socket's mouth;
+    its three wires (VBUS, GND, CC) are in the circuit but not drawn as wires.
+  - On a PCB, a track's end that touches nothing (short of a pad, on no other track) is ringed in red and listed in
+    the checks. To take a track away, click it and press Delete, or right-click it; with the track tool on, a click
+    on a track picks it and a drag draws a new one, and Delete never takes the PCB itself.
+  - Classic mistakes are listed over the board as you make them: a part bypassed (both legs in one strip), two of a
+    part's legs joined by a strip, a battery shorted (through the board's copper, or by a wire straight from its +
+    to its −, which it names), a leg that isn't in a hole, a leg or a wire's end not soldered, two things in one
+    hole (on a perfboard, two legs), a wire's end alone in a perfboard's hole (where it touches nothing), a track
+    over a pad it shouldn't touch, two tracks crossing.
+  - In 3D each circuit board is a slab as thick as the real one (a BB830 or BB400 8.5 mm, a BB170 9.4 mm, from
+    BusBoard's datasheets; the others 1.6 mm, the standard board), with its holes, strips and tracks on top, and a
+    breadboard's column numbers, row letters and + and − printed on it as on the real one. The
+    parts on it stand on its top, and wires lie over it, stepping up at its edges.
+- **Project** (a tab beside Parts) lists everything on the board by group, with each part's label, your name for it
+  and its value. Click one to select it and go to it; Ctrl- or Shift-click adds it to the selection.
 - Drag from one pin to another to wire them, or click one pin and then the other. Hollow pins have nothing
   attached: parts connect only through wires, never by touching.
 - **Tap into a wire anywhere**: drop a wire end on the middle of another wire, or press on a wire and drag a new
   one out of it. A dot (a junction) appears where they join. Delete the tap, or the dot, and the wire heals back
   into one.
+- Click a wire and its whole connection lights up: every wire and pin joined to it, all at one voltage. The
+  Inspector names everything on it and gives its voltage (with a ground on the board).
 - Click a part or a wire for what it's doing right now, and to change its value. Type a name for a part under its
   title ("Steering knob") and it shows on the board beside its label: *Steering knob · RV2*. The label stays,
   since Bench's messages use it; a name changes nothing electrical, and it's saved, copied and shared with the part.
@@ -88,7 +189,11 @@ Pop-out windows (a window in its own browser window, for a second screen) are no
 - **Select several**: Shift- or Ctrl-click to add or remove, or drag a box on empty board. Drag any selected
   part to move them all. <kbd>Ctrl</kbd> <kbd>A</kbd> selects everything; a click on empty board clears.
 - **Right-click** a part, a wire or the selection for what you can do with it: rotate, duplicate, copy, replace a
-  burnt part, delete. Right-click empty board to add a part right there, paste, select all, or fit the view.
+  burnt part, delete. Right-click empty board to add a part right there (a lesson's parts, or the ones you added
+  last and *Find a part…* for the rest), paste, select all, or fit the view.
+- **Switch wires** (<kbd>S</kbd>, in the Inspector or on right-click): on a part with two ends (an LED, a resistor, a
+  battery…), what's connected to one end goes to the other and the other way round: an LED wired the wrong way
+  round, put right. On a circuit board the part turns end for end, each leg into the hole the other was in.
 - <kbd>R</kbd> rotates, <kbd>⌫</kbd> deletes, the arrow keys nudge, <kbd>Ctrl</kbd> <kbd>D</kbd> duplicates,
   <kbd>Ctrl</kbd> <kbd>C</kbd> / <kbd>V</kbd> copy and paste (a copy keeps the wires between its parts), all on
   the whole selection. <kbd>Ctrl</kbd> <kbd>Z</kbd> undoes, <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd> redoes;
@@ -162,6 +267,22 @@ changes nothing (a test checks it to 9 digits). A tap never sits on a bend or a 
 onto the straight run, and one right on a pin lands on the pin. Click either half of a cut wire and the
 Inspector shows its own length and resistance.
 
+## A car
+
+Draw a **Car chassis** (Parts → Circuit boards): a 3 mm plate, at its true size. Whatever's on it rides on it:
+a **Steering axle** at the front (a part with no wires, its two wheels turned by the servo on the car), two TT
+motors at the back, each with a 65 mm wheel (the motor's Inspector: Wheel), and a battery, the ESP32 and the driver,
+loose or on a breadboard on the chassis. Open **Drive** (Windows → Drive) to watch it in a 3 × 2 m room with a cone
+in it: following it, from above, or looking round as you like. **Put it back** puts it where it started. Where it
+drives is never saved, and never an undo step.
+
+Its physics are Bench's own (`packages/engine/src/vehicle/`): a body on a flat floor, each tyre gripping as hard as
+the floor's grip times the weight on it and no harder (it slips past that), each driven wheel on its motor's shaft
+through the motor's gears (the motor feels the car, and the car the motor's rotor, 48² times as hard to turn as it is
+on its own), the front wheels steered by the axle, and the walls and the cone pushing back. A car against the wall
+spins its back wheels; it doesn't stall its motors. The weight of each part, and where the numbers come from, is in
+`apps/web/src/car/masses.ts`; what rides and where each wheel is, in `car/make.ts`.
+
 ## The board in 3D
 
 The buttons at the top-left of the Board (or <kbd>2</kbd> and <kbd>3</kbd>) switch it between the drawing and the
@@ -185,7 +306,10 @@ the same, by finger: drag empty table to turn the view, pinch to come closer, ta
   circuit measures; a temperature is given only where Bench models one.
 - **X-ray** (<kbd>X</kbd>). The board as a radiograph: everything see-through and grey, denser metal brighter,
   each wire its copper alone. Every part has insides to look at, drawn by Bench and said to be drawn; point at
-  one to see what it is.
+  one to see what it is. A circuit board shows what joins its holes: a breadboard's spring clips (one under each
+  column's five holes, one the length of each rail), a stripboard's copper strips broken at their cuts, a
+  perfboard's pads, a PCB's tracks (`three/board/boardMetal.ts`; the clips' sizes are Bench's, as no maker prints
+  them).
 - **Focus** (double-click a part, <kbd>F</kbd> with one selected, or *Focus on it* in its menu; in 2D too). The
   view goes down to the part where it stands, the rest of the board goes a little out of focus, and the whole
   circuit runs at a tenth of its speed. *Take it apart* lifts its pieces clear, there on the table (asked for in
@@ -279,6 +403,9 @@ packages/engine/src/
                                   (the switches, diodes and reading the pins are written for you)
   lesson-9-power/regulator.ts     your ESP32 board's regulator, regulate(): the volts it puts out for the volts
                                   coming in (its pass switch and its own draw are written for you)
+  lesson-10-steering/servo.ts     your servo's aim(): where its arm goes for the pulses it gets, at its own speed
+  lesson-11-car/axle.ts           your steering axle's steer(): how far each front wheel turns for the servo's arm
+                                  (Ackermann: the inner wheel more), and its stops
   parts/                          built in: battery, resistor, wire, ground, junction, supply, slide switch,
                                   electrolytic (your capacitor, plus the leak its datasheet allows), diode
 ```
@@ -378,6 +505,7 @@ is emptied first); everything not in the backup stays.
 | AA cells | Energizer E91 datasheet (EBC-1102Q): "150 to 300 milliohms (fresh)", the middle used; 1.5 V from its test curves. |
 | Wires | Worked out, not guessed: resistance = copper's resistivity (IEC 60028: 1.7241 × 10⁻⁸ Ω·m at 20 °C, +0.393 %/°C) × length ÷ cross-section (AWG sizes from ASTM B258). The "wire" setting is a 10 cm 22 AWG jumper, about 5.4 mΩ. |
 | USB | 5 V (the USB standard), through a 1 m cable with 28 AWG copper power wires: about 0.43 Ω, from the wire maths above. |
+| USB-C power | The CC rule a port follows: it pulls CC up with Rp, 56 kΩ to 5 V (Chromium's notes on USB-C, for default USB power; TI's TUSB320 does the same with an 80 µA source, datasheet SLLSEN9F §6.5); a sink pulls it down with Rd, 5.1 kΩ (TUSB320: 4.6–5.6 kΩ), holding it about 0.42 V; under 1.6 V it's attached (TUSB320's VTH_DFP_CC_USB, 1.51–1.64 V), once that's held for tCCDebounce, 100–200 ms (USB Type-C specification Table 4-31, as Zephyr's usbc_tc.h quotes it: Bench waits the least). Then 5 V through the same cable as USB above. Off, its VBUS switch is open (a gigohm: Bench's figure for "open") on a source at 0 V, so VBUS reads nothing and a board's own supply on VBUS isn't loaded. Its heat is what its cable and its CC pull-up lose. Not modelled: a powered cable's Ra, the port's current limit (a default-power port promises 500 or 900 mA; Bench's gives what's asked), and the socket's VBUS and GND pairs are joined even with nothing plugged in. The cable is drawn as a cable, its plug's nose in the socket's mouth; the plug's and the cable's sizes are drawn (no printed figure found). The socket: KiCad's footprint USB_C_Receptacle_GCT_USB4125-xx-x_6P_TopMnt_Horizontal (after GCT's drawing usb4125.pdf, which Bench couldn't read): pads 0.7–0.8 × 1.2 mm, the body 8.94 × 6.8 mm. Its height isn't printed and KiCad has no 3D model of it: drawn 3.2 mm. The power bank's case and cell are drawn, by eye. The breakout: SparkFun's board file for BOB-15100 (USB-C-Breakout.brd, v10, on SparkFun's GitHub): its outline, 21.59 × 12.7 mm; its header's pins and their order; R1 and R4, 5.1k 0603, from CC2 and CC1 to GND; the socket's outline and how far its mouth reaches past the edge (1.3 mm); its two 3.3 mm mounting holes. Its product page gives 22.1 × 14 × 4.9 mm overall. The board's thickness (1.6), the socket's height (the page's 4.9 less that), the header's size and the inside of the socket are drawn. SparkFun sells it without a header: Bench's has one soldered on. The plug lead: its plug's 56 kΩ pull-up to VBUS is a plain cable's Rp, as above; VBUS over 4.75–5.5 V, what USB 2.0 and 3.1 hold VBUS to at the connector (TI's TPS25810-Q1 datasheet, SLVSD95, power supply recommendations), is flagged. Its sleeve, wires and their ends are drawn, no one maker's. |
 | Slide switch | E-Switch EG1218 drawing (P040040 rev C, 10/30/07): SPDT, non-shorting, 0.2 A at 30 V DC, contact resistance 50 mΩ max, insulation resistance 100 MΩ min. Modelled at those limits: 50 mΩ closed, 100 MΩ open. |
 | Push button | E-Switch TL1105 datasheet (dated 2.28.2018), a 6 mm tact switch: 50 mA at 12 V DC, contact resistance 100 mΩ max, insulation resistance 100 MΩ min. Modelled at those limits. |
 | Estimates | LED and resistor heat capacities, and the resistor's burn temperature. Not on datasheets. |
@@ -420,35 +548,117 @@ A servo's pulses aren't drawn as a waveform: a 1–2 ms pulse is shorter than Be
 | 8 | Direction: a motor driver runs it both ways, coasts or brakes it, and makes PWM give half speed at half on | the motor driver (its logic yours) |
 | 9 | Power: the ESP32 off USB on a battery pack through its regulator; a worn pack, a TT motor starting on it, a brownout, and the fix | the regulator (its regulate() yours), the board's power path and brownout reset, the TT gear motor, AA packs fresh and worn |
 | 10 | Steering: a servo turned from a program, centred on its own pulse range, steered by the knob, and held between two limits | the servo (its aim() yours); Arduino's map() and constrain() |
-| 11 | The car: a TT motor drives it and a servo steers it, on the table in 3D | a robot body |
+| 11 | The car: TT motors drive it and a servo steers it, in a room in 3D (being built: the chassis, the steering axle and the Drive window are in) | the steering axle (its steer() yours), the chassis, the car's physics |
+| 12 | The remote: a second ESP32 with a thumbstick, sending to the car over ESP-NOW, and stopping it when it's out of touch | the thumbstick, ESP-NOW |
+| 13 | Your body: a car body you design in a CAD app (Onshape, Tinkercad), imported as an STL, weighed and driven | bodies from STL |
+
+## Claude drives Bench
+
+With the dev server running (`pnpm dev`) and Bench open in a browser, Claude can work it the way you would, one command
+a line, through `pnpm bench` (tools/bench.mjs):
+
+```
+pnpm bench "new Night light" "board breadboard at 0,0 size 165.1x54.6" "add usbcbreakout into BB1 a27 pin vbus"
+pnpm bench -f lamp.bench          a script, one command a line (# starts a comment)
+pnpm bench help                   every command
+```
+
+Things are named as the board names them: parts by label (`R1`, `USB1`), pins after a dot (`USB1.vbus`), holes after
+their board (`BB1 e15`), tracks by number (`PCB1.T2`); distances are millimetres. It opens, makes and lists projects,
+opens lessons, adds, moves, turns and deletes parts, wires them, draws circuit boards and tracks, solders, plugs USB-C
+cables in, and reads the board back: every part's Inspector, the wires, the checks. A command that can't be done is
+refused in plain words and stops the script; each change is one undo step.
+
+You see it happen: a glowing pointer named Claude takes each part from its tile in the Parts window (scrolling to it,
+as you would) and puts it down,
+draws wires from pin to pin and boards corner to corner, pushes plugs into sockets and dabs solder on joints, with a line
+saying what it's doing, and a scan of light over what each step made. "Claude is driving" shows at the top with Stop;
+Stop or Esc stops it (what's done stays: undo it). Use Bench meanwhile as you like: it doesn't stop it, and a change you
+make is planned around. `--speed instant|fast|normal|slow`.
+
+Only the dev server has this: the channel takes commands only from this machine, never from a web page, and only with
+the token the server writes to `.vite/control-<port>.json` when it starts. Nothing of it is in a build.
+
+### Talking to Claude
+
+In the dev server, Claude's brain sits in the bottom-right corner: a slowly turning sphere of neurons, and nothing else
+on screen. You talk to it, and it talks back, saying what it's doing while its hand does it on the board. It's white
+while it listens (your voice ripples it) and blue while it acts: thinking, working (sparks run through it), speaking.
+
+- **Just talk to it**, as to a person in the room: while Bench's window is the one you're in, what you say is for
+  Claude, sent when you pause. "Hey Claude" is welcome, not needed. The first time, tap the brain: Chrome asks for the
+  microphone, and its ears and voice are fetched (a ring round the brain fills, and it tells you when it can hear you).
+- **Or tap the brain (or the right Ctrl key)**: "Yes?", and it listens; **or hold either** while you talk.
+- **"Stop"** (or Esc, or Stop at the top) while it's working stops it: what it's saying, its answer, and the script its
+  hand is running. Nothing else does: talk to it while it works (what you say is added to what it's doing), tap it,
+  use Bench. Talking over it, or a tap, stops it talking, and it listens.
+- **"Stop listening"** and it only hears you when tapped or held (a tap brings it back); **"New conversation"** and it
+  starts afresh.
+
+It answers at once ("Sure."), then says what it's doing, and now and then what its hand is doing on the board. A chime
+sounds each time something is sent. What it hears goes to an AI that can do anything on this machine, so it only
+listens while Bench's window is the one you're in, drops noise and one-word mutters, and drops anything it hears while
+it's talking (its own voice). Chrome keeps a page silent until it's clicked or a key typed in it (a modifier key like Ctrl doesn't
+count): while it's kept silent, the brain knocks, rings closing in on it, to be tapped. What it heard, did and said is
+logged to `.vite/voice-<port>.log`, to see why when it doesn't answer.
+
+It's Claude Code underneath (server/assistant): the `claude` command on this machine, started with no permission
+prompts, given a brief about Bench (how to drive it, and that its words are only ever heard), and driving Bench with
+`pnpm bench`. One conversation per dev server, kept in `.vite/assistant-<port>.json`, so a reload or restart picks up
+where it was. Where it works (and so whose memory it has) is set in `bench.assistant.local.json` at the top of the repo,
+which git ignores:
+
+```json
+{ "claudeCode": { "cwd": "C:/Users/you/Code", "model": "claude-opus-5-5" } }
+```
+
+Hearing and speaking happen in the tab, on the graphics card where there is one (WebGPU): Whisper base.en turns speech
+into words, and Kokoro (82M parameters) speaks, through transformers.js and kokoro-js. Both are fetched from Hugging
+Face the first time (a ring round the brain fills as they come) and kept by the browser after that; until Kokoro is
+ready, the browser's own voice speaks. No sound leaves the tab: only the words you meant for Claude do.
 
 ## Layout
 
 ```
 packages/engine   the simulator (pure TypeScript) and its tests
   src/lesson-*    the stub for the part you write in each lesson
+  src/vehicle     a car on its wheels on a floor, the room it drives in, and its wheels' sizes
   src/models      Bench's default for each of those, and what any part's code must provide (contracts.ts)
   src/parts       the parts Bench gives you
   src/code        the loader: part code and programs from text, for the board and the tests alike
 apps/web          the bench: React + Vite
-  server          the dev server's side: your home folder, read and written
-  src/kinds       one folder per kind of part: its pins, what it reads, its symbol, Inspector rows, Graph and spec sheet
-  src/sim         the board simulated: the live circuit, the programs, and what it all reads
+  server          the dev server's side: your home folder, read and written; Claude's control channel (control.ts,
+                  relay.ts); the assistant you talk to (assistant/: Claude Code, its brief, the conversation)
+  src/kinds       one folder per kind of part: its pins, what it reads, its symbol, Inspector rows, Graph and spec
+                  sheet; kinds/usb is what every USB-C part shares (the plug, the cable as it's drawn)
+  src/sim         the board simulated: the live circuit, the programs, the car (car.ts), and what it all reads
+  src/car         a car: what rides on a chassis and where its wheels are (make.ts), and what each part weighs
   src/code        which code each part runs, its trial runs, and the Code window (Monaco, loaded when opened)
   src/projects    projects as folders
   src/files       your home folder, or this browser's storage
-  src/builder     the board: its document, selection, editor and shared session
+  src/builder     the board: its document (board.ts), the edits that take several steps (edits.ts), undo
+                  (history.ts), selection, editor and shared session, and what's open (seat.ts)
+  src/layout      circuit boards at true size: breadboards, perfboards, stripboards, PCBs, a car's chassis, their
+                  holes and copper, parts' footprints, mounting, solder, checks
+  src/control     Claude's commands: read (parse.ts), found by label (address.ts), done (apply.ts), read back
+                  (read.ts), run in the open tab (runner.ts, host.ts), shown by the hand (hand/); dev server only
+  src/voice       talking to Claude: its brain (brain.ts), its ears (listener.ts, Whisper in hear.worker.ts) and voice
+                  (speaker.ts, Kokoro in speak.worker.ts), and what's sent (wake.ts, voice.ts); dev server only
+  src/program     an ESP32's program, run in a worker
+  src/components  shared pieces of the page (the camera, cards, menus)
   src/lessons     lessons as data, with checks on the live circuit
   src/home        the main menu, the lesson list, your projects and Settings
   src/heat        the heat map: its colours, its key, and the 2D board's layer
   src/three       parts in 3D (three.js, loaded only when 3D is first chosen): core/ (units, materials, shapes,
                   the model kit), board/ (the whole board: the scene, wires, looks, Focus), shells/ (outsides
-                  reused from KiCad and Adafruit), stage/ and focus/ (the Part in 3D window), one folder per part
+                  reused from KiCad and Adafruit), stage/ and focus/ (the Part in 3D window), drive/ (the Drive
+                  window: the car in its room), one folder per part
   src/workspace   the windows and the dock that arranges them
 docs/3d.md        how the 3D board is built, and what was measured of it
 docs/screens      what each state looks like
 tools/models      turns a KiCad or Adafruit STEP file into a part's outside (run by hand, never by the build)
 tools/probes      checks run in a real browser against a served build
+tools/bench.mjs   drives Bench from the command line (`pnpm bench`): Claude's control channel
 ```
 
 ## Licence

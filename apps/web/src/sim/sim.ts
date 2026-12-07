@@ -2,8 +2,9 @@
  * The board, simulated: the live circuit kept in step with the board, time moving on (with the ESP32's program, if
  * there is one), what happens over time recorded, and a fresh reading of everything for whoever's drawing it.
  */
+import { electricalNets } from '../layout/copper';
 import { Circuit, DEFAULTS, TICK, type Esp32Model, type Part, type ServoModel } from '@bench/engine';
-import { netsOf, type Board } from '../builder/board';
+import { type Board } from '../builder/board';
 import { ESP32_GPIOS } from '../kinds/esp32/board';
 import { flowSpeed } from '../flow';
 import { PLAIN, type ReadContext } from '../kinds/kind';
@@ -12,11 +13,14 @@ import { Programs, type ProgramFor, type ProgramHost } from './programs';
 import type { BoardSnapshot, MeterReadout, PartReading, ServoSignal, Trace, WireReading } from './readings';
 import { boardHeat, type BoardHeat } from './heat';
 import { meterReadout, READOUT_SECONDS } from './readout';
+import { CarLink } from './car';
+import type { CarPlan } from '../car/make';
 
 const EMPTY: BoardSnapshot = {
   time: 0,
   parts: {},
   wires: {},
+  tracks: {},
   pins: {},
   grounded: false,
   converged: true,
@@ -29,6 +33,7 @@ const EMPTY: BoardSnapshot = {
   program: undefined,
   readout: undefined,
   heat: undefined,
+  vehicle: undefined,
 };
 
 function message(error: unknown): string {
@@ -105,6 +110,8 @@ export class BoardSim {
   private board: Board | undefined;
   /** What reaches each servo's signal pin, by part id (see linkServos). */
   private readonly servoSignals = new Map<string, () => ServoSignal>();
+  /** The car on the board, if there's a chassis on it: driven as the circuit moves on (sim/car.ts). */
+  private readonly car: CarLink;
 
   /**
    * `programs` runs the ESP32's program; without it, an ESP32 sits on the board doing nothing. `code` says which code
@@ -113,13 +120,31 @@ export class BoardSim {
   constructor(programs?: ProgramHost, code: CodeFor = () => DEFAULTS, programFor?: ProgramFor) {
     this.live = new LiveBoard(this.circuit, code);
     this.programs = new Programs(this.circuit, programs, programFor);
+    this.car = new CarLink(this.circuit);
+  }
+
+  /** Everything that joins parts outside the circuit, done again whenever parts are rebuilt: servos' pulses, the car. */
+  private link(): void {
+    this.linkServos();
+    this.car.link(this.board, this.live.parts);
+  }
+
+  /** The car the board makes, as last built: undefined with no chassis on it. */
+  get carPlan(): CarPlan | undefined {
+    return this.car.plan;
+  }
+
+  /** Puts the car back where it started, standing still. Not an edit to the board: where it drives isn't saved. */
+  resetCar(): void {
+    this.car.reset();
+    this.step(0);
   }
 
   /** Each chip's program from now on: a chip whose program has changed starts it again, from the top. */
   setPrograms(programFor: ProgramFor): void {
     this.programs.setPrograms(programFor);
     this.programs.sync(this.chips());
-    this.linkServos();
+    this.link();
     this.step(0);
   }
 
@@ -129,7 +154,7 @@ export class BoardSim {
     const { goneWires } = this.live.sync(board);
     for (const id of goneWires) this.flows.delete(id);
     this.programs.sync(this.chips());
-    this.linkServos();
+    this.link();
     this.step(0);
   }
 
@@ -142,7 +167,7 @@ export class BoardSim {
     this.servoSignals.clear();
     const board = this.board;
     if (!board) return;
-    const net = netsOf(board);
+    const net = electricalNets(board);
     const pins = new Map<string, { readonly chip: string; readonly label: string; readonly gpio: number }>();
     const grounds = new Map<string, Set<string>>();
     for (const doc of board.parts) {
@@ -190,7 +215,7 @@ export class BoardSim {
   setCode(code: CodeFor): void {
     this.live.recode(code);
     this.programs.sync(this.chips());
-    this.linkServos();
+    this.link();
     this.step(0);
   }
 
@@ -198,7 +223,7 @@ export class BoardSim {
   restartProgram(id: string): void {
     this.programs.restart(id);
     this.programs.sync(this.chips());
-    this.linkServos();
+    this.link();
     this.step(0);
   }
 
@@ -263,7 +288,7 @@ export class BoardSim {
   replace(id: string): void {
     this.live.rebuild(id);
     this.programs.sync(this.chips());
-    this.linkServos();
+    this.link();
     this.step(0);
   }
 
@@ -427,11 +452,16 @@ export class BoardSim {
     const programs = this.programs.readings();
     const wires: Record<string, WireReading> = {};
     for (const [id, live] of this.live.wires) wires[id] = { amps: this.wireAmps(live), flow: this.flows.get(id) ?? 0 };
+    const tracks: Record<string, number> = {};
+    for (const [id, pieces] of this.live.allTrackPieces()) {
+      tracks[id] = this.stepError ? 0 : Math.max(0, ...pieces.map((piece) => Math.abs(c.currentThrough(piece) ?? 0)));
+    }
 
     return {
       time: c.time,
       parts,
       wires,
+      tracks,
       pins,
       grounded,
       converged: c.lastStep.converged,
@@ -445,6 +475,7 @@ export class BoardSim {
       program: Object.values(programs).at(0),
       readout: this.readout,
       heat: this.heat,
+      vehicle: this.car.reading(),
     };
   }
 

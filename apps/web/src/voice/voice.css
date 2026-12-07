@@ -1,0 +1,41 @@
+/* Claude's brain in the corner (voice/brain.ts, voice.ts): only in the dev server. Under Claude's hand. */
+
+.claude-brain {
+  position: fixed;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2147482000;
+  display: block;
+  width: 112px;
+  height: 112px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 180ms var(--ease-out);
+}
+
+/* Held to talk: it leans in a little. */
+.claude-brain.held {
+  transform: scale(1.08);
+}
+
+.claude-brain:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--holo) 60%, transparent);
+  outline-offset: -14px;
+}
+
+.claude-brain .brain-canvas {
+  display: block;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .claude-brain {
+    transition: none;
+  }
+}

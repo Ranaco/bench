@@ -15,17 +15,23 @@ import { reducedMotion } from '../stage/tween';
 import { studioEnvironment } from '../stage/studio';
 import { HeatLook, wireColour, type Picking } from './heatLook';
 import { XRAY_WIRE, XrayLook } from './xrayLook';
-import type { Kind3d } from './kind3d';
+import { modelProps, type Kind3d } from './kind3d';
 import { pieceSteps } from './pieceSteps';
 import { insideUnder } from './through';
 import { isLight, isOverlay, isTwoSided, KindBatch, piecesOf } from './kindBatch';
 import { keepAboveTable, pinDirectionsInWorld, pinsInWorld, place, poseOf, setPose, stemSegments, stemsOf, turnTowards, type Pose3d, type Stem } from './place';
+import { boardTop } from '../../layout/boards';
+import { isOver, type CircuitBoardDoc } from '../../layout/doc';
+import { footprintOf } from '../../layout/footprints';
+import { disposeSlab, lyingFlat, metalOf, ownFinish, placeSlab, samePainting, slabFor } from './slabs';
 import { KIND3D, NO_MODEL_NEEDED } from './registry';
-import { UNITS_PER_MM } from './scale';
+import { MM_PER_UNIT, UNITS_PER_MM } from './scale';
 import { putOn, takeOff, type Worn } from './wear';
 import { tableRoute, type TableEnd } from '../../builder/tableRoute';
 import type { Point } from '../../geometry';
-import { CORE_RADIUS, dotsAlong, HOLE, LYING, roundedCurve, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, WireLayout, wirePoints, type Tube } from './wires3d';
+import { cablesOf, PLUG } from '../../kinds/usb/cable';
+import { isCable } from '../../kinds/usb/plug';
+import { CORE_RADIUS, dotsAlong, HOLE, LYING, onFloor, roundedCurve, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, WireLayout, wirePoints, type Ground, type Tube } from './wires3d';
 
 /** The arc-reactor blue every glow in the 3D view is drawn in. */
 export const GLOW = '#64d2ff';
@@ -41,6 +47,24 @@ const RISE_TOP = 240;
 const SELECTED_GLOW = 0.14;
 /** …and one under the pointer: a hint of what a press would take hold of. */
 const HOVER_GLOW = 0.07;
+/** Lights a circuit board's slab as a selected part's model is lit, or puts it out (its own finish: kept for after a lens). */
+function glowSlab(mesh: THREE.Mesh, on: boolean): void {
+  for (const material of ownFinish(mesh)) {
+    if (!(material instanceof THREE.MeshStandardMaterial)) continue;
+    material.emissive.set(GLOW);
+    material.emissiveIntensity = on ? SELECTED_GLOW : 0;
+  }
+}
+/**
+ * How far a held part's model is lifted, drawing units: off the table, well up, its legs showing; over a circuit
+ * board, just clear of its top, so it's seen right over the holes it goes into (held higher, seen from an angle, it
+ * looks to be over holes a few along).
+ */
+const heldLift = (part: PlacedPart) => (part.onBoard === undefined ? LIFT : HELD_OVER_BOARD * UNITS_PER_MM);
+/** How far a part held over a circuit board is lifted off its top, mm. */
+const HELD_OVER_BOARD = 2;
+/** How far above a circuit board's top a part over it, but not in its holes, stands, mm. */
+const LOOSE_ABOVE = 4;
 /** How far a held part's model lifts off the table, drawing units: pulled up out of the board, its legs showing. */
 const LIFT = 18;
 /** How quickly a model glides to where its part now is, ms: about two thirds of the way in this long. */
@@ -192,7 +216,17 @@ export interface Handling {
   /** The parts whose pins show as points a wire can start from or end on: all of them, while a wire is being drawn. */
   readonly pads: ReadonlySet<string> | 'all';
   /** A wire being drawn: from this pin to that one, or to where the pointer is on the table. */
-  readonly draft: { readonly from: PinRef; readonly to: PinRef | undefined; readonly at: Point } | undefined;
+  readonly draft:
+    | {
+        /** Where it starts: a pin, or (a hole in a circuit board's top) a spot, drawing units, `up` above the table. */
+        readonly from: PinRef | undefined;
+        readonly fromSpot?: { readonly x: number; readonly y: number; readonly up: number };
+        /** Where it would land: a pin, or a hole's spot; else the pointer, on the table. */
+        readonly to: PinRef | undefined;
+        readonly toSpot?: { readonly x: number; readonly y: number; readonly up: number };
+        readonly at: Point;
+      }
+    | undefined;
 }
 
 /** A pin of a part's model, where a wire joins it. */
@@ -202,10 +236,8 @@ interface Pad {
   readonly at: THREE.Vector3;
 }
 
-const buildOf = (part: PlacedPart, kind: Kind3d | undefined) => (kind ? kind.key(part.props) : 'none');
+const buildOf = (part: PlacedPart, kind: Kind3d | undefined) => (kind ? kind.key(modelProps(part)) : 'none');
 const samePlace = (a: PlacedPart, b: PlacedPart) => a.x === b.x && a.y === b.y && a.rotation === b.rotation && a.raised === b.raised;
-/** How far above the table a part is held, drawing units. */
-const raisedBy = (part: PlacedPart) => (part.raised ?? 0) * UNITS_PER_MM;
 const samePose = (a: Pose3d, b: Pose3d) => a.x === b.x && a.y === b.y && a.angle === b.angle && a.lift === b.lift;
 /** An angle brought within half a turn of zero, so a model turns the short way. */
 const wrap = (angle: number) => angle - 2 * Math.PI * Math.round(angle / (2 * Math.PI));
@@ -243,6 +275,9 @@ export class BoardScene {
    * of every frame.
    */
   private shadowsStale = true;
+  /** The circuit boards on the table, and each one's slab: what parts on them stand on, and wires lie over. */
+  private circuitBoards: readonly CircuitBoardDoc[] = [];
+  private readonly slabs = new Map<string, { readonly doc: CircuitBoardDoc; readonly mesh: THREE.Mesh }>();
   /** Whether a wire's ends or route may have changed since the wires were last laid out (see `rewire`). */
   private wiresStale = true;
   private readonly handle = raiseHandle();
@@ -281,6 +316,11 @@ export class BoardScene {
   /** Every part on the board (ground symbols and taps too, which have no model), and its wires. */
   private partsById = new Map<string, PlacedPart>();
   private wires: readonly WireDoc[] = [];
+  /** Every wire as given, a USB-C cable's three too (`wires` leaves those out: the cable is drawn instead). */
+  private wiresIn: readonly WireDoc[] = [];
+  /** Each USB-C cable and its plug (recable), in a plain dark finish: a stand-in. */
+  private readonly cableLayer = new THREE.Group();
+  private readonly cableFinish = materialOf('#2c2c30', 0, 0.6);
   /** Where each wire lies, kept from one layout to the next. */
   private readonly layout = new WireLayout();
   private colours = new Map<string, string>();
@@ -363,7 +403,7 @@ export class BoardScene {
     // Wires are all over the board: there's no one place to judge them out of sight from (and no need to work one out).
     this.settled.frustumCulled = false;
     this.wireLayer.add(this.settled, this.contacts, this.blobs, this.dots, this.padDots, this.draftLine);
-    this.scene.add(this.wireLayer, this.batchLayer);
+    this.scene.add(this.wireLayer, this.batchLayer, this.cableLayer);
 
     this.stems = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: STEM, transparent: true, opacity: 0.85 }));
     this.lit = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: GLOW }));
@@ -397,14 +437,16 @@ export class BoardScene {
    * rebuilt for ones whose shape changed and dropped for removed ones. One that moved or turned glides there.
    */
   setParts(parts: readonly PlacedPart[], wires: readonly WireDoc[], handling: Handling): void {
-    const wiresChanged = wires !== this.wires || parts.length !== this.partsById.size || parts.some((p) => this.partsById.get(p.id) !== p);
+    const wiresChanged = wires !== this.wiresIn || parts.length !== this.partsById.size || parts.some((p) => this.partsById.get(p.id) !== p);
     this.partsById = new Map(parts.map((p) => [p.id, p]));
     if (wiresChanged) {
       this.colours = wireColours({ parts, wires });
       this.wiresStale = true;
       this.settledStale = true;
     }
-    this.wires = wires;
+    // A USB-C cable's three wires aren't laid as jumpers: the cable is drawn, its plug in the socket (recable).
+    if (wiresChanged) this.wires = wires.filter((wire) => !isCable({ parts }, wire));
+    this.wiresIn = wires;
     const seen = new Set<string>();
     for (const part of parts) {
       if (NO_MODEL_NEEDED.has(part.kind)) continue;
@@ -425,6 +467,130 @@ export class BoardScene {
     this.applyHandling();
     if (wiresChanged) this.fitShadow();
   }
+
+  /**
+   * The circuit boards on the table: a slab each, as thick as the real board. A part on one stands on its top; a wire
+   * across one lies over it.
+   */
+  setCircuitBoards(boards: readonly CircuitBoardDoc[], selected: ReadonlySet<string> = new Set()): void {
+    // Selected, a board's slab glows as a selected part's model does.
+    for (const [id, slab] of this.slabs) glowSlab(slab.mesh, selected.has(id));
+    if (boards === this.circuitBoards) {
+      this.redraw();
+      return;
+    }
+    this.circuitBoards = boards;
+    const seen = new Set<string>();
+    for (const doc of boards) {
+      seen.add(doc.id);
+      const had = this.slabs.get(doc.id);
+      if (had?.doc === doc) continue;
+      // Only moved (or raised): the same slab, put where it now is. Painting its top again takes too long for a drag.
+      if (had && samePainting(had.doc, doc)) {
+        placeSlab(had.mesh, doc);
+        this.slabs.set(doc.id, { doc, mesh: had.mesh });
+        continue;
+      }
+      if (had) {
+        this.scene.remove(had.mesh);
+        disposeSlab(had.mesh);
+      }
+      const mesh = slabFor(doc);
+      glowSlab(mesh, selected.has(doc.id));
+      this.dressSlab(mesh);
+      this.scene.add(mesh);
+      this.slabs.set(doc.id, { doc, mesh });
+    }
+    for (const [id, slab] of [...this.slabs]) {
+      if (seen.has(id)) continue;
+      this.scene.remove(slab.mesh);
+      disposeSlab(slab.mesh);
+      this.slabs.delete(id);
+    }
+    // What stands on them, and the wires over them, go again.
+    this.wiresStale = true;
+    this.settledStale = true;
+    this.shadowsStale = true;
+    for (const entry of this.entries.values()) entry.target = { ...entry.target, lift: this.raisedBy(entry.part) + (this.handling.held.has(entry.part.id) ? heldLift(entry.part) : 0) };
+    this.applyHandling();
+    this.redraw();
+  }
+
+  /**
+   * Has a circuit board's slab wear what the lens calls for: under heat, a cold wire's colour (a board gives off no
+   * heat to speak of); through x-ray, the faint finish of plastic, as a part's body has, and the metal inside it that
+   * joins its holes seen through it (boardMetal.ts): a breadboard's clips, standing up, as a part's metal is (their
+   * walls, all lit alike, add up to white where they're seen one behind another); copper lying flat as plain light,
+   * which a strip seen from above, all face, shows in.
+   */
+  private dressSlab(mesh: THREE.Mesh): void {
+    const own = ownFinish(mesh);
+    mesh.material = this.lens === 'heat' ? this.look().solder : this.lens === 'xray' ? this.xray().soft : own;
+    mesh.castShadow = this.lens === 'normal';
+    const metal = metalOf(mesh);
+    if (metal) {
+      metal.visible = this.lens === 'xray';
+      if (metal.visible) metal.material = lyingFlat(metal) ? this.xray().plate : this.xray().dense;
+    }
+  }
+
+  /**
+   * How far above the table a part stands, drawing units: held up by hand, or on a circuit board's top. One over a
+   * board but not in its holes (it didn't fit there) stands a little above its top: plainly not in it, and not sunk
+   * into it either. One that never goes into holes (a battery, a motor) just sits on the board.
+   */
+  private raisedBy(part: PlacedPart): number {
+    const board = part.onBoard === undefined ? undefined : this.circuitBoards.find((doc) => doc.id === part.onBoard);
+    const under = board ? 0 : this.topAt(part.x, part.y);
+    const loose = footprintOf(part.kind, part.props) ? LOOSE_ABOVE * UNITS_PER_MM : 0;
+    return ((part.raised ?? 0) + (board ? boardTop(board) : 0)) * UNITS_PER_MM + (under > 0 ? under + loose : 0);
+  }
+
+  /**
+   * How high what a wire's end stands on is, drawing units: the top of the circuit board its part (or the hole it's
+   * in) is on or over; the table (0) for one beside the boards.
+   */
+  private floorUnder(ref: PinRef): number {
+    const part = this.partsById.get(ref.part);
+    return part ? this.topAt(part.x, part.y) : 0;
+  }
+
+  /** How high the top of what's under a board point is, drawing units: a circuit board's, or the table (0). */
+  private topAt(x: number, z: number): number {
+    const at = { x: x * MM_PER_UNIT, y: z * MM_PER_UNIT };
+    let top = 0;
+    for (const doc of this.circuitBoards) if (isOver(doc, at)) top = Math.max(top, boardTop(doc));
+    return top * UNITS_PER_MM;
+  }
+
+  /** What wires lie on: the boards' tops, stepping up at their edges. */
+  private readonly ground: Ground = {
+    top: (x, z) => this.topAt(x, z),
+    edges: (from, to) => {
+      const crossings: number[] = [];
+      for (const doc of this.circuitBoards) {
+        const left = doc.x * UNITS_PER_MM;
+        const right = (doc.x + doc.width) * UNITS_PER_MM;
+        const top = doc.y * UNITS_PER_MM;
+        const bottom = (doc.y + doc.height) * UNITS_PER_MM;
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        for (const edge of [left, right]) {
+          if (Math.abs(dx) < 1e-9) continue;
+          const t = (edge - from.x) / dx;
+          const y = from.y + dy * t;
+          if (t > 0 && t < 1 && y >= top && y <= bottom) crossings.push(t);
+        }
+        for (const edge of [top, bottom]) {
+          if (Math.abs(dy) < 1e-9) continue;
+          const t = (edge - from.y) / dy;
+          const x = from.x + dx * t;
+          if (t > 0 && t < 1 && x >= left && x <= right) crossings.push(t);
+        }
+      }
+      return crossings;
+    },
+  };
 
   /** Puts the sun where the light dial says, and fits its shadows to the board. */
   setLight(light: Light): void {
@@ -450,6 +616,7 @@ export class BoardScene {
       this.showInsides(entry);
       this.dress(entry);
     }
+    for (const slab of this.slabs.values()) this.dressSlab(slab.mesh);
     this.settled.material = look?.wires ?? xray?.wire ?? this.settledFinish;
     this.blobs.material = look?.solder ?? xray?.wire ?? this.solderFinish;
     // The stems under the models (with the 2D drawing traced) take a cold wire's colour, and everything that
@@ -779,7 +946,7 @@ export class BoardScene {
       if (id === this.focus) entry.model.setHighlight(this.marks.hovered, this.marks.selected);
       // Under the heat lens its own finishes aren't what's drawn: the rim round it says it's pointed at or picked.
       if (this.lens === 'heat') this.dress(entry);
-      const target = { ...poseOf(entry.part), lift: raisedBy(entry.part) + (handling.held.has(id) ? LIFT : 0) };
+      const target = { ...poseOf(entry.part), lift: this.raisedBy(entry.part) + (handling.held.has(id) ? heldLift(entry.part) : 0) };
       if (!samePose(target, entry.target)) entry.target = target;
     }
     this.handleFor = handling.lifter;
@@ -1226,8 +1393,11 @@ export class BoardScene {
     cancelAnimationFrame(this.gliding);
     this.handle.dispose();
     for (const entry of [...this.entries.values()]) this.drop(entry);
+    for (const slab of this.slabs.values()) disposeSlab(slab.mesh);
     for (const batch of this.batches.values()) batch.dispose();
     for (const wire of this.wire3d.values()) this.undraw(wire);
+    for (const child of this.cableLayer.children) if (child instanceof THREE.Mesh) (child.geometry as THREE.BufferGeometry).dispose();
+    this.cableFinish.dispose();
     this.settled.geometry.dispose();
     this.settledFinish.dispose();
     this.solderFinish.dispose();
@@ -1255,10 +1425,10 @@ export class BoardScene {
   }
 
   private stand(part: PlacedPart, kind: Kind3d | undefined): Entry {
-    const model = kind?.build(part.props);
+    const model = kind?.build(modelProps(part));
     // Built from a reused outside not loaded yet: nothing until it has (then it's stood up), a marker if it can't be.
     if (kind?.preload && !model) {
-      const key = `${part.kind}:${kind.key(part.props)}`;
+      const key = `${part.kind}:${kind.key(modelProps(part))}`;
       const state = this.fetching.get(key);
       if (state !== 'failed') {
         if (state === undefined) this.fetch(key, part, kind);
@@ -1291,7 +1461,7 @@ export class BoardScene {
       mesh.receiveShadow = solid;
       if (isInside(mesh)) mesh.visible = this.insidesShow(part.id);
     }
-    const pose = { ...poseOf(part), lift: raisedBy(part) };
+    const pose = { ...poseOf(part), lift: this.raisedBy(part) };
     const entry: Entry = {
       part,
       build: buildOf(part, kind),
@@ -1337,7 +1507,7 @@ export class BoardScene {
     if (!pieces) return undefined;
     group.updateWorldMatrix(true, true);
     if (pieces.some((mesh) => mesh.matrixWorld.determinant() <= 0)) return undefined;
-    const key = `${part.kind}:${kind.key(part.props)}`;
+    const key = `${part.kind}:${kind.key(modelProps(part))}`;
     let of = this.batches.get(key);
     if (!of) {
       of = new KindBatch(this.batchLayer, pieces);
@@ -1462,7 +1632,7 @@ export class BoardScene {
     ].map((corner) => rotate(corner, part.rotation));
     const group = new THREE.Group();
     group.name = part.id;
-    group.position.set(part.x, raisedBy(part), part.y);
+    group.position.set(part.x, this.raisedBy(part), part.y);
     const outline = new THREE.LineLoop(
       new THREE.BufferGeometry().setFromPoints(corners.map((c) => new THREE.Vector3(c.x, 0.5, c.y))),
       new THREE.LineDashedMaterial({ color: GLOW, dashSize: 6, gapSize: 4, transparent: true, opacity: 0.6 }),
@@ -1559,7 +1729,7 @@ export class BoardScene {
     const entry = this.entries.get(ref.part);
     const pin = entry?.pins.get(ref.pin);
     const along = entry?.dirs.get(ref.pin);
-    const facing = part.kind === 'junction' ? undefined : pinFacing(part, ref.pin);
+    const facing = part.kind === 'junction' || part.kind === 'hole' ? undefined : pinFacing(part, ref.pin);
     if (entry?.model && pin && along) {
       if (pin.y > 0.5 || along.y > -0.5) {
         const off = pin.clone().addScaledVector(along, OFF_PIN);
@@ -1569,15 +1739,17 @@ export class BoardScene {
       }
       const outward = new THREE.Vector3(facing?.x ?? 0, 0, facing?.y ?? 1).normalize();
       const hole = pin.clone().addScaledVector(outward, exitDistance(entry.box, pin, outward) + HOLE);
-      hole.y = 0;
+      // On a circuit board, the hole beside it is in the board's top.
+      hole.y = this.topAt(hole.x, hole.z);
       return {
         table: { at: { x: hole.x, y: hole.z }, facing },
         lead: [hole],
-        contact: [new THREE.Vector3(pin.x, 0.15, pin.z), new THREE.Vector3(hole.x, 0.15, hole.z)],
+        contact: [new THREE.Vector3(pin.x, hole.y + 0.15, pin.z), new THREE.Vector3(hole.x, hole.y + 0.15, hole.z)],
       };
     }
+    // A part with no model (a ground, a tap, a wire's end in a board's hole): where its 2D pin is, on whatever's there.
     const pad = pinAt(part, ref.pin);
-    return { table: { at: pad, facing }, lead: [new THREE.Vector3(pad.x, 0, pad.y)] };
+    return { table: { at: pad, facing }, lead: [new THREE.Vector3(pad.x, this.topAt(pad.x, pad.y), pad.y)] };
   }
 
   /**
@@ -1599,8 +1771,9 @@ export class BoardScene {
     );
     for (const wire of this.wires) {
       const drawn = this.wire3d.get(wire.id);
-      // Its ends and its route along the table: as they were, unless a part it ends on has moved, or its bends have.
-      const from = [this.partsById.get(wire.a.part), this.entries.get(wire.a.part)?.pins, this.partsById.get(wire.b.part), this.entries.get(wire.b.part)?.pins, wire.bends3d];
+      // Its ends and its route along the table: as they were, unless a part it ends on has moved, or its bends have, or
+      // the circuit boards have (an end in a hole is up on its board's top: laid before the boards were, it's not).
+      const from = [this.partsById.get(wire.a.part), this.entries.get(wire.a.part)?.pins, this.partsById.get(wire.b.part), this.entries.get(wire.b.part)?.pins, wire.bends3d, this.circuitBoards];
       const same = drawn?.from.every((was, i) => was === from[i]) ?? false;
       const a = same && drawn ? drawn.a : this.endOf(wire.a);
       const b = same && drawn ? drawn.b : this.endOf(wire.b);
@@ -1617,7 +1790,9 @@ export class BoardScene {
       this.routes.set(wire.id, lying);
       if (same && drawn && samePoints(drawn.lying, lying) && sameHops(drawn.hops, hops)) continue;
       if (!drawn || !samePoints(drawn.lying, lying)) this.routesMoved++;
-      const curve = roundedCurve(wirePoints(a.lead, lying, b.lead, hops));
+      // Both its ends up on a board (raised on standoffs, say): it's held up there, and doesn't hang down to the table.
+      const floor = Math.min(this.floorUnder(wire.a), this.floorUnder(wire.b));
+      const curve = roundedCurve(wirePoints(a.lead, lying, b.lead, hops, onFloor(this.ground, floor)));
       const points = tubePoints(curve);
       const box = new THREE.Box3().setFromPoints(points).expandByScalar(WIRE_RADIUS);
       const laidOut = { from, a, b, route, lying, hops, curve, length: curve.getLength(), points, tube: tubeThrough(points, this.wireRadius()), box, changed: true };
@@ -1678,7 +1853,7 @@ export class BoardScene {
     let where = 0;
     for (const entry of this.entries.values()) {
       if (!entry.model || !entry.kind) continue;
-      for (const pin of Object.keys(entry.kind.pins(entry.part.props))) {
+      for (const pin of Object.keys(entry.kind.pins(modelProps(entry.part)))) {
         const end = this.endOf({ part: entry.part.id, pin });
         if (!end) continue;
         const at = end.lead[0].clone().setY(Math.max(end.lead[0].y, PAD_RADIUS * 0.6));
@@ -1693,6 +1868,59 @@ export class BoardScene {
       this.routesMoved++;
     }
     this.showPads();
+    this.recable();
+  }
+
+  /** Where a model's cable leaves it, or its socket's mouth is (`key`, and `${key}In` a little inside), in the world. */
+  private portOf(part: string, key: string): { readonly at: THREE.Vector3; readonly out: THREE.Vector3 } | undefined {
+    const anchors = this.entries.get(part)?.model?.anchors;
+    const at = anchors?.[key];
+    const inside = anchors?.[`${key}In`];
+    if (!at || !inside) return undefined;
+    at.updateWorldMatrix(true, false);
+    inside.updateWorldMatrix(true, false);
+    const where = at.getWorldPosition(new THREE.Vector3());
+    return { at: where, out: where.clone().sub(inside.getWorldPosition(new THREE.Vector3())).normalize() };
+  }
+
+  /**
+   * Each USB-C cable (kinds/usb/cable.ts): out of its owner (a power bank's port, a plug lead's sleeve), down onto
+   * the table, along it and up into the back of its plug, the plug's nose in the socket's mouth. Out of any socket, a
+   * plug lead's plug lies on the table a little way out from it. Laid again with the wires.
+   */
+  private recable(): void {
+    for (const child of [...this.cableLayer.children]) {
+      this.cableLayer.remove(child);
+      if (child instanceof THREE.Mesh) (child.geometry as THREE.BufferGeometry).dispose();
+    }
+    const long = PLUG.long * UNITS_PER_MM;
+    const thick = PLUG.thick * UNITS_PER_MM;
+    const radius = (PLUG.cable / 2) * UNITS_PER_MM;
+    const onTable = (p: THREE.Vector3, up: number) => p.clone().setY(this.topAt(p.x, p.z) + up);
+    for (const cable of cablesOf({ parts: [...this.partsById.values()], wires: this.wiresIn })) {
+      const from = this.portOf(cable.owner, 'cable');
+      if (!from) continue;
+      const to = cable.socket === undefined ? undefined : this.portOf(cable.socket, 'mouth');
+      if (cable.socket !== undefined && !to) continue;
+      const level = new THREE.Vector3(from.out.x, 0, from.out.z).normalize();
+      const nose = to ? to.at : onTable(from.at.clone().addScaledVector(level, long + 20 * UNITS_PER_MM), thick / 2);
+      const out = to ? to.out : level.clone().negate();
+      const back = nose.clone().addScaledVector(out, long);
+      const plug = new THREE.Mesh(new THREE.BoxGeometry(long, thick, PLUG.wide * UNITS_PER_MM), this.cableFinish);
+      plug.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), out);
+      plug.position.copy(nose).addScaledVector(out, long / 2);
+      const reach = Math.min(30 * UNITS_PER_MM, from.at.distanceTo(back) / 3);
+      const leaving = from.at.clone().addScaledVector(from.out, reach);
+      const arriving = back.clone().addScaledVector(out, reach);
+      const points = [from.at, leaving, onTable(leaving.clone().lerp(arriving, 0.3), radius), onTable(leaving.clone().lerp(arriving, 0.7), radius), arriving, back];
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, false, 'centripetal'), 80, radius, 10, false), this.cableFinish);
+      for (const mesh of [plug, tube]) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        this.cableLayer.add(mesh);
+      }
+    }
+    this.shadowsStale = true;
   }
 
   /**
@@ -1826,8 +2054,9 @@ export class BoardScene {
       const on = part && pinAt(part, ref.pin);
       return on && new THREE.Vector3(on.x, 1, on.y);
     };
-    const from = draft && (padOf(draft.from) ?? tableOf(draft.from));
-    const to = draft && (padOf(draft.to) ?? tableOf(draft.to) ?? new THREE.Vector3(draft.at.x, 1, draft.at.y));
+    const spot = (at: { readonly x: number; readonly y: number; readonly up: number } | undefined) => at && new THREE.Vector3(at.x, at.up + 1, at.y);
+    const from = draft && (spot(draft.fromSpot) ?? padOf(draft.from) ?? tableOf(draft.from));
+    const to = draft && (spot(draft.toSpot) ?? padOf(draft.to) ?? tableOf(draft.to) ?? new THREE.Vector3(draft.at.x, 1, draft.at.y));
     this.draftLine.visible = from !== undefined && to !== undefined;
     if (from && to) this.draftLine.geometry.setFromPoints([from, to]);
   }

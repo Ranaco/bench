@@ -171,7 +171,7 @@ export async function openShared(store: FileStore, shared: Shared): Promise<stri
 
 /** A few words on what a link holds: "6 parts, 1 program". */
 export function describeShared(shared: Shared): string {
-  const parts = shared.board.parts.filter((p) => p.kind !== 'junction').length;
+  const parts = shared.board.parts.filter((p) => p.kind !== 'junction' && p.kind !== 'hole').length;
   const programs = Object.keys(shared.programs).length;
   const plural = (n: number, word: string) => `${String(n)} ${word}${n === 1 ? '' : 's'}`;
   return programs === 0 ? plural(parts, 'part') : `${plural(parts, 'part')}, ${plural(programs, 'program')}`;

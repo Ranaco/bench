@@ -1,8 +1,9 @@
 import type { Box } from '../components/useCamera';
 import type { Point } from '../geometry';
-import { HEADINGS, type Board, type Heading, type PinRef, type PlacedPart, type WireDoc, type WireEnd } from './board';
+import { HEADINGS, isPoint, type Board, type Heading, type PinRef, type PlacedPart, type WireDoc, type WireEnd } from './board';
 import type { Selection } from './selection';
-import { CATALOG, GRID, pinAt, rotate } from './catalog';
+import { boxOf, CATALOG, GRID, pinAt, rotate } from './catalog';
+import { MM_PER_UNIT as MM_PER_BOARD_UNIT } from '../three/board/scale';
 
 /** How a wire is drawn: out of each pin the way the pin faces, then one turn to meet. */
 
@@ -149,7 +150,7 @@ export function wireRoute(parts: ReadonlyMap<string, PlacedPart>, wire: WireDoc)
   if (wire.bends) return [atA, ...wire.bends, atB];
   const ends = wireEnds(parts, wire);
   if (!ends) return undefined;
-  const stub = (part: PlacedPart) => (part.kind === 'junction' ? 0 : GRID);
+  const stub = (part: PlacedPart) => (isPoint(part.kind) ? 0 : GRID);
   return routeBetween(atA, ends[0].facing, atB, ends[1].facing, { a: stub(a), b: stub(b) });
 }
 
@@ -164,7 +165,7 @@ export function wireEnds(
   const atA = pinAt(a, wire.a.pin);
   const atB = pinAt(b, wire.b.pin);
   const facing = (part: PlacedPart, end: WireEnd, other: Point) =>
-    part.kind === 'junction' ? junctionFacing(part, end, other) : pinFacing(part, end.pin);
+    isPoint(part.kind) ? junctionFacing(part, end, other) : pinFacing(part, end.pin);
   return [
     { at: atA, facing: facing(a, wire.a, atB) },
     { at: atB, facing: facing(b, wire.b, atA) },
@@ -262,7 +263,7 @@ export function roundedPath(points: readonly Point[], radius = 8): string {
 
 /** A part's box on the board, turned with it. */
 export function partBox(part: PlacedPart): Box {
-  const { box } = CATALOG[part.kind];
+  const box = boxOf(part);
   const corners = [
     rotate({ x: box.x, y: box.y }, part.rotation),
     rotate({ x: box.x + box.width, y: box.y + box.height }, part.rotation),
@@ -275,8 +276,12 @@ export function partBox(part: PlacedPart): Box {
 
 /** The smallest box around every part, with room for labels, or undefined for an empty board. */
 export function boardBounds(board: Board, margin = 60): Box | undefined {
-  if (board.parts.length === 0) return undefined;
-  const boxes = board.parts.map(partBox);
+  // The parts, and the circuit boards (drawn in mm: a board unit is 0.45 mm, three/board/scale.ts).
+  const boxes = [
+    ...board.parts.map(partBox),
+    ...(board.layout?.boards ?? []).map((doc) => ({ x: doc.x / MM_PER_BOARD_UNIT, y: doc.y / MM_PER_BOARD_UNIT, width: doc.width / MM_PER_BOARD_UNIT, height: doc.height / MM_PER_BOARD_UNIT })),
+  ];
+  if (boxes.length === 0) return undefined;
   const left = Math.min(...boxes.map((b) => b.x)) - margin;
   const top = Math.min(...boxes.map((b) => b.y)) - margin;
   const right = Math.max(...boxes.map((b) => b.x + b.width)) + margin;
@@ -314,13 +319,19 @@ export function freeSpot(board: Board, kind: PlacedPart['kind'], near: Point): P
 
 /** Space between a part's box and its label: clear of the selection outline drawn around the box. */
 const LABEL_GAP = 20;
+/** The same for a part on a circuit board, drawn true size, its label in smaller type. */
+const LABEL_GAP_ON_BOARD = 4;
 
 /** Where a part's name and value go: beside it, and always upright whichever way it's turned. */
 export function labelSpot(part: PlacedPart): { at: Point; anchor: 'start' | 'middle' | 'end'; stack: 'up' | 'down' | 'centre' } {
-  const { box, labelAbove } = CATALOG[part.kind];
-  // Unturned, labels sit to the right of tall parts and above wide ones (and above a tall one with pins down both sides).
-  const tall = box.height >= box.width && labelAbove !== true;
-  const offset = tall ? { x: box.x + box.width + LABEL_GAP, y: 0 } : { x: 0, y: box.y - LABEL_GAP };
+  const { labelAbove } = CATALOG[part.kind];
+  const box = boxOf(part);
+  // Unturned, labels sit to the right of tall parts and above wide ones (and above a tall one with pins down both
+  // sides, or one on a circuit board, where the holes beside it are what's being looked at).
+  const tall = box.height >= box.width && labelAbove !== true && part.onBoard === undefined;
+  // A part on a circuit board is small: its label sits close.
+  const gap = part.onBoard === undefined ? LABEL_GAP : LABEL_GAP_ON_BOARD;
+  const offset = tall ? { x: box.x + box.width + gap, y: 0 } : { x: 0, y: box.y - gap };
   const turned = rotate(offset, part.rotation);
   const at = { x: part.x + turned.x, y: part.y + turned.y };
   if (turned.x > 1) return { at, anchor: 'start', stack: 'centre' };
@@ -367,5 +378,5 @@ export function inBox(
   const hitWires = [...wires]
     .filter((wire) => wire.points.slice(1).some((end, i) => touches(boxBetween(wire.points[i], end))))
     .map((wire) => wire.id);
-  return { parts: hitParts, wires: hitWires };
+  return { parts: hitParts, wires: hitWires, boards: [] };
 }

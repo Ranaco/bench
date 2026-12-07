@@ -21,7 +21,7 @@ export function SpecSheetPanel({ board, selection }: { readonly board: Board; re
   if (part) message = NO_SHEET[part.kind] ?? message;
   else if (one && selection.wires.length === 1)
     message = 'A jumper wire’s resistance is worked out from copper, its thickness and its length: the Inspector shows it.';
-  else if (selection.parts.length + selection.wires.length > 1) message = 'Select one part to see its spec sheet.';
+  else if (size(selection) > 1) message = 'Select one part to see its spec sheet.';
   return (
     <section className="spec" aria-label="Spec sheet">
       <p className="inspector-empty">{message}</p>

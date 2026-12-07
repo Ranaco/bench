@@ -20,6 +20,7 @@ export const LESSON_FILES = {
   driver: 'lesson-8-direction/driver.ts',
   regulator: 'lesson-9-power/regulator.ts',
   servo: 'lesson-10-steering/servo.ts',
+  axle: 'lesson-11-car/axle.ts',
 } as const satisfies Partial<Record<ModuleId, string>>;
 
 export type LessonModule = keyof typeof LESSON_FILES;

@@ -27,6 +27,8 @@ export const transistor = defineKind<TransistorModel, TransistorMemo>({
   kind: 'transistor',
   name: 'Transistor',
   blurb: 'An NPN transistor: a small current into its base lets a big one flow from collector to emitter',
+  group: 'chips',
+  aliases: ['npn', 'bjt', 'pn2222', '2n2222', 'amplifier'],
   pins: [
     { id: 'collector', x: 20, y: -60, name: 'collector (C)' },
     { id: 'base', x: -60, y: 0, name: 'base (B)' },

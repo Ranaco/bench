@@ -30,6 +30,7 @@ import { buildTt, type TtModel } from '../motor/buildTt';
 import { FAULHABER_INFO, TT_INFO } from '../motor/pieces';
 import { buildResistor } from '../resistor/buildResistor';
 import { RESISTOR_INFO } from '../resistor/pieces';
+import { AXLE_INFO, buildAxle, type Axle3d } from '../axle/buildAxle';
 import { buildServo, type Servo3d } from '../servo/buildServo';
 import { SERVO_INFO } from '../servo/pieces';
 import { buildSwitch, type Switch3d } from '../switch/buildSwitch';
@@ -37,6 +38,14 @@ import { SWITCH_INFO } from '../switch/pieces';
 import { buildTransistor } from '../transistor/buildTransistor';
 import { buildUsb } from '../usb/buildUsb';
 import { USB_INFO } from '../usb/pieces';
+import { buildUsbC } from '../usbc/buildUsbC';
+import { USBC_INFO } from '../usbc/pieces';
+import { buildBreakout } from '../usbcbreakout/buildBreakout';
+import { BREAKOUT_INFO } from '../usbcbreakout/pieces';
+import { buildLead } from '../usbcplug/buildLead';
+import { LEAD_INFO } from '../usbcplug/pieces';
+import { buildPowerBank } from '../powerbank/buildPowerBank';
+import { POWER_BANK_INFO } from '../powerbank/pieces';
 import buttonUrl from '../shells/kicad/button-6mm.glb?url';
 import diodeUrl from '../shells/kicad/diode-do41.glb?url';
 import ledUrl from '../shells/kicad/led-5mm.glb?url';
@@ -47,6 +56,9 @@ import { loadedShell, loadShell } from '../shells/load';
 import { Q_INFO } from '../transistor/pieces';
 import type { Kind3d } from './kind3d';
 import { MM_PER_UNIT } from './scale';
+
+/** An axial part's leads' span, bent to a board's holes (kind3d.ts modelProps), mm; undefined, as it comes. */
+const spanOf = (props: PlacedPart['props']): number | undefined => ('span' in props ? Number(props.span) : undefined);
 
 /** A quarter turn about the board's up, either way: what most models need to lie along their symbol. */
 const QUARTER = Math.PI / 2;
@@ -163,6 +175,22 @@ const slideSwitch: Kind3d<Switch3d> = {
 
 // Standing on its base along the symbol, its wires out to the left where the symbol's pins are, its output shaft
 // over the symbol's pivot. Its arm points where the symbol's does; straight across (90°) while nothing drives it.
+// A steering axle: facing the way its symbol does (+x), its left wheel up the board, standing on its wheels.
+const axle: Kind3d<Axle3d> = {
+  key: () => 'starter',
+  build: buildAxle,
+  stance: () => ({ euler: [0, 0, 0], at: [0, 0, 0] }),
+  pins: () => ({}),
+  info: AXLE_INFO,
+  update(model, _part, reading) {
+    const left = reading?.axle?.left ?? 0;
+    const right = reading?.axle?.right ?? 0;
+    if (!changes(model, Math.round(left * 10) * 10000 + Math.round(right * 10))) return false;
+    model.setSteer(left, right);
+    return true;
+  },
+};
+
 const servo: Kind3d<Servo3d> = {
   key: () => 'sg90',
   build: buildServo,
@@ -249,11 +277,12 @@ export const KIND3D: Partial<Readonly<Record<PartKind, Kind3d>>> = {
   },
   // Lying along its symbol, its leads down where the zigzag ends. KiCad's outside, with bands for its value.
   resistor: {
-    key: (props) => String(props.ohms),
+    // Its value's bands, and (bent to fit a board's holes) how far apart its leads go in.
+    key: (props) => `${String(props.ohms)}|${spanOf(props) === undefined ? '' : String(spanOf(props))}`,
     preload: () => loadShell(resistorUrl),
     build: (props) => {
       const shell = loadedShell(resistorUrl);
-      return shell && buildResistor(shell, Number(props.ohms));
+      return shell && buildResistor(shell, Number(props.ohms), spanOf(props));
     },
     stance: () => yaw(0),
     pins: () => same('a', 'b'),
@@ -262,11 +291,11 @@ export const KIND3D: Partial<Readonly<Record<PartKind, Kind3d>>> = {
   led,
   // Lying along its symbol, the band (its cathode) towards the bottom, where the symbol's bar is.
   diode: {
-    key: () => '1n4007',
+    key: (props) => `1n4007|${spanOf(props) === undefined ? '' : String(spanOf(props))}`,
     preload: () => loadShell(diodeUrl),
-    build: () => {
+    build: (props) => {
       const shell = loadedShell(diodeUrl);
-      return shell && buildDiode(shell);
+      return shell && buildDiode(shell, spanOf(props));
     },
     stance: () => yaw(QUARTER),
     pins: () => same('anode', 'cathode'),
@@ -275,6 +304,7 @@ export const KIND3D: Partial<Readonly<Record<PartKind, Kind3d>>> = {
   button,
   switch: slideSwitch,
   servo,
+  axle,
   // Lying flat, its terminals towards the top of the symbol, + on the left: the 9 V battery tipped over onto its
   // back, the AA packs and the USB cable's end as they're built. A pack of worn cells looks like any other.
   battery: {
@@ -286,6 +316,39 @@ export const KIND3D: Partial<Readonly<Record<PartKind, Kind3d>>> = {
     stance: (props) => ({ euler: [batteryShape(props) === '9v' ? -QUARTER : 0, 0, 0] }),
     pins: () => same('plus', 'minus'),
     info: { ...E522_INFO, ...AA_INFO, ...USB_INFO },
+  },
+  // Lying on a PCB as its footprint has it: its row of pins across, its mouth towards the bottom of the board.
+  usbc: {
+    key: () => 'usb4125',
+    build: buildUsbC,
+    stance: () => yaw(0),
+    pins: () => same('vbus', 'vbus2', 'cc1', 'cc2', 'gnd', 'gnd2'),
+    info: USBC_INFO,
+  },
+  // Lying flat on its header, its row of pins along the symbol's bottom and its socket's mouth at the top, as the
+  // symbol has them.
+  usbcbreakout: {
+    key: () => 'bob-15100',
+    build: buildBreakout,
+    stance: () => yaw(0),
+    pins: () => same('cc2', 'dplus', 'dminus', 'cc1', 'gnd', 'vbus'),
+    info: BREAKOUT_INFO,
+  },
+  // Lying flat, its wires' ends to the left where the symbol's are, red at the top; its cable out to the right.
+  usbcplug: {
+    key: () => 'usbc-lead',
+    build: buildLead,
+    stance: () => yaw(0),
+    pins: () => same('vbus', 'gnd', 'cc'),
+    info: LEAD_INFO,
+  },
+  // Lying flat, its port (and its cable's wires) towards the symbol's CC pin, on its right.
+  powerbank: {
+    key: () => 'powerbank',
+    build: buildPowerBank,
+    stance: () => yaw(0),
+    pins: () => same('vbus', 'cc', 'gnd'),
+    info: POWER_BANK_INFO,
   },
 };
 

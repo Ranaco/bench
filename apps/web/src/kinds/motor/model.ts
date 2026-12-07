@@ -35,12 +35,15 @@ export const motor = defineKind<MotorModel, MotorMemo>({
   kind: 'motor',
   name: 'Motor',
   blurb: 'A DC motor: current through it turns its shaft, and turning, it pushes back',
+  group: 'output',
+  aliases: ['dc motor', 'gear motor', 'tt', 'faulhaber', 'wheel', 'spin', 'drive'],
   pins: [
     { id: 'plus', x: 0, y: -60, name: 'plus (+)' },
     { id: 'minus', x: 0, y: 60, name: 'minus (−)' },
   ],
   box: { x: -30, y: -60, width: 60, height: 120 }, // out to its circle
-  defaults: { model: 'faulhaber-1516' },
+  // A TT motor can have a wheel on its shaft (car/masses.ts WHEEL_ID): none, unless given.
+  defaults: { model: 'faulhaber-1516', wheel: 'none' },
   modules: ['motor'],
   create: (label, nodes, props, code) => new code.motor(label, nodes.plus, nodes.minus, motorModelFor(props).spec),
   memo: () => ({ halves: [], spin: undefined }),

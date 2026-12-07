@@ -12,6 +12,9 @@ shortLinkToHash(window.location, (url) => {
   window.history.replaceState(null, '', url);
 });
 
+// Claude's control channel: only in the dev server, where Claude drives Bench from this machine (control/host.ts).
+if (import.meta.env.DEV) void import('./control/host');
+
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root element');
 

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { addPart, addWire, EMPTY_BOARD, type Board, type PartKind } from '../../builder/board';
 import { CATALOG } from '../../builder/catalog';
 import { crossing, tableRoute } from '../../builder/tableRoute';
-import { dotsAlong, HOP, LaidRuns, LANE, LYING, roundedCurve, TUBE_SIDES, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, WireLayout, wirePoints } from './wires3d';
+import { dotsAlong, HOP, LaidRuns, LANE, LYING, onFloor, roundedCurve, TUBE_SIDES, tubePoints, tubeThrough, WIRE_COLOURS, WIRE_RADIUS, wireColours, WireLayout, wirePoints } from './wires3d';
 
 describe('a wire’s route along the table', () => {
   it('is clean and square by default: every run straight across or straight along', () => {
@@ -42,6 +42,29 @@ describe('a wire in 3D', () => {
     expect(curve.getPoint(0).distanceTo(pin)).toBeLessThan(1e-6);
     expect(curve.getPoint(1).distanceTo(hole)).toBeLessThan(1e-6);
     for (let t = 0; t <= 1; t += 0.01) expect(curve.getPoint(t).y).toBeGreaterThanOrEqual(-1e-9);
+  });
+
+  it('stays up on a raised board, both its ends being there, where its route strays past the board’s edge', () => {
+    // A board 50 wide (x from 0 to 50), its top 30 up; past x = 50, the table.
+    const ground = {
+      top: (x: number) => (x <= 50 ? 30 : 0),
+      edges: (from: { x: number }, to: { x: number }) => ((from.x - 50) * (to.x - 50) < 0 ? [(50 - from.x) / (to.x - from.x)] : []),
+    };
+    const a = new THREE.Vector3(40, 30, 0);
+    const b = new THREE.Vector3(40, 30, 20);
+    const route = [
+      { x: 40, y: 0 },
+      { x: 60, y: 0 },
+      { x: 60, y: 20 },
+      { x: 40, y: 20 },
+    ];
+    // Lying on what's there, it would hang down to the table past the edge; held at the board's top, it doesn't.
+    expect(Math.min(...wirePoints([a], route, [b], [], ground).map((p) => p.y))).toBeCloseTo(LYING, 9);
+    const held = wirePoints([a], route, [b], [], onFloor(ground, 30));
+    expect(Math.min(...held.map((p) => p.y))).toBeGreaterThanOrEqual(30);
+    for (const p of held.slice(1, -1)) expect(p.y).toBeCloseTo(30 + LYING, 9);
+    // On the table (a floor of 0), it's laid on just what's there, as ever.
+    expect(onFloor(ground, 0)).toBe(ground);
   });
 
   it('hops over a wire it crosses, high enough to clear it, and lies flat again either side', () => {

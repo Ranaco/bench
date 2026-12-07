@@ -9,6 +9,8 @@ export const resistor = defineKind<ResistorModel>({
   kind: 'resistor',
   name: 'Resistor',
   blurb: 'Limits how much current flows',
+  group: 'passive',
+  aliases: ['res', 'ohm', 'ohms', 'limiter'],
   pins: [
     { id: 'a', x: -60, y: 0, name: 'left' },
     { id: 'b', x: 60, y: 0, name: 'right' },

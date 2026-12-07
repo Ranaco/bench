@@ -2,6 +2,8 @@ import { RED_LED } from '@bench/engine';
 import {
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -12,6 +14,21 @@ import {
   type Ref,
 } from 'react';
 import { Burst, ReplaceButton } from './marks';
+import { netOfWire } from './net';
+import { boardTop, describe, fitBoard, hasHoles, holesOn, rectBetween, stackOnChassis, type BoardKind, type Placed, type Rect, type TableHole } from '../layout/boards';
+import { CircuitBoards, type PadShown, type SolderSpot } from '../layout/BoardViews';
+import { footprintOfPart } from '../layout/footprints';
+import { PAD_DIAMETER } from '../layout/islands';
+import { legsOutOfHoles, moveOnto, PCB_GRID } from '../layout/mount';
+import { FootprintView } from '../layout/FootprintView';
+import { cablePath, cablesOf, cableWires } from '../kinds/usb/cable';
+import { UsbCable } from '../kinds/usb/CableView';
+import { HoleTip } from '../layout/HoleTip';
+import { PITCH } from '../layout/breadboard';
+import { RESIZE_HANDLE, RESIZE_HANDLES, resizeCircuitBoard, resizedRect, type Edge } from '../layout/resize';
+import { ResizeHandles } from '../layout/ResizeHandles';
+import { HOLE_REACH, holeAt, isOver, layoutOf, moveCircuitBoards, raiseCircuitBoards, SMALLEST_DRAWN, snapMm, trackPath, turnCircuitBoard, type CircuitBoardDoc, type Track } from '../layout/doc';
+import { holesBetween, isSoldered, jointsShown, takenHoles, takesSolder } from '../layout/solder';
 import { useCamera } from '../components/useCamera';
 import { flowSpeed, ledGlow } from '../flow';
 import { HeatLayer } from '../heat/HeatLayer';
@@ -21,7 +38,6 @@ import { formatSI } from '../format';
 import type { Point } from '../geometry';
 import {
   cleanRaised,
-  moveParts,
   netsOf,
   partTitle,
   raiseParts,
@@ -36,11 +52,13 @@ import {
   type PlacedPart,
   type Rotation,
   type WireDoc,
+  isPoint,
+  type HoleLanding,
 } from './board';
 import { doublePresses } from './doublePress';
 import { boardMayTake } from './keys';
-import { MM_PER_UNIT } from '../three/board/scale';
-import { CATALOG, GRID, pinAt, snap } from './catalog';
+import { MM_PER_UNIT, UNITS_PER_MM } from '../three/board/scale';
+import { boxOf, CATALOG, GRID, mountedFootprint, pinAt, snap } from './catalog';
 import { boardRoutesWithin, draftRoute } from './detour';
 import { VIEWS } from '../kinds/views';
 import { turnOf } from '../kinds/knob/model';
@@ -78,6 +96,8 @@ export interface CanvasApi {
   centre(): Point;
   /** Frames every part. */
   fit(): void;
+  /** Glides the view to these parts, with room round them to see what they're wired to. */
+  show(ids: readonly string[]): void;
   /** Back to 100%: one drawing unit to one pixel. */
   actualSize(): void;
   /** The 2D view as it stands, and the canvas's size on the page: where the 3D view starts from. */
@@ -85,11 +105,36 @@ export interface CanvasApi {
   size(): Size;
   /** Puts the 2D view somewhere, at once: where the 3D view left off. */
   jumpTo(view: FlatView): void;
+  /**
+   * Where a board point (or a point `height` drawing units above it, in 3D) is on the page, in the page's pixels;
+   * undefined when it's behind the 3D camera, or the canvas isn't there. For Claude's hand (control/hand).
+   */
+  toScreen(point: Point, height?: number): Point | undefined;
+}
+
+/**
+ * Circuit boards with the solder of those from before the iron given as it's seen: `seen`, "c12=1:2,3:4 c15=..." (a
+ * board's id, and its holes with something in them).
+ */
+function withSolderShown(boards: readonly CircuitBoardDoc[], seen: string): readonly CircuitBoardDoc[] {
+  if (seen === '') return boards;
+  const joints = new Map(
+    seen.split(' ').map((one) => {
+      const [id, holes] = one.split('=');
+      return [id, holes === '' ? [] : holes.split(',')] as const;
+    }),
+  );
+  return boards.map((doc) => {
+    const shown = joints.get(doc.id);
+    return shown ? { ...doc, joints: shown } : doc;
+  });
 }
 
 /** The board as it's drawn, for the 3D parts standing on it: a part being dragged or turned is where it would land. */
 export interface Shown {
   readonly parts: readonly PlacedPart[];
+  /** The circuit boards, as drawn: where they'd land, while they're dragged, turned or raised. */
+  readonly circuitBoards: readonly CircuitBoardDoc[];
   /** The part whose 3D model is under the pointer. */
   readonly hovered: string | undefined;
   /** Parts being dragged or turned: held up off the table. */
@@ -103,8 +148,18 @@ export interface Shown {
   readonly trace: boolean;
   /** The parts whose pins show as points to wire from: every part's, while a wire is being drawn. */
   readonly pads: readonly string[] | 'all';
-  /** A wire being drawn in 3D: from this pin to that one, or to where the pointer is on the table. */
-  readonly draft: { readonly from: PinRef; readonly to: PinRef | undefined; readonly at: Point } | undefined;
+  /** A wire being drawn in 3D: from this pin (or hole) to that one, or to where the pointer is on the table. */
+  readonly draft:
+    | {
+        /** Where it starts: a pin, or (a hole in a circuit board's top) a spot, drawing units, `up` above the table. */
+        readonly from: PinRef | undefined;
+        readonly fromSpot?: { readonly x: number; readonly y: number; readonly up: number };
+        /** Where it would land: a pin, or a hole's spot; else the pointer, on the table. */
+        readonly to: PinRef | undefined;
+        readonly toSpot?: { readonly x: number; readonly y: number; readonly up: number };
+        readonly at: Point;
+      }
+    | undefined;
   /**
    * With the board looked through (x-ray): the piece of a part's model the pointer is on, and where the pointer was
    * when it came onto it (pixels from the canvas's corner). Its card goes beside the pointer.
@@ -122,7 +177,8 @@ function onlyFocused(under: Picked | undefined, focus: string): Picked | undefin
 }
 
 /** What a right-click landed on. */
-export type MenuTarget = { readonly kind: 'part' | 'wire'; readonly id: string } | { readonly kind: 'board' };
+/** What a right-click landed on: a part, a wire, a circuit board (or a PCB's track), or the empty board. */
+export type MenuTarget = { readonly kind: 'part' | 'wire' | 'circuit'; readonly id: string } | { readonly kind: 'board' };
 
 interface BoardCanvasProps {
   readonly ref: Ref<CanvasApi>;
@@ -130,8 +186,11 @@ interface BoardCanvasProps {
   readonly sim: BoardSim;
   readonly selection: Selection;
   readonly onSelect: (selection: Selection) => void;
-  /** Moves a group of parts, once, when a drag ends. */
-  readonly onMove: (ids: readonly string[], dx: number, dy: number) => void;
+  /**
+   * Parts dragged: by whole grid steps, and by exactly how far (a part over a circuit board goes into its holes); and
+   * the circuit boards dragged with them, by exactly how far. Once, when the drag ends.
+   */
+  readonly onMove: (ids: readonly string[], dx: number, dy: number, raw?: Point, boards?: readonly string[]) => void;
   /** A new wire between two landings: pins, or points along wires (which get a junction). */
   readonly onConnect: (a: Landing, b: Landing) => void;
   readonly onReplace: (id: string) => void;
@@ -184,18 +243,68 @@ interface BoardCanvasProps {
   readonly onPiece?: (piece: string | undefined) => void;
   /** Cards and hints that float over the canvas. */
   readonly children?: ReactNode;
+  /** The kind of circuit board a drag draws, once one's chosen: a drag anywhere on the board draws its rectangle. */
+  readonly drawing?: BoardKind;
+  /** A board drawn: the rectangle, mm. */
+  readonly onDrawBoard?: (kind: BoardKind, drawn: Rect) => void;
+  /** A circuit board resized by its handles: its new rectangle, mm. */
+  readonly onResizeBoard?: (id: string, rect: Rect) => void;
+  /** A circuit board turned by its ring in 3D: by so many quarter turns, clockwise. */
+  readonly onTurnBoard?: (id: string, turns: number) => void;
+  /** Circuit boards raised by the handle above one in 3D (lowered, if negative), mm. */
+  readonly onRaiseBoard?: (ids: readonly string[], mm: number) => void;
+  /** Parts a check has found something about (layout/checks.ts): outlined. */
+  readonly flagged?: ReadonlySet<string>;
+  /** The PCB a drag from a pad of a part on it draws a track on, while that's on; the tracks' width, mm. */
+  readonly tracing?: string;
+  readonly trackWidth?: number;
+  readonly onAddTrack?: (pcb: string, track: Omit<Track, 'id'>) => void;
+  /** The stripboard whose strips a click on a hole cuts, while that's on. */
+  readonly cutting?: string;
+  readonly onToggleCut?: (board: string, hole: string) => void;
+  /**
+   * The soldering iron, in hand: a press on a stripboard's or perfboard's hole solders it (or takes its solder off),
+   * and a drag across holes runs a line of solder along them (layout/solder.ts).
+   */
+  readonly soldering?: boolean;
+  /** Whether the iron's out on the board, in its stand by the meter's sockets; put away, it isn't drawn. */
+  readonly ironShown?: boolean;
+  readonly onShowIron?: (shown: boolean) => void;
+  /** The iron picked up from its stand, or put back. */
+  readonly onHoldIron?: (held: boolean) => void;
+  readonly onToggleJoint?: (board: string, hole: string) => void;
+  readonly onSolderLine?: (board: string, holes: readonly string[]) => void;
+  /** Buttons of the window's own at the start of the board's tool row, top right (Add part). */
+  readonly tools?: ReactNode;
 }
 
 type Gesture =
+  /** The soldering iron, pressed on a hole of a board that takes solder: the holes it's been drawn over since, in order. */
+  | { readonly type: 'solder'; readonly pointer: number; readonly board: string; readonly path: readonly string[] }
+  /**
+   * Drawing a PCB track: from a pad (and where it is, mm) to where the pointer is, mm. Begun on a track, a press let go
+   * without drawing anything picks that track (`on`).
+   */
+  | { readonly type: 'track'; readonly pointer: number; readonly pcb: string; readonly start: Point; readonly to: Point; readonly on?: string; readonly add: boolean }
+  /** Resizing a circuit board by a handle: the edges it moves, to where the pointer is, mm. */
+  | { readonly type: 'resize'; readonly pointer: number; readonly board: string; readonly edges: readonly Edge[]; readonly at: Point }
+  /** Drawing a circuit board: from where the drag began to where it is, board points. */
+  | { readonly type: 'draw-board'; readonly pointer: number; readonly kind: BoardKind; readonly from: Point; readonly to: Point }
   | {
       readonly type: 'move';
-      /** Everything moving: the whole selection when the pressed part is in it. */
+      /** Everything moving: the whole selection when the pressed part (or circuit board) is in it. */
       readonly ids: readonly string[];
+      /** The circuit boards moving, with everything on them. */
+      readonly boards: readonly string[];
       readonly pressed: string;
+      /** Whether what was pressed is a circuit board (else, a part). */
+      readonly pressedBoard: boolean;
       readonly pointer: number;
       readonly start: Point;
       /** How far it's moved, in whole grid steps. */
       readonly delta: Point;
+      /** How far the pointer's moved, exactly: a part over a circuit board goes into the holes nearest that. */
+      readonly raw: Point;
       readonly moved: boolean;
       /** A press on part of a bigger selection that ends up not moving selects just that part. */
       readonly collapse: boolean;
@@ -209,7 +318,9 @@ type Gesture =
   | {
       /** A part turned by its ring in 3D: it turns in quarters as the pointer goes round it, and a click turns it one. */
       readonly type: 'spin';
+      /** The part, or (with `board`) the circuit board, turning: a board's turns are counted from 0. */
       readonly part: string;
+      readonly board?: boolean;
       readonly pointer: number;
       readonly from: Rotation;
       /** The pointer's angle round the part when last seen, radians, and how far it has gone round since the press. */
@@ -232,7 +343,9 @@ type Gesture =
   | {
       /** A part raised or lowered by the handle above its model, in 3D: it follows the pointer up and down. */
       readonly type: 'raise';
+      /** The part, or (with `board`) the circuit board, raised. */
       readonly part: string;
+      readonly board?: boolean;
       readonly pointer: number;
       /** Its height when taken hold of, and now, mm. */
       readonly from: number;
@@ -319,6 +432,8 @@ const EMPTY_DRAG = 'select' as 'select' | 'pan';
 const DOT_SPACING = 18;
 /** How far the board's dotted background reaches from (0, 0) each way, in drawing units: further than any view. */
 const PLANE = 100000;
+/** Room round parts the view is taken to (from the Project list), drawing units: enough to see their wires go. */
+const SHOW_MARGIN = 160;
 /** How far, in screen pixels, a press can wander before it counts as a drag. */
 const DRAG_SLOP = 4;
 /** How close, in screen pixels, a wire end has to come to a pin to land on it… */
@@ -331,6 +446,8 @@ const LEAD_REACH = 24;
 const JACK_X: Readonly<Record<Tool, number>> = { red: 28, black: 68, clamp: 28 };
 const TOOL_LABEL: Readonly<Record<Tool, string>> = { red: 'V', black: 'COM', clamp: 'A' };
 const LINE_HEIGHT = 16;
+/** A part on a circuit board is labelled in type this much the size of the rest's: it's drawn true size, and small. */
+const ON_BOARD_TYPE = 0.5;
 /** The Replace pill's size, as drawn by ReplaceButton. */
 const PILL_WIDTH = 76;
 const PILL_HEIGHT = 26;
@@ -351,7 +468,10 @@ const RAISE_STEP = 5;
 /** An angle brought within half a turn of zero. */
 const wrapAngle = (angle: number) => angle - 2 * Math.PI * Math.round(angle / (2 * Math.PI));
 /** The pointer's angle round a part's middle, radians, clockwise on the board from its right. */
-const angleRound = (part: PlacedPart, point: Point) => Math.atan2(point.y - part.y, point.x - part.x);
+const angleRound = (part: Point, point: Point) => Math.atan2(point.y - part.y, point.x - part.x);
+
+/** How near a hole's middle a press is on it, on the screen, at the least, pixels: a hole drawn small is still pressed. */
+const HOLE_PIXELS = 5;
 /** A rotation turned by some quarter turns, clockwise. */
 const quarters = (rotation: Rotation, turns: number) => ((((rotation + turns * 90) % 360) + 360) % 360) as Rotation;
 /** The turn ring's radius: just clear of the part's outline however it's turned (it turns about its middle). */
@@ -377,13 +497,15 @@ function extraLine(part: PlacedPart, count: number): Point {
 /** The baseline of line `index` of `count` in a part's label. */
 function lineAt(part: PlacedPart, index: number, count: number): Point {
   const spot = labelSpot(part);
+  // On a circuit board the label's type is smaller (styles.css, .part.on-board), and so are its lines.
+  const k = part.onBoard === undefined ? 1 : ON_BOARD_TYPE;
   const first =
     spot.stack === 'up'
-      ? spot.at.y - (count - 1) * LINE_HEIGHT
+      ? spot.at.y - (count - 1) * LINE_HEIGHT * k
       : spot.stack === 'down'
-        ? spot.at.y + 12
-        : spot.at.y + 4 - ((count - 1) * LINE_HEIGHT) / 2;
-  return { x: spot.at.x, y: first + index * LINE_HEIGHT };
+        ? spot.at.y + 12 * k
+        : spot.at.y + 4 * k - ((count - 1) * LINE_HEIGHT * k) / 2;
+  return { x: spot.at.x, y: first + index * LINE_HEIGHT * k };
 }
 
 type Status = 'ok' | 'over' | 'burnt' | 'unwritten';
@@ -461,7 +583,8 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     return (['red', 'black', 'clamp'] as const)
       .map((tool) => {
         const target = liveTarget(board, props.meter.leads[tool]);
-        const at = target && drawn.spot(target.kind === 'pin' ? { pin: target.pin } : { wire: target.wire, t: target.t });
+        // (A hole is where its board is: the 3D layer doesn't move it.)
+        const at = target && target.kind !== 'hole' ? drawn.spot(target.kind === 'pin' ? { pin: target.pin } : { wire: target.wire, t: target.t }) : undefined;
         return at ? `${at.x.toFixed(2)} ${at.y.toFixed(2)} ${at.up.toFixed(2)}` : '';
       })
       .join('|');
@@ -555,13 +678,22 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const box = table?.patch ?? camera.viewBox;
 
   // While parts are dragged or turned they're drawn where they'd land; the board itself changes once, on release.
+  const resizing = gesture?.type === 'resize' ? gesture : undefined;
+  const resizingDoc = resizing && layoutOf(board).boards.find((doc) => doc.id === resizing.board);
+  const resizedTo = resizing && resizingDoc ? resizedRect(board, resizingDoc, resizing.edges, resizing.at) : undefined;
   const shown =
-    gesture?.type === 'move' && gesture.moved
-      ? moveParts(board, gesture.ids, gesture.delta.x, gesture.delta.y)
+    resizing && resizedTo
+      ? resizeCircuitBoard(board, resizing.board, resizedTo)
+      : gesture?.type === 'move' && gesture.moved
+      ? moveOnto(moveCircuitBoards(board, gesture.boards, gesture.raw.x * MM_PER_UNIT, gesture.raw.y * MM_PER_UNIT), gesture.ids, gesture.delta, gesture.raw)
       : gesture?.type === 'spin'
-        ? turnPartTo(board, gesture.part, gesture.rotation)
+        ? gesture.board
+          ? turnCircuitBoard(board, gesture.part, (gesture.rotation - gesture.from) / 90)
+          : turnPartTo(board, gesture.part, gesture.rotation)
         : gesture?.type === 'raise'
-          ? raiseParts(board, [gesture.part], gesture.raised - gesture.from)
+          ? gesture.board
+            ? raiseCircuitBoards(board, [gesture.part], gesture.raised - gesture.from)
+            : raiseParts(board, [gesture.part], gesture.raised - gesture.from)
           : gesture?.type === 'bend' && gesture.moved
             ? setWirePath(board, gesture.wire, gesture.path, tilt ? '3d' : '2d')
             : board;
@@ -586,11 +718,201 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       cancelAnimationFrame(frame);
     };
   });
+  // A USB-C cable's three wires are drawn as the cable itself (kinds/usb/cable.ts), its plug in its socket.
+  const cabled = cableWires(shown);
   const routes = shown.wires.flatMap((wire) => {
-    const points = routed.get(wire.id);
+    const points = cabled.has(wire.id) ? undefined : routed.get(wire.id);
     return points ? [{ wire, id: wire.id, points, d: roundedPath(points) }] : [];
   });
+  const cables = cablesOf(shown).map((cable) => ({ cable, ...cablePath(cable) }));
   const connected = new Set(shown.wires.flatMap((w) => [pinKey(w.a), pinKey(w.b)]));
+  // The circuit boards, as they're drawn (those being moved, where they'd land); and one being drawn, as it would go down.
+  // (A board lying on a car's chassis stands on it, as high as the chassis's top.)
+  const circuitBoards = useMemo(() => stackOnChassis(layoutOf(board).boards), [board]);
+  const toMm = (at: Point): Point => ({ x: at.x * MM_PER_UNIT, y: at.y * MM_PER_UNIT });
+  const shownBoards = layoutOf(shown).boards;
+  const boardDraft = (() => {
+    if (gesture?.type !== 'draw-board') return undefined;
+    const drawn = rectBetween(toMm(gesture.from), toMm(gesture.to));
+    return { kind: gesture.kind, ...fitBoard(gesture.kind, { ...drawn, x: snapMm(drawn.x), y: snapMm(drawn.y) }) };
+  })();
+  /** The hole pointed at on a circuit board, and where the pointer is in the canvas (pixels): its card goes there. */
+  const [holeHover, setHoleHover] = useState<{ readonly board: string; readonly hole: TableHole; readonly at: Point } | undefined>(undefined);
+  const holeBoard = holeHover && shownBoards.find((doc) => doc.id === holeHover.board);
+  const litHoles = holeHover && holeBoard ? holesOn(holeBoard).filter((hole) => hole.strip === holeHover.hole.strip) : [];
+  /** The hole nearest the pointer anywhere over a circuit board: lines cross there, so where it is is plain to see. */
+  const [holeNear, setHoleNear] = useState<{ readonly board: string; readonly hole: TableHole } | undefined>(undefined);
+  const nearBoard = holeNear && shownBoards.find((doc) => doc.id === holeNear.board);
+  // Each PCB's pads (the legs of the parts on it), and a track being drawn.
+  const pcbPads = new Map<string, PadShown[]>();
+  for (const doc of circuitBoards) {
+    if (doc.kind !== 'pcb') continue;
+    pcbPads.set(
+      doc.id,
+      shown.parts
+        .filter((part) => part.onBoard === doc.id)
+        .flatMap((part) => {
+          const size = footprintOfPart(part)?.pad ?? PAD_DIAMETER;
+          return CATALOG[part.kind].pins.map((pin) => ({ at: toMm(pinAt(part, pin.id)), size }));
+        }),
+    );
+  }
+  const trackDraft = gesture?.type === 'track' ? { points: trackPath(gesture.start, gesture.to), width: props.trackWidth ?? 0.5 } : undefined;
+  // Each stripboard's and perfboard's solder as it's seen; the iron held, the holes still to solder (ringed), and a
+  // bridge being drawn from one hole to the next.
+  const solderBoards = circuitBoards.filter(takesSolder);
+  /**
+   * Where each of a board's soldered holes (a PCB's, legs' pads) is, mm, and how wide its pad is: a hole's, or a PCB
+   * pad's as its part's footprint has it (a USB-C socket's are far smaller and closer), so solder drawn on one doesn't
+   * look as if it ran into the next.
+   */
+  const spotsOf = (doc: CircuitBoardDoc): ((key: string) => SolderSpot | undefined) => {
+    if (doc.kind !== 'pcb') {
+      const holes = new Map(holesOn(doc).map((hole) => [hole.id, hole.at]));
+      return (key) => {
+        const at = holes.get(key);
+        return at && { at, pad: PITCH };
+      };
+    }
+    return (key) => {
+      const [id, pin] = key.split('.');
+      const part = parts.get(id);
+      return part?.onBoard === doc.id ? { at: toMm(pinAt(part, pin)), pad: footprintOfPart(part)?.pad ?? PAD_DIAMETER } : undefined;
+    };
+  };
+  const solderBlobs = new Map(
+    solderBoards.map((doc) => {
+      const spot = spotsOf(doc);
+      return [doc.id, jointsShown(shown, doc).flatMap((key) => spot(key) ?? [])];
+    }),
+  );
+  const loose = props.soldering
+    ? solderBoards.flatMap((doc) => {
+        const spot = spotsOf(doc);
+        return takenHoles(shown, doc).flatMap((key) => (isSoldered(doc, key) ? [] : (spot(key) ?? [])));
+      })
+    : [];
+  // A line of solder being drawn (not on a PCB: there, the iron solders the pads it touches, and tracks join them).
+  const solderDraft =
+    gesture?.type === 'solder' && gesture.path.length > 1 && circuitBoards.find((doc) => doc.id === gesture.board)?.kind !== 'pcb'
+      ? { board: gesture.board, holes: gesture.path }
+      : undefined;
+  // What 3D draws of each board: one from before the iron (which keeps no joints) soldered where it's seen to be,
+  // wherever something's in it. Worked out again only when that changes: a drag doesn't redo the boards every frame.
+  const oldSolder = shownBoards
+    .filter((doc) => takesSolder(doc) && doc.joints === undefined)
+    .map((doc) => `${doc.id}=${takenHoles(shown, doc).join(',')}`)
+    .join(' ');
+  const boards3d = useMemo(() => stackOnChassis(withSolderShown(shownBoards, oldSolder)), [shownBoards, oldSolder]);
+  /**
+   * The circuit board under the pointer (the top one, of those `taking`), and the point on its top under it, mm. In
+   * 3D a board's top is its thickness above the table, so the pointer is followed down to that height, not the table's.
+   */
+  const boardUnder = (pointer: { readonly clientX: number; readonly clientY: number }, taking: (doc: CircuitBoardDoc) => boolean = () => true) => {
+    for (const doc of [...circuitBoards].reverse()) {
+      if (!taking(doc)) continue;
+      const at = toMm(toLevel(pointer, tilt ? boardTop(doc) * UNITS_PER_MM : 0));
+      if (isOver(doc, at)) return { doc, at };
+    }
+    return undefined;
+  };
+  /**
+   * How near a hole's middle (mm) a press at a board point is on it: its pad; on a breadboard, a few pixels where its
+   * holes are drawn small (its channel and margins are still there to take hold of it by). A perfboard's or
+   * stripboard's holes fill it: grown, they'd leave nothing between them to take hold of the board by.
+   */
+  const holeReach = (at: Point, doc: CircuitBoardDoc) =>
+    doc.kind === 'breadboard' ? Math.min(0.45 * PITCH, Math.max(HOLE_REACH, HOLE_PIXELS / (scaleAt(at) * UNITS_PER_MM))) : HOLE_REACH;
+  /** Where a hole is in 3D, drawing units: in its board's top. */
+  const holeSpot = (hole: HoleLanding) => {
+    const doc = circuitBoards.find((one) => one.id === hole.board);
+    return { x: hole.at.x, y: hole.at.y, up: doc ? boardTop(doc) * UNITS_PER_MM : 0 };
+  };
+  /** The point on a circuit board's top under the pointer, mm: in 3D, that's as high as its top is. */
+  const onTopOf = (id: string, pointer: { readonly clientX: number; readonly clientY: number }): Point => {
+    const doc = circuitBoards.find((one) => one.id === id);
+    return toMm(tilt && doc ? toLevel(pointer, boardTop(doc) * UNITS_PER_MM) : toDrawing(pointer));
+  };
+  /**
+   * The hole of a circuit board under the pointer, as a wire's end would land in it: the nearest, for a wire's end let
+   * go over the board; within HOLE_REACH of it, for a press (further out, the press is on the board itself).
+   */
+  /**
+   * The hole of a board that takes solder (a stripboard, a perfboard) under the pointer, for the soldering iron: the
+   * nearest, anywhere over the board (`board`: only on that one).
+   */
+  const solderHoleAt = (pointer: { readonly clientX: number; readonly clientY: number }, board?: string): { board: string; hole: string } | undefined => {
+    // On a PCB, the pad of a part's leg near the tip (one at the board's very edge too): its leg is what's soldered
+    // ("p12.a").
+    for (const doc of [...circuitBoards].reverse()) {
+      if (doc.kind !== 'pcb' || (board !== undefined && doc.id !== board)) continue;
+      const pad = padNear(doc.id, pointer);
+      if (pad) return { board: doc.id, hole: `${pad.part}.${pad.pin}` };
+    }
+    const under = boardUnder(pointer, (one) => takesSolder(one) && one.kind !== 'pcb' && (board === undefined || one.id === board));
+    const hole = under && holeAt(under.doc, under.at, PITCH);
+    return under && hole ? { board: under.doc.id, hole: hole.id } : undefined;
+  };
+  /**
+   * The pad of a part on a PCB nearest the pointer, within a press's reach: on the PCB's top (in 3D, as high as that is,
+   * so the pad under the pointer is found, not one a little off where the pointer meets the table).
+   */
+  const padNear = (pcb: string, pointer: { readonly clientX: number; readonly clientY: number }): PinRef | undefined => {
+    const mm = onTopOf(pcb, pointer);
+    const at = { x: mm.x * UNITS_PER_MM, y: mm.y * UNITS_PER_MM };
+    return pinNear(
+      [...parts.values()].filter((part) => part.onBoard === pcb),
+      at,
+      PIN_REACH / scaleAt(at),
+    );
+  };
+  /**
+   * Where a PCB track starts or ends for a pointer over the PCB, mm: a pad's middle near it, or a track's end, or else
+   * the pads' grid (0.05 in from the board's corner, as parts are put on it). Undefined off the board.
+   */
+  const trackSpot = (pcb: string, pointer: { readonly clientX: number; readonly clientY: number }): Point | undefined => {
+    const doc = circuitBoards.find((one) => one.id === pcb);
+    if (!doc) return undefined;
+    const at = onTopOf(pcb, pointer);
+    if (!isOver(doc, at)) return undefined;
+    const pad = padNear(pcb, pointer);
+    const padPart = pad && parts.get(pad.part);
+    if (pad && padPart) return toMm(pinAt(padPart, pad.pin));
+    const reach = (PIN_REACH / scaleAt({ x: at.x * UNITS_PER_MM, y: at.y * UNITS_PER_MM })) * MM_PER_UNIT;
+    const ends = (doc.tracks ?? []).flatMap((track) => [track.points[0], track.points[track.points.length - 1]]);
+    const end = ends.find((one) => Math.hypot(one.x - at.x, one.y - at.y) < reach);
+    if (end) return end;
+    const onGrid = (value: number, origin: number) => origin + Math.round((value - origin) / PCB_GRID) * PCB_GRID;
+    return { x: onGrid(at.x, doc.x), y: onGrid(at.y, doc.y) };
+  };
+  const holeLandingAt = (pointer: { readonly clientX: number; readonly clientY: number }, reach?: number): HoleLanding | undefined => {
+    const under = boardUnder(pointer, (one) => hasHoles(one.kind));
+    const hole = under && holeAt(under.doc, under.at, reach);
+    return under && hole ? { board: under.doc.id, hole: hole.id, at: { x: hole.at.x * UNITS_PER_MM, y: hole.at.y * UNITS_PER_MM } } : undefined;
+  };
+  const pointAtHole = (event: PointerEvent<SVGSVGElement>) => {
+    const element = event.target instanceof Element ? event.target : null;
+    // In 3D what's drawn flat lies under the slabs, out of sight: only a model over the board counts.
+    // (Holding the soldering iron, the holes are what's pointed at, whatever's in them.)
+    const onSomething = props.soldering ? false : tilt ? hoverModel !== undefined : element?.closest('[data-part], [data-pin], [data-wire], [data-bend], [data-tool]') !== null && element !== null;
+    const under = onSomething || props.drawing ? undefined : boardUnder(event);
+    const over = under?.doc;
+    // The nearest hole, wherever over the board (a hole is never more than a pitch's diagonal half away).
+    const near = under && holeAt(under.doc, under.at, PITCH);
+    if (near?.id !== holeNear?.hole.id || over?.id !== holeNear?.board) setHoleNear(over && near ? { board: over.id, hole: near } : undefined);
+    const hole = under && holeAt(under.doc, under.at, holeReach(toDrawing(event), under.doc));
+    if (!over || !hole) {
+      if (holeHover) setHoleHover(undefined);
+      return;
+    }
+    if (holeHover?.board === over.id && holeHover.hole.id === hole.id) return;
+    const rect = canvas.current?.getBoundingClientRect();
+    setHoleHover({ board: over.id, hole, at: { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) } });
+  };
+
+  // One wire picked: everything on its net lights with it (the other wires, and every pin they reach).
+  const pickedWire = selection.wires.length === 1 && selection.parts.length === 0 ? selection.wires[0] : undefined;
+  const onNet = useMemo(() => (pickedWire === undefined ? undefined : netOfWire(board, pickedWire)), [board, pickedWire]);
   const standing = tilt ? (props.standing ?? NONE) : NONE;
   const trace = props.trace ?? false;
   // A tap's dot makes way for its blob of solder in 3D, as a model's symbol does for the model.
@@ -646,6 +968,13 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       if (tilt) tilt.frame(boardBounds(board));
       else camera.show(boardBounds(board));
     },
+    show: (ids) => {
+      const boards = circuitBoards.filter((doc) => ids.includes(doc.id));
+      const box = boardBounds({ ...board, parts: board.parts.filter((part) => ids.includes(part.id)), layout: { boards } }, SHOW_MARGIN);
+      if (!box) return;
+      if (tilt) tilt.frame(box);
+      else camera.show(box);
+    },
     actualSize: () => {
       if (tilt) tilt.zoomBy(1 / tilt.flat().zoom);
       else camera.actualSize();
@@ -653,6 +982,12 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     view: () => camera.view,
     size: () => camera.size,
     jumpTo: camera.jumpTo,
+    toScreen: (point, height = 0) => {
+      const rect = canvas.current?.getBoundingClientRect();
+      if (!rect) return undefined;
+      const at = tilt ? tilt.screenAt(point, height) : toCanvas(point);
+      return at && { x: rect.left + at.x, y: rect.top + at.y };
+    },
   }));
 
   // The 3D camera sees through the same window as the board.
@@ -740,16 +1075,26 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const landingAt = (point: Point, from: Landing | undefined, pointer: { readonly clientX: number; readonly clientY: number }): Landing | undefined => {
     const reach = scaleAt(point);
     const notFrom = (pin: PinRef) => !(from && 'pin' in from && samePin(pin, from.pin));
+    const hole = holeLandingAt(pointer);
+    const inHole = hole && !(from && 'hole' in from && from.hole.board === hole.board && from.hole.hole === hole.hole) ? { hole } : undefined;
     if (tilt) {
       // In 3D: a pin's point on its model, or, for a part with no model (or with the 2D drawing traced), its pin on
       // the table. Never a pin that isn't shown, and not into the middle of a wire, for now.
       const pad = tilt.pick(pointer.clientX, pointer.clientY);
       if (pad?.pin !== undefined) return notFrom({ part: pad.part, pin: pad.pin }) ? { pin: { part: pad.part, pin: pad.pin } } : undefined;
+      // Over a circuit board's top: its hole. What's drawn flat there lies under the slab, unseen (and, seen from an
+      // angle, somewhere else than it looks): a wire's end already in a hole is the same hole anyway.
+      if (inHole) return inHole;
       const shownPins = [...parts.values()].filter((p) => drawnAs(p.id) !== 'modelled');
       const onTable = pinNear(shownPins, point, PIN_REACH / reach);
-      return onTable && notFrom(onTable) ? { pin: onTable } : undefined;
+      return onTable && notFrom(onTable) ? { pin: onTable } : inHole;
     }
     const pin = pinNear(parts.values(), point, PIN_REACH / reach);
+    // Over a circuit board, the hole under the pointer wins over a pin nearby (holes are 2.54 mm apart: a pin's
+    // reach covers several), unless that pin's leg is in the very hole.
+    const pinHere = pin && parts.get(pin.part);
+    const legInHole = inHole && pinHere ? Math.hypot(pinAt(pinHere, pin.pin).x - inHole.hole.at.x, pinAt(pinHere, pin.pin).y - inHole.hole.at.y) < 1 : false;
+    if (inHole && !legInHole) return inHole;
     if (pin && notFrom(pin)) return { pin };
     let best: { wire: string; distance: number } | undefined;
     for (const route of routes) {
@@ -781,15 +1126,46 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       const [xs, ys] = [corners.map((c) => c.x), corners.map((c) => c.y)];
       return Math.min(...xs) <= box.x + box.width && box.x <= Math.max(...xs) && Math.min(...ys) <= box.y + box.height && box.y <= Math.max(...ys);
     });
-    return { parts: [...caught.parts, ...flat.map((part) => part.id)], wires: caught.wires };
+    // A circuit board is caught when it's wholly inside (it's big: a box drawn to catch what's on it shouldn't catch it).
+    const boards = circuitBoards.filter((doc) => {
+      const corners = [
+        { x: doc.x, y: doc.y },
+        { x: doc.x + doc.width, y: doc.y },
+        { x: doc.x, y: doc.y + doc.height },
+        { x: doc.x + doc.width, y: doc.y + doc.height },
+      ].map((at) => toCanvas({ x: at.x * UNITS_PER_MM, y: at.y * UNITS_PER_MM }));
+      return corners.every((c) => c.x >= box.x && c.x <= box.x + box.width && c.y >= box.y && c.y <= box.y + box.height);
+    });
+    return { parts: [...caught.parts, ...flat.map((part) => part.id)], wires: caught.wires, boards: boards.map((doc) => doc.id) };
   };
+  /** The circuit boards wholly inside a box on the board. */
+  const boardsInside = (box: Box): string[] =>
+    circuitBoards
+      .filter((doc) => {
+        const [x, y, w, h] = [doc.x * UNITS_PER_MM, doc.y * UNITS_PER_MM, doc.width * UNITS_PER_MM, doc.height * UNITS_PER_MM];
+        return x >= box.x && y >= box.y && x + w <= box.x + box.width && y + h <= box.y + box.height;
+      })
+      .map((doc) => doc.id);
+  /** The circuit boards among these ids: not a PCB's tracks, which go where their pads go. */
+  const circuitOnly = (ids: readonly string[]) => ids.filter((id) => circuitBoards.some((doc) => doc.id === id));
 
   /** Where a lead's tip touches: a pin (not for the clamp, which closes round wires), or a point along a wire. */
   const leadTargetAt = (at: Point, tool: Tool): ProbeTarget | undefined => {
     const reach = LEAD_REACH / scaleAt(at);
+    /** The hole of a circuit board a probe's tip is over, if it's over one: `top` finds a board's top point under it. */
+    const holeUnderTip = (top: (doc: CircuitBoardDoc) => Point): ProbeTarget | undefined => {
+      for (const doc of [...circuitBoards].reverse()) {
+        if (doc.kind === 'pcb') continue;
+        const there = top(doc);
+        const hole = isOver(doc, there) ? holeAt(doc, there) : undefined;
+        if (hole) return { kind: 'hole', board: doc.id, hole: hole.id };
+      }
+      return undefined;
+    };
     if (tilt) {
       // In 3D: a pin's point on its model, or (a part with no model, or with the 2D drawing traced) its pin on the
-      // table; else a wire where it's drawn, up off the table. Found where the tip is drawn, as the 3D layer has them.
+      // table; else a hole in a board's top; else a wire where it's drawn, up off the table. Found where the tip is
+      // drawn, as the 3D layer has them.
       const probes = tilt.drawn();
       const on = toCanvas(at);
       if (tool !== 'clamp') {
@@ -801,6 +1177,8 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
           reach,
         );
         if (onTable) return { kind: 'pin', pin: onTable };
+        const inHole = holeUnderTip((doc) => toMm(tilt.boardAt(on, boardTop(doc) * UNITS_PER_MM)));
+        if (inHole) return inHole;
       }
       const wire = probes?.wire(on);
       return wire && { kind: 'wire', wire: wire.wire, t: wire.t };
@@ -808,6 +1186,9 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     if (tool !== 'clamp') {
       const pin = pinNear(parts.values(), at, reach);
       if (pin) return { kind: 'pin', pin };
+      // A probe pushed into a hole of a circuit board touches the metal under it.
+      const inHole = holeUnderTip(() => toMm(at));
+      if (inHole) return inHole;
     }
     let best: { wire: string; t: number; distance: number } | undefined;
     for (const route of routes) {
@@ -821,6 +1202,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     if (target.kind === 'pin') {
       const part = parts.get(target.pin.part);
       return part && pinAt(part, target.pin.pin);
+    }
+    if (target.kind === 'hole') {
+      const doc = shownBoards.find((one) => one.id === target.board);
+      const hole = doc && holesOn(doc).find((one) => one.id === target.hole);
+      return hole && { x: hole.at.x * UNITS_PER_MM, y: hole.at.y * UNITS_PER_MM };
     }
     const route = routes.find((r) => r.id === target.wire);
     return route && pointAlong(route.points, target.t);
@@ -843,6 +1229,13 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
    * the table.)
    */
   const spotOf = (target: ProbeTarget): Point | undefined => {
+    // A hole: in its board's top, as thick as the board is above the table.
+    if (target.kind === 'hole') {
+      const doc = shownBoards.find((one) => one.id === target.board);
+      const at = targetPoint(target);
+      if (tilt && doc && at) return tilt.screenAt(at, boardTop(doc) * UNITS_PER_MM) ?? toCanvas(at);
+      return at && toCanvas(at);
+    }
     // The 3D layer says where it is; where that is in the view is worked out here, from the view as it is now.
     const there = tilt?.drawn()?.spot(target.kind === 'pin' ? { pin: target.pin } : { wire: target.wire, t: target.t });
     const drawn = there && tilt?.screenAt({ x: there.x, y: there.y }, there.up);
@@ -851,6 +1244,30 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     return at && toCanvas(at);
   };
   const held = (tool: Tool) => (gesture?.type === 'lead' && gesture.tool === tool ? gesture.at : undefined);
+  /** The soldering iron's stand, in canvas pixels: its base's middle, beside the meter's display. */
+  const ironStand: Point = { x: IRON_STAND_X, y: jackY };
+  /** Where the iron's tip rests in its stand. */
+  const ironRest: Point = { x: ironStand.x - 18, y: jackY - 12 };
+  /**
+   * The iron in hand, its tip at the pointer: where the pointer was last, canvas pixels. Moved straight on the drawing
+   * as the pointer moves (moveIron), so the board isn't drawn again for every move of it.
+   */
+  const ironAt = useRef<Point | undefined>(undefined);
+  const ironHand = useRef<SVGGElement>(null);
+  const ironCable = useRef<SVGPathElement>(null);
+  /** Puts the iron in hand where it is (ironAt), its cable back to its stand. */
+  const placeIron = () => {
+    const at = ironAt.current ?? ironRest;
+    ironHand.current?.setAttribute('transform', `translate(${String(at.x)} ${String(at.y)})`);
+    ironCable.current?.setAttribute('d', ironCableTo(at, ironStand));
+  };
+  const moveIron = (pointer: { readonly clientX: number; readonly clientY: number }) => {
+    const rect = canvas.current?.getBoundingClientRect();
+    ironAt.current = { x: pointer.clientX - (rect?.left ?? 0), y: pointer.clientY - (rect?.top ?? 0) };
+    placeIron();
+  };
+  // Drawn again (the board changed under it, say), the iron in hand stays where it is.
+  useLayoutEffect(placeIron);
   /** A lead's tip, in canvas pixels. */
   const tipOnCanvas = (tool: Tool): Point => {
     const inHand = held(tool);
@@ -913,6 +1330,86 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       }
     }
 
+    // The soldering iron in its stand: taken out by its handle, into the hand. In hand, a press on its stand puts it
+    // back. Drawn over the board, flat, as the meter's leads are.
+    const iron = element?.closest('[data-iron]')?.getAttribute('data-iron');
+    if (iron === 'rest' || (iron === 'stand' && props.soldering)) {
+      event.preventDefault();
+      if (iron === 'rest') moveIron(event);
+      props.onHoldIron?.(iron === 'rest');
+      return;
+    }
+    // The iron in hand: its tip pressed on a stripboard's or perfboard's hole touches it, whatever's in or over the hole
+    // (a leg, a wire's end, a part's model, a PCB's track): those are what it's there to solder. Drawn on, it runs a line
+    // of solder.
+    if (props.soldering) {
+      const hole = solderHoleAt(event);
+      if (hole) {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setHoverModel(undefined);
+        setGesture({ type: 'solder', pointer: event.pointerId, board: hole.board, path: [hole.hole] });
+        return;
+      }
+    }
+
+    // Drawing tracks on a PCB: a press anywhere on it starts one, as on a real board's drawing: at a pad or a track's end
+    // near the pointer, or on the pads' grid. (In 3D, on the PCB's top.)
+    if (props.tracing && event.button === 0) {
+      const start = trackSpot(props.tracing, event);
+      if (start) {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setHoverModel(undefined);
+        const on = element?.closest('[data-track]')?.getAttribute('data-track') ?? undefined;
+        setGesture({ type: 'track', pointer: event.pointerId, pcb: props.tracing, start, to: start, on, add: event.shiftKey || event.ctrlKey || event.metaKey });
+        return;
+      }
+    }
+    // A press on a PCB track picks it (and Delete takes it away); with Shift or Ctrl, adds it to what's picked.
+    const pressedTrack = element?.closest('[data-track]')?.getAttribute('data-track');
+    if (pressedTrack && event.button === 0 && props.drawing === undefined) {
+      props.onSelect(event.shiftKey || event.ctrlKey || event.metaKey ? toggle(selection, 'board', pressedTrack) : only('board', pressedTrack));
+      return;
+    }
+
+    // A picked circuit board's handle: dragged, it resizes the board (in 3D, followed along its top).
+    const handle = element?.closest('[data-resize]');
+    if (handle && event.button === 0) {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setHoleHover(undefined);
+      const id = handle.getAttribute('data-board') ?? '';
+      const edges = (handle.getAttribute('data-resize') ?? '').split(' ').filter((edge): edge is Edge => ['left', 'right', 'top', 'bottom'].includes(edge));
+      setGesture({ type: 'resize', pointer: event.pointerId, board: id, edges, at: onTopOf(id, event) });
+      return;
+    }
+    // In 3D, the handle above a picked circuit board: dragged up or down, the board follows (and all that's on it).
+    const lift = element?.closest('[data-raise-board]')?.getAttribute('data-raise-board');
+    const lifting = lift ? circuitBoards.find((doc) => doc.id === lift) : undefined;
+    if (lifting && tilt && event.button === 0) {
+      const rect = canvas.current?.getBoundingClientRect();
+      const at = { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
+      const height = tilt.heightAt(at, middleOf(lifting));
+      if (height !== undefined) {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        const from = lifting.raised ?? 0;
+        setGesture({ type: 'raise', part: lifting.id, board: true, pointer: event.pointerId, from, raised: from, grip: height * MM_PER_UNIT - from, at });
+        return;
+      }
+    }
+
+    // Drawing a circuit board: a drag anywhere on the board draws its rectangle.
+    if (props.drawing && event.button === 0 && props.focus === undefined) {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const at = toDrawing(event);
+      setHoleHover(undefined);
+      setGesture({ type: 'draw-board', pointer: event.pointerId, kind: props.drawing, from: at, to: at });
+      return;
+    }
+
     // Tilted, a 3D model under the pointer stands for its part, whatever of the board is drawn beneath it; a wire in 3D
     // for that wire.
     const hit = tilt?.pick(event.clientX, event.clientY);
@@ -957,6 +1454,8 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       if ((picked && picked.part !== ringed) || (other && other !== ringed)) element = beneath ?? null;
       else spun = parts.get(ringed);
     }
+    // A circuit board's ring: round the board, on the table.
+    const spunBoard = ringed && !spun ? circuitBoards.find((doc) => doc.id === ringed) : undefined;
 
     // A meter lead: picked up from wherever it is. It's drawn over the board, flat, so in 3D it's taken hold of even
     // with a model behind it.
@@ -1057,6 +1556,19 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       }
     }
 
+    // A circuit board's turn ring: the same, a quarter turn at a time.
+    if (spunBoard) {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setHoverModel(undefined);
+      const angle = angleRound(middleOf(spunBoard), point);
+      setGesture({ type: 'spin', part: spunBoard.id, board: true, pointer: event.pointerId, from: 0, last: angle, swept: 0, rotation: 0, moved: false });
+      return;
+    }
+    // In 3D, over a circuit board's top (no model, wire or handle in front of it): what's drawn flat lies under the
+    // slab, out of sight, so it isn't what's pressed. The board's own holes and body are, further down.
+    if (tilt && picked === undefined && boardUnder(event) !== undefined) element = null;
+
     // The turn ring: dragged round, or clicked for a quarter turn.
     if (spun) {
       event.preventDefault();
@@ -1124,10 +1636,13 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       setGesture({
         type: 'move',
         ids: inSelection ? selection.parts : [partId],
+        boards: inSelection ? circuitOnly(selection.boards) : [],
         pressed: partId,
+        pressedBoard: false,
         pointer: event.pointerId,
         start: toLevel(event, height),
         delta: { x: 0, y: 0 },
+        raw: { x: 0, y: 0 },
         moved: false,
         collapse: inSelection && size(selection) > 1,
         flip: actuator === partId,
@@ -1146,6 +1661,55 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       setGesture({ type: 'press-wire', wire: wireId, pointer: event.pointerId, start: point });
+      return;
+    }
+
+    // A circuit board: its holes are as a part's pins are (a press on one starts a wire), the rest of it as a part's
+    // body (a press picks it, a drag moves it, and everything on it). In 3D the drawn board lies on the table, under
+    // its slab: the slab's top is found from the pointer instead.
+    const pressedDoc = tilt ? boardUnder(event)?.doc : circuitBoards.find((doc) => doc.id === element?.closest('[data-cboard]')?.getAttribute('data-cboard'));
+    const pressedHole = pressedDoc ? holeLandingAt(event, holeReach(point, pressedDoc)) : undefined;
+    // Cutting a stripboard's strips: a click on one of its holes cuts there (or joins again).
+    if (pressedHole && props.cutting === pressedHole.board) {
+      event.preventDefault();
+      props.onToggleCut?.(pressedHole.board, pressedHole.hole);
+      return;
+    }
+    if (pressedHole && !additive) {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setHoleHover(undefined);
+      setGesture({ type: 'wire', from: { hole: pressedHole }, pointer: event.pointerId, start: point, at: point, target: undefined, moved: false });
+      return;
+    }
+    if (pressedDoc) {
+      event.preventDefault();
+      if (additive) {
+        props.onSelect(toggle(selection, 'board', pressedDoc.id));
+        return;
+      }
+      const inSelection = includes(selection, 'board', pressedDoc.id);
+      if (!inSelection) props.onSelect(only('board', pressedDoc.id));
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setHoleHover(undefined);
+      // Taken hold of by its top: in 3D, dragged along that level, so the board stays under the pointer.
+      const height = tilt ? boardTop(pressedDoc) * UNITS_PER_MM : 0;
+      setGesture({
+        type: 'move',
+        ids: inSelection ? selection.parts : [],
+        boards: inSelection ? circuitOnly(selection.boards) : [pressedDoc.id],
+        pressed: pressedDoc.id,
+        pressedBoard: true,
+        pointer: event.pointerId,
+        start: toLevel(event, height),
+        delta: { x: 0, y: 0 },
+        raw: { x: 0, y: 0 },
+        moved: false,
+        collapse: inSelection && size(selection) > 1,
+        flip: false,
+        again: false,
+        height,
+      });
       return;
     }
 
@@ -1181,11 +1745,37 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   };
 
   const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
+    if (props.soldering) moveIron(event);
     if (fingers.current.has(event.pointerId)) fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const press = rightPress.current;
     if (press && !press.moved && Math.hypot(event.clientX - press.x, event.clientY - press.y) > DRAG_SLOP) {
       rightPress.current = { ...press, moved: true };
     }
+    if (gesture?.type === 'draw-board' && gesture.pointer === event.pointerId) {
+      setGesture({ ...gesture, to: toDrawing(event) });
+      return;
+    }
+    if (gesture?.type === 'track' && gesture.pointer === event.pointerId) {
+      setGesture({ ...gesture, to: trackSpot(gesture.pcb, event) ?? onTopOf(gesture.pcb, event) });
+      return;
+    }
+    if (gesture?.type === 'solder' && gesture.pointer === event.pointerId) {
+      // Each hole the tip comes to, and any a quick drag went over on the way, is on the line.
+      const over = solderHoleAt(event, gesture.board)?.hole;
+      const last = gesture.path[gesture.path.length - 1];
+      // On a PCB, each pad it comes to (there's nothing between pads but board).
+      const pcb = circuitBoards.find((doc) => doc.id === gesture.board)?.kind === 'pcb';
+      if (over !== undefined && over !== last && !(pcb && gesture.path.includes(over))) {
+        setGesture({ ...gesture, path: [...gesture.path, ...(pcb ? [over] : holesBetween(last, over))] });
+      }
+      return;
+    }
+    if (gesture?.type === 'resize' && gesture.pointer === event.pointerId) {
+      setGesture({ ...gesture, at: onTopOf(gesture.board, event) });
+      return;
+    }
+    // Pointing at a circuit board's hole (not at a part or wire on it): it, and every hole joined to it, light up.
+    if (!gesture) pointAtHole(event);
     if (gesture?.type === 'lead' && gesture.pointer === event.pointerId) {
       const point = toDrawing(event);
       const at = { x: point.x + gesture.offset.x, y: point.y + gesture.offset.y };
@@ -1218,7 +1808,8 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     if (gesture?.type === 'move' && gesture.pointer === event.pointerId) {
       const point = toLevel(event, gesture.height);
       const delta = { x: snap(point.x - gesture.start.x), y: snap(point.y - gesture.start.y) };
-      setGesture({ ...gesture, delta, moved: gesture.moved || dragged(gesture.start, point) });
+      const raw = { x: point.x - gesture.start.x, y: point.y - gesture.start.y };
+      setGesture({ ...gesture, delta, raw, moved: gesture.moved || dragged(gesture.start, point) });
       return;
     }
     if (gesture?.type === 'bend' && gesture.pointer === event.pointerId) {
@@ -1230,18 +1821,18 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       return;
     }
     if (gesture?.type === 'raise' && gesture.pointer === event.pointerId && tilt) {
-      const part = board.parts.find((p) => p.id === gesture.part);
+      const lifted = gesture.board ? circuitBoards.find((doc) => doc.id === gesture.part) : board.parts.find((p) => p.id === gesture.part);
       const rect = canvas.current?.getBoundingClientRect();
       const at = { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
-      const height = part && tilt.heightAt(at, part);
+      const height = lifted && tilt.heightAt(at, 'kind' in lifted && 'width' in lifted ? middleOf(lifted) : lifted);
       if (height === undefined) return;
       setGesture({ ...gesture, raised: cleanRaised(height * MM_PER_UNIT - gesture.grip), at });
       return;
     }
     if (gesture?.type === 'spin' && gesture.pointer === event.pointerId) {
-      const part = board.parts.find((p) => p.id === gesture.part);
-      if (!part) return;
-      const angle = angleRound(part, toDrawing(event));
+      const turned = gesture.board ? circuitBoards.find((doc) => doc.id === gesture.part) : board.parts.find((p) => p.id === gesture.part);
+      if (!turned) return;
+      const angle = angleRound('width' in turned ? middleOf(turned) : turned, toDrawing(event));
       const swept = gesture.swept + wrapAngle(angle - gesture.last);
       // Past the middle of a quarter turn, it turns that quarter: it follows the pointer round, a quarter at a time.
       const rotation = quarters(gesture.from, Math.round(swept / (Math.PI / 2)));
@@ -1283,7 +1874,10 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       const point = toDrawing(event);
       const moved = gesture.moved || dragged(gesture.start, point);
       setGesture({ ...gesture, at: point, moved });
-      if (moved) props.onSelect(union(gesture.base, inBox(parts.values(), routes, boxBetween(gesture.start, point))));
+      if (moved) {
+        const box = boxBetween(gesture.start, point);
+        props.onSelect(union(gesture.base, { ...inBox(parts.values(), routes, box), boards: boardsInside(box) }));
+      }
       return;
     }
     // In 3D, with nothing held: what's under the pointer, so it can show what a press would take hold of.
@@ -1326,6 +1920,38 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= DRAG_SLOP && props.focus === undefined) props.onSelect(NOTHING);
     }
     if (release(event.pointerId)) return;
+    if (gesture?.type === 'solder' && gesture.pointer === event.pointerId) {
+      // A touch on one hole solders it (or, soldered, takes its solder off); drawn across holes, a line of solder.
+      if (gesture.path.length === 1) props.onToggleJoint?.(gesture.board, gesture.path[0]);
+      else props.onSolderLine?.(gesture.board, gesture.path);
+      setGesture(undefined);
+      return;
+    }
+    if (gesture?.type === 'track' && gesture.pointer === event.pointerId) {
+      // Let go anywhere on the PCB (at a pad, a track's end, or on the grid): the track's drawn there. What it joins is
+      // whatever copper it touches, now or once a part's put there (layout/islands.ts).
+      const end = trackSpot(gesture.pcb, event);
+      if (end && Math.hypot(end.x - gesture.start.x, end.y - gesture.start.y) > 0.1) {
+        props.onAddTrack?.(gesture.pcb, { points: trackPath(gesture.start, end), width: props.trackWidth ?? 0.5 });
+      } else if (gesture.on !== undefined) {
+        // A click on a track, nothing drawn: it's picked (and Delete takes it away), as with the track tool put down.
+        props.onSelect(gesture.add ? toggle(selection, 'board', gesture.on) : only('board', gesture.on));
+      }
+      setGesture(undefined);
+      return;
+    }
+    if (gesture?.type === 'resize' && gesture.pointer === event.pointerId) {
+      if (resizedTo) props.onResizeBoard?.(gesture.board, resizedTo);
+      setGesture(undefined);
+      return;
+    }
+    if (gesture?.type === 'draw-board' && gesture.pointer === event.pointerId) {
+      const drawn = rectBetween(toMm(gesture.from), toMm(gesture.to));
+      // A click isn't a board: it takes a drag to draw one.
+      if (drawn.width >= SMALLEST_DRAWN && drawn.height >= SMALLEST_DRAWN) props.onDrawBoard?.(gesture.kind, drawn);
+      setGesture(undefined);
+      return;
+    }
     if (gesture?.type === 'camera' && gesture.pointer === event.pointerId) {
       // A click on empty table (not a drag, and not the right button's menu) clears the selection. Not with a part
       // in focus: it stays the one that's picked.
@@ -1339,12 +1965,12 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       return;
     }
     if (gesture?.type === 'move' && gesture.pointer === event.pointerId) {
-      if (gesture.moved && (gesture.delta.x !== 0 || gesture.delta.y !== 0)) props.onMove(gesture.ids, gesture.delta.x, gesture.delta.y);
+      if (gesture.moved && (gesture.delta.x !== 0 || gesture.delta.y !== 0 || gesture.raw.x !== 0 || gesture.raw.y !== 0)) props.onMove(gesture.ids, gesture.delta.x, gesture.delta.y, gesture.raw, gesture.boards);
       else if (!gesture.moved && gesture.again && props.onFocus) {
         if (!(includes(selection, 'part', gesture.pressed) && size(selection) === 1)) props.onSelect(only('part', gesture.pressed));
         props.onFocus(gesture.pressed, { x: event.clientX, y: event.clientY });
       } else if (!gesture.moved && gesture.flip) props.onFlip(gesture.pressed);
-      else if (!gesture.moved && gesture.collapse) props.onSelect(only('part', gesture.pressed));
+      else if (!gesture.moved && gesture.collapse) props.onSelect(only(gesture.pressedBoard ? 'board' : 'part', gesture.pressed));
       setGesture(undefined);
       return;
     }
@@ -1362,8 +1988,9 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       if (gesture.target) {
         props.onConnect(gesture.from, gesture.target);
         setGesture(undefined);
-      } else if (!gesture.moved && 'pin' in gesture.from) {
-        setGesture({ ...gesture, pointer: undefined }); // a click on a pin: now click the other end
+      } else if (!gesture.moved && ('pin' in gesture.from || 'hole' in gesture.from)) {
+        // A click on a pin, or on a hole (as on a pin): now click the other end.
+        setGesture({ ...gesture, pointer: undefined });
       } else {
         setGesture(undefined);
       }
@@ -1379,14 +2006,15 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       return;
     }
     if (gesture?.type === 'raise' && gesture.pointer === event.pointerId) {
-      if (gesture.raised !== gesture.from) props.onRaise([gesture.part], gesture.raised - gesture.from);
+      if (gesture.raised !== gesture.from) (gesture.board ? props.onRaiseBoard : props.onRaise)?.([gesture.part], gesture.raised - gesture.from);
       setGesture(undefined);
       return;
     }
     if (gesture?.type === 'spin' && gesture.pointer === event.pointerId) {
       // Let go: turned to where it was shown, or, for a click on the ring, a quarter turn on (as R does).
       const to = gesture.moved ? gesture.rotation : quarters(gesture.from, 1);
-      if (to !== gesture.from) props.onRotate(gesture.part, to);
+      if (to !== gesture.from && gesture.board) props.onTurnBoard?.(gesture.part, (to - gesture.from) / 90);
+      else if (to !== gesture.from) props.onRotate(gesture.part, to);
       setGesture(undefined);
       return;
     }
@@ -1435,6 +2063,12 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       props.onMenu({ kind: 'wire', id: wireId }, event.clientX, event.clientY, at);
       return;
     }
+    const circuitId = element?.closest('[data-track]')?.getAttribute('data-track') ?? (tilt ? boardUnder(event)?.doc.id : element?.closest('[data-cboard]')?.getAttribute('data-cboard'));
+    if (circuitId) {
+      if (!includes(selection, 'board', circuitId)) props.onSelect(only('board', circuitId));
+      props.onMenu({ kind: 'circuit', id: circuitId }, event.clientX, event.clientY, at);
+      return;
+    }
     props.onMenu({ kind: 'board' }, event.clientX, event.clientY, at);
   };
 
@@ -1447,6 +2081,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   };
 
   const wiring = gesture?.type === 'wire' ? gesture : undefined;
+  // The one circuit board picked, in 2D: handles at its corners and sides, to resize it by (shown where it's resized to).
+  const resizable = (() => {
+    if (props.focus !== undefined || size(selection) !== 1 || props.drawing !== undefined || (gesture?.type === 'move' && gesture.moved) || gesture?.type === 'spin' || gesture?.type === 'raise') return undefined;
+    return shownBoards.find((doc) => doc.id === selection.boards[0]);
+  })();
   const boxing = gesture?.type === 'box' && gesture.moved ? gesture : undefined;
   const spinning = gesture?.type === 'spin' ? gesture : undefined;
   const raising = gesture?.type === 'raise' ? gesture : undefined;
@@ -1463,9 +2102,16 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     // Not while a part is in focus: it stays where it is, as it's turned.
     if (!tilt || props.focus !== undefined || selection.parts.length !== 1 || selection.wires.length > 0 || (gesture?.type === 'move' && gesture.moved)) return undefined;
     const part = parts.get(selection.parts[0]);
-    return part && part.kind !== 'junction' ? part : undefined;
+    return part && !isPoint(part.kind) ? part : undefined;
   })();
-  const lifted = gesture?.type === 'move' && gesture.moved ? gesture.ids : spinning ? [spinning.part] : [];
+  const lifted = gesture?.type === 'move' && gesture.moved ? gesture.ids : spinning && !spinning.board ? [spinning.part] : [];
+  // In 3D, the one circuit board selected gets a ring to turn it by and a handle to raise it by, as a part does.
+  const boardRing = (() => {
+    if (!tilt || props.focus !== undefined || size(selection) !== 1 || (gesture?.type === 'move' && gesture.moved) || gesture?.type === 'resize') return undefined;
+    // While it's turning, the ring stays as it was when the turn began.
+    if (spinning?.board) return circuitBoards.find((doc) => doc.id === spinning.part);
+    return shownBoards.find((doc) => doc.id === selection.boards[0]);
+  })();
   // What a press would do, shown by the pointer: take hold of a model, or work it (turn a knob, hold a shaft).
   const hoverWork = hoverWorkOf(hoverModel);
   // Nothing under the pointer any more (it left, a press began, or the board went back to 2D): its shape goes back to
@@ -1503,9 +2149,16 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     props.focus !== undefined && 'focusing',
     spaceHeld && 'space',
     gesture?.type === 'move' && gesture.moved && 'moving',
+    props.drawing && 'drawing-board',
+    props.cutting !== undefined && 'cutting-strips',
+    props.soldering === true && 'soldering',
+    // On a circuit board's hole a press starts a wire, as on a pin; between them it takes hold of the board.
+    holeHover !== undefined && 'on-hole',
+    props.tracing !== undefined && 'drawing-tracks',
     spinning && 'spinning',
     raising && 'raising',
     gesture?.type === 'bend' && 'bending',
+    gesture?.type === 'resize' && 'resizing',
     gesture?.type === 'lead' && 'dragging',
     wiring && 'wiring',
     boxing && 'boxing',
@@ -1522,6 +2175,9 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       onPointerLeave={() => {
         hovering.current = false;
         setHoverModel(undefined);
+        // Off the canvas, nothing on a circuit board is pointed at.
+        setHoleHover(undefined);
+        setHoleNear(undefined);
       }}
     >
       {/* The table: the board itself, on an element of its own that the 3D view tilts (docs/3d.md). */}
@@ -1568,16 +2224,40 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
           <rect className="canvas-bg" x={-PLANE} y={-PLANE} width={2 * PLANE} height={2 * PLANE} fill="url(#board-dots)" />
           {/* Looked at for heat, the table is its own blue: over the whole of it, under everything else. */}
           {props.lens === 'heat' && <rect className="heat-table" x={-PLANE} y={-PLANE} width={2 * PLANE} height={2 * PLANE} fill={HEAT_TABLE} />}
+          {/* The circuit boards, true size: drawn in millimetres. */}
+          {(shownBoards.length > 0 || boardDraft) && (
+            <g transform={`scale(${String(UNITS_PER_MM)})`}>
+              {/* In 3D each board is its slab (a raised one would show its flat drawing below it): only a board being
+                  drawn is drawn here, on the table. */}
+              <CircuitBoards
+                boards={tilt ? [] : shownBoards}
+                picked={selection.boards}
+                lit={tilt ? [] : litHoles}
+                near={holeNear && nearBoard && !gesture && !tilt ? { board: nearBoard, hole: holeNear.hole } : undefined}
+                pointed={holeHover && holeBoard && !tilt ? { board: holeBoard, hole: holeHover.hole } : undefined}
+                draft={boardDraft}
+                pads={pcbPads}
+                draftTrack={trackDraft}
+                joints={solderBlobs}
+                loose={tilt ? [] : loose}
+                solderDraft={tilt ? undefined : solderDraft}
+              />
+              {resizable && !tilt && <ResizeHandles doc={resizable} size={RESIZE_HANDLE / (scale * UNITS_PER_MM)} />}
+            </g>
+          )}
 
           {routes.map(({ wire, d }) => (
             <path
               key={wire.id}
-              className={selection.wires.includes(wire.id) ? 'wire-line selected' : 'wire-line'}
+              className={selection.wires.includes(wire.id) ? 'wire-line selected' : onNet?.wires.includes(wire.id) ? 'wire-line on-net' : 'wire-line'}
               d={d}
             />
           ))}
           {routes.map(({ wire, d }) => (
             <path key={wire.id} className="wire-hit" data-wire={wire.id} d={d} aria-label={`Wire ${wire.label}`} />
+          ))}
+          {cables.map(({ cable, d, plug }) => (
+            <UsbCable key={cable.owner} d={d} at={plug.at} out={plug.out} />
           ))}
 
           {props.lens === 'heat' && <HeatLayer sim={sim} parts={parts} routes={routes} />}
@@ -1590,7 +2270,9 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
               sim={sim}
               drawn={drawnAs(part.id)}
               selected={selection.parts.includes(part.id)}
+              flagged={props.flagged?.has(part.id) === true}
               focused={props.focus === part.id}
+              loose={part.onBoard === undefined ? undefined : legsOutOfHoles(shown, part)}
               onSelect={(additive) => {
                 if (props.focus !== undefined) return;
                 props.onSelect(additive ? toggle(selection, 'part', part.id) : only('part', part.id));
@@ -1604,10 +2286,13 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
             const key = pinKey(ref);
             const isEnd = (landing: Landing | undefined) => landing !== undefined && 'pin' in landing && samePin(landing.pin, ref);
             const lit = wiring && (isEnd(wiring.from) || isEnd(wiring.target));
-            const junction = parts.get(ref.part)?.kind === 'junction';
+            const pointKind = parts.get(ref.part)?.kind;
+            const junction = pointKind !== undefined && isPoint(pointKind);
             // In 3D, a model's pins are its own: its wires meet them there, not on the table.
             const hidden = drawnAs(ref.part) === 'modelled';
-            const className = ['pin-group', junction ? 'junction-pin' : connected.has(key) ? 'connected' : 'open', lit && 'lit', hidden && 'unshown']
+            const netted = onNet?.pins.some((pin) => samePin(pin, ref)) === true;
+            const onBoard = parts.get(ref.part)?.onBoard !== undefined;
+            const className = ['pin-group', junction ? 'junction-pin' : connected.has(key) ? 'connected' : 'open', lit && 'lit', netted && 'on-net', onBoard && 'on-board', hidden && 'unshown']
               .filter(Boolean)
               .join(' ');
             return (
@@ -1631,7 +2316,16 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
           {bendable && bendRoute && <BendHandles wire={bendable} route={bendRoute} />}
 
           {/* Over everything on the board, to be seen; a press on a part beside it still takes that part. */}
-          {ringFor && <TurnRing part={ringFor} toward={tilt?.towards() ?? { x: 0, y: 1 }} spin={spinning} />}
+          {ringFor && <TurnRing id={ringFor.id} at={ringFor} radius={ringRadius(ringFor)} toward={tilt?.towards() ?? { x: 0, y: 1 }} spin={spinning} />}
+          {boardRing && (
+            <TurnRing
+              id={boardRing.id}
+              at={middleOf(boardRing)}
+              radius={(Math.hypot(boardRing.width, boardRing.height) / 2) * UNITS_PER_MM + RING_GAP}
+              toward={tilt?.towards() ?? { x: 0, y: 1 }}
+              spin={spinning?.board ? spinning : undefined}
+            />
+          )}
 
           {/* In 3D the wire being drawn is in the 3D layer, from pin to pin: not on the table. */}
           {wiring && !tilt && <WireInProgress board={shown} parts={parts} wiring={wiring} />}
@@ -1654,6 +2348,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
 
       {props.over?.({
         parts: shown.parts,
+        circuitBoards: resizing ? circuitBoards : boards3d,
         wires: shown.wires,
         selectedWires: selection.wires,
         hovered: hoverModel?.wire === undefined ? hoverModel?.part : undefined,
@@ -1663,11 +2358,26 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
         // A part's pins show where wires join it while it's pointed at or selected; every part's, while a wire's drawn.
         // None while a part is in focus: nothing is wired then.
         pads: props.focus !== undefined ? [] : wiring ? 'all' : [...selection.parts, ...(hoverModel && hoverModel.wire === undefined ? [hoverModel.part] : [])],
-        draft: wiring && 'pin' in wiring.from ? { from: wiring.from.pin, to: wiring.target && 'pin' in wiring.target ? wiring.target.pin : undefined, at: wiring.at } : undefined,
+        draft:
+          wiring && ('pin' in wiring.from || 'hole' in wiring.from)
+            ? {
+                from: 'pin' in wiring.from ? wiring.from.pin : undefined,
+                fromSpot: 'hole' in wiring.from ? holeSpot(wiring.from.hole) : undefined,
+                to: wiring.target && 'pin' in wiring.target ? wiring.target.pin : undefined,
+                toSpot: wiring.target && 'hole' in wiring.target ? holeSpot(wiring.target.hole) : undefined,
+                at: wiring.at,
+              }
+            : undefined,
         pointed: pointedPiece,
       })}
 
       {padNamed && padPart && <PadTip sim={sim} part={padPart} pin={padNamed.pin.pin} at={padNamed.at} />}
+      {resizing && resizingDoc && resizedTo && (
+        <p className="board-hint" role="status">
+          {resizingDoc.label}: {describe({ ...resizingDoc, ...resizedTo })}
+        </p>
+      )}
+      {holeHover && holeBoard && <HoleTip board={board} doc={holeBoard} hole={holeHover.hole} sim={sim} at={holeHover.at} />}
 
       {raising && (
         <div className="raise-label" style={{ left: raising.at.x + 18, top: raising.at.y - 12 }} role="status">
@@ -1701,6 +2411,19 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
           />
         </g>
         {boxing?.flat && <rect className="marquee" {...boxBetween(boxing.start, boxing.at)} />}
+        {/* In 3D, a circuit board's handles and the hole pointed at, drawn over its top (the drawing on the table is
+            under its slab): its resize handles, the handle to raise it, the board it would be resized to. */}
+        {tilt && holeNear && nearBoard && !gesture && <HoleCross tilt={tilt} doc={nearBoard} hole={holeNear.hole} ringed={holeHover !== undefined} />}
+        {tilt && trackDraft && gesture?.type === 'track' && (
+          <HudTrack tilt={tilt} points={trackDraft.points} top={boardTop(circuitBoards.find((doc) => doc.id === gesture.pcb) ?? { kind: 'pcb', x: 0, y: 0, width: 0, height: 0 })} />
+        )}
+        {tilt && resizable && <HudResizeHandles tilt={tilt} doc={resizable} />}
+        {tilt && resizing && resizingDoc && resizedTo && <HudOutline tilt={tilt} doc={{ ...resizingDoc, ...resizedTo }} />}
+        {tilt && boardRing && !spinning && <LiftHandle tilt={tilt} doc={boardRing} />}
+        {/* In 3D, the holes a part being moved goes into: a ring on each (red where a leg misses a hole). */}
+        {tilt && gesture?.type === 'move' && gesture.moved && (
+          <LandingMarks tilt={tilt} parts={gesture.ids.flatMap((id) => parts.get(id) ?? [])} boards={shownBoards} board={shown} />
+        )}
         {gesture?.type === 'lead' && gesture.target && tilt && <SnapMark at={spotOf(gesture.target)} radius={9} />}
         {tools.map((tool) => {
           const inHand = held(tool) !== undefined;
@@ -1710,9 +2433,39 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
             </g>
           );
         })}
+        {/* The soldering iron: in its stand, picked up by its handle; in hand, its tip at the pointer (placed there
+            straight, by placeIron), its cable back to the stand. */}
+        {props.ironShown === true && <IronStand stand={ironStand} rest={ironRest} held={props.soldering === true} />}
+        {props.ironShown === true && props.soldering === true && (
+          <g className="iron in-hand">
+            <path ref={ironCable} className="iron-cable" />
+            <g ref={ironHand} className="iron-held">
+              <IronShape hot />
+            </g>
+          </g>
+        )}
       </svg>
+      {props.onShowIron && (
+        <button
+          type="button"
+          className={props.ironShown === true ? 'iron-toggle on' : 'iron-toggle'}
+          style={{ left: IRON_STAND_X - 62 }}
+          aria-pressed={props.ironShown === true}
+          title={props.ironShown === true ? 'Put the soldering iron away' : 'Get the soldering iron out (J picks it up)'}
+          aria-label={props.ironShown === true ? 'Put the soldering iron away' : 'Get the soldering iron out'}
+          onClick={() => {
+            props.onShowIron?.(props.ironShown !== true);
+          }}
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path className="iron-toggle-bit" d="M3 17 L6.5 13.5" />
+            <path className="iron-toggle-handle" d="M8.5 11.5 L16 4" />
+          </svg>
+        </button>
+      )}
 
       <div className="zoom" role="group" aria-label={tilt ? 'View' : 'Zoom'}>
+        {props.tools}
         {tilt && (
           <>
             <button
@@ -1783,10 +2536,14 @@ function PartView(props: {
   /** In 3D, whether its symbol is drawn: not when its model stands for it, faintly when the 2D drawing is traced. */
   readonly drawn: Drawn;
   readonly selected: boolean;
+  /** A check has found something about it: outlined in warning colour. */
+  readonly flagged: boolean;
   /** Whether it's the part in focus: the one part that still answers while one is. */
   readonly focused: boolean;
   /** Enter selects just this part; Shift+Enter adds it to (or takes it from) the selection. */
   readonly onSelect: (additive: boolean) => void;
+  /** On a circuit board, its legs that aren't in a hole. */
+  readonly loose?: readonly string[];
 }) {
   const { part, sim, selected } = props;
   // Re-renders only when the part's state changes (fine → over its rating → burnt), not every frame.
@@ -1794,8 +2551,12 @@ function PartView(props: {
   const lines = labelLines(part);
   const spot = labelSpot(part);
   const outline = partBox(part);
-  const { box, name } = CATALOG[part.kind];
+  const { name } = CATALOG[part.kind];
+  const box = boxOf(part);
   const { Actuator } = VIEWS[part.kind];
+  // On a circuit board, a part is drawn as itself, true size; off one, as its symbol. Its outline hugs it closer.
+  const footprint = mountedFootprint(part);
+  const pad = part.onBoard === undefined ? 8 : 3;
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Enter') {
@@ -1806,7 +2567,7 @@ function PartView(props: {
 
   return (
     <g
-      className={`part ${part.kind} ${status}${selected ? ' selected' : ''}${props.focused ? ' in-focus' : ''}${props.drawn === 'plain' ? '' : ` ${props.drawn}`}`}
+      className={`part ${part.kind} ${status}${selected ? ' selected' : ''}${props.flagged ? ' flagged' : ''}${props.focused ? ' in-focus' : ''}${part.onBoard === undefined ? '' : ' on-board'}${props.drawn === 'plain' ? '' : ` ${props.drawn}`}`}
       data-part={part.id}
       role="button"
       tabIndex={0}
@@ -1816,16 +2577,22 @@ function PartView(props: {
     >
       <rect
         className="selection"
-        x={outline.x - 8}
-        y={outline.y - 8}
-        width={outline.width + 16}
-        height={outline.height + 16}
-        rx="10"
+        x={outline.x - pad}
+        y={outline.y - pad}
+        width={outline.width + 2 * pad}
+        height={outline.height + 2 * pad}
+        rx={part.onBoard === undefined ? 10 : 3}
       />
       <g transform={placeAt(part)}>
         <rect className="part-hit" x={box.x} y={box.y} width={box.width} height={box.height} />
-        <PartSymbol kind={part.kind} />
-        {Actuator && <Actuator part={part} sim={sim} />}
+        {footprint ? (
+          <FootprintView kind={part.kind} props={part.props} footprint={footprint} loose={props.loose} rotation={part.rotation} />
+        ) : (
+          <>
+            <PartSymbol kind={part.kind} />
+            {Actuator && <Actuator part={part} sim={sim} />}
+          </>
+        )}
       </g>
       {lines.map((line, i) => {
         const at = lineAt(part, i, lines.length);
@@ -1904,25 +2671,34 @@ function LiveOver(props: {
         const lines = labelLines(part).length;
         const spot = labelSpot(part);
         const tempAt = extraLine(part, lines);
-        // The Replace pill takes the extra line's place: under the label, or over it when the label's on top.
-        const pillTop = spot.stack === 'up' ? tempAt.y - PILL_HEIGHT + 6 : tempAt.y - 6;
+        // The Replace pill takes the extra line's place: under the label, or over it when the label's on top. On a
+        // circuit board, in the label's smaller size.
+        const k = part.onBoard === undefined ? 1 : ON_BOARD_TYPE;
+        const [pillWidth, pillHeight] = [PILL_WIDTH * k, PILL_HEIGHT * k];
+        const pillTop = spot.stack === 'up' ? tempAt.y - pillHeight + 6 * k : tempAt.y - 6 * k;
         const warm = reading.celsius !== undefined && !reading.burnt && reading.celsius >= 35;
         return (
           <g key={part.id}>
             {part.kind === 'led' && reading.written && !reading.burnt && (
               <g className={`symbol-light ${props.drawnAs(part.id)}`} transform={placeAt(part)} aria-hidden="true">
-                <LedLight brightness={ledGlow(reading.glowAmps ?? reading.amps)} />
+                {part.onBoard === undefined ? (
+                  <LedLight brightness={ledGlow(reading.glowAmps ?? reading.amps)} />
+                ) : (
+                  // On a circuit board, its lens lit, true size: the 5 mm LED's 5.9 mm rim (layout/footprints.ts).
+                  <circle className="led-lens-light" r={(5.9 / 2) * UNITS_PER_MM} opacity={ledGlow(reading.glowAmps ?? reading.amps)} />
+                )}
               </g>
             )}
             {warm && (
-              <text className={reading.over ? 'temperature hot' : 'temperature'} x={tempAt.x} y={tempAt.y} textAnchor={spot.anchor}>
+              <text className={`${reading.over ? 'temperature hot' : 'temperature'}${part.onBoard === undefined ? '' : ' on-board'}`} x={tempAt.x} y={tempAt.y} textAnchor={spot.anchor}>
                 {`${String(Math.round(reading.celsius))} °C`}
               </text>
             )}
-            {reading.burnt && <Burst at={{ x: part.x, y: part.y }} />}
+            {reading.burnt && <Burst at={{ x: part.x, y: part.y }} scale={k} />}
             {reading.burnt && (
               <ReplaceButton
-                at={{ x: tempAt.x - (spot.anchor === 'end' ? PILL_WIDTH : spot.anchor === 'middle' ? PILL_WIDTH / 2 : 0), y: pillTop }}
+                at={{ x: tempAt.x - (spot.anchor === 'end' ? pillWidth : spot.anchor === 'middle' ? pillWidth / 2 : 0), y: pillTop }}
+                scale={k}
                 label={`Replace ${part.label}`}
                 onPress={() => {
                   props.onReplace(part.id);
@@ -1975,9 +2751,10 @@ function PinTip(props: { readonly part: PlacedPart; readonly pin: string; readon
 /** Where a landing is on the board, and which way a wire leaves it (none from a point along a wire). */
 function landingPlace(parts: ReadonlyMap<string, PlacedPart>, landing: Landing): { at: Point; facing: Point | undefined } | undefined {
   if ('tap' in landing) return { at: landing.tap.at, facing: undefined };
+  if ('hole' in landing) return { at: landing.hole.at, facing: undefined };
   const part = parts.get(landing.pin.part);
   if (!part) return undefined;
-  return { at: pinAt(part, landing.pin.pin), facing: part.kind === 'junction' ? undefined : pinFacing(part, landing.pin.pin) };
+  return { at: pinAt(part, landing.pin.pin), facing: isPoint(part.kind) ? undefined : pinFacing(part, landing.pin.pin) };
 }
 
 function WireInProgress(props: {
@@ -2044,17 +2821,139 @@ function BendHandles({ wire, route }: { readonly wire: string; readonly route: r
 }
 
 /** A point `radius` out from a part's middle, at an angle clockwise from its right. */
-const outAt = (part: PlacedPart, radius: number, angle: number): Point => ({ x: part.x + radius * Math.cos(angle), y: part.y + radius * Math.sin(angle) });
+const outAt = (part: Point, radius: number, angle: number): Point => ({ x: part.x + radius * Math.cos(angle), y: part.y + radius * Math.sin(angle) });
+
+/** A circuit board's middle, on the board (drawing units). */
+const middleOf = (doc: Rect): Point => ({ x: (doc.x + doc.width / 2) * UNITS_PER_MM, y: (doc.y + doc.height / 2) * UNITS_PER_MM });
+
+/** Where the 3D view draws a table point (mm) at a height above the table (mm): pixels from the canvas's corner. */
+const onScreen = (tilt: TableCamera, at: Point, height: number) => tilt.screenAt({ x: at.x * UNITS_PER_MM, y: at.y * UNITS_PER_MM }, height * UNITS_PER_MM);
+
+/** Points as an SVG list. */
+const pointList = (points: readonly Point[]) => points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
+/** In 3D, the resize handles of the circuit board picked: at the corners and sides of its top, flat on the screen. */
+function HudResizeHandles({ tilt, doc }: { readonly tilt: TableCamera; readonly doc: CircuitBoardDoc }) {
+  const top = boardTop(doc);
+  return (
+    <g className="resize-handles">
+      {RESIZE_HANDLES.map(({ edges, fx, fy }) => {
+        const at = onScreen(tilt, { x: doc.x + doc.width * fx, y: doc.y + doc.height * fy }, top);
+        if (!at) return null;
+        return (
+          <rect
+            key={edges.join(' ')}
+            className={`resize-handle resize-${edges.join('-')}`}
+            data-resize={edges.join(' ')}
+            data-board={doc.id}
+            x={at.x - RESIZE_HANDLE / 2}
+            y={at.y - RESIZE_HANDLE / 2}
+            width={RESIZE_HANDLE}
+            height={RESIZE_HANDLE}
+          >
+            <title>Drag to resize it</title>
+          </rect>
+        );
+      })}
+    </g>
+  );
+}
+
+/** In 3D, the size a circuit board is being resized to: its top's outline, flat on the screen. */
+function HudOutline({ tilt, doc }: { readonly tilt: TableCamera; readonly doc: Placed }) {
+  const top = boardTop(doc);
+  const corners = [
+    { x: doc.x, y: doc.y },
+    { x: doc.x + doc.width, y: doc.y },
+    { x: doc.x + doc.width, y: doc.y + doc.height },
+    { x: doc.x, y: doc.y + doc.height },
+  ].map((at) => onScreen(tilt, at, top));
+  if (corners.some((at) => at === undefined)) return null;
+  return <polygon className="resize-outline" points={pointList(corners.filter((at): at is Point => at !== undefined))} />;
+}
+
+/** In 3D, while parts are moved over a circuit board: a ring on each hole a leg goes into, red where a leg misses. */
+function LandingMarks({ tilt, parts, boards, board }: { readonly tilt: TableCamera; readonly parts: readonly PlacedPart[]; readonly boards: readonly CircuitBoardDoc[]; readonly board: Board }) {
+  const marks: { readonly at: Point; readonly out: boolean; readonly key: string }[] = [];
+  for (const part of parts) {
+    const doc = boards.find((one) => one.id === part.onBoard);
+    if (!doc || doc.kind === 'pcb') continue;
+    const out = legsOutOfHoles(board, part);
+    for (const pin of CATALOG[part.kind].pins) {
+      const leg = pinAt(part, pin.id);
+      const at = onScreen(tilt, { x: leg.x * MM_PER_UNIT, y: leg.y * MM_PER_UNIT }, boardTop(doc));
+      if (at) marks.push({ at, out: out.includes(pin.id), key: `${part.id}.${pin.id}` });
+    }
+  }
+  return (
+    <g className="landing-marks" aria-hidden="true">
+      {marks.map((mark) => (
+        <circle key={mark.key} className={mark.out ? 'landing-mark out' : 'landing-mark'} cx={mark.at.x} cy={mark.at.y} r="6" />
+      ))}
+    </g>
+  );
+}
+
+/** How far above a picked circuit board's top its raise handle is, mm. */
+const LIFT_ABOVE = 16;
+
+/** In 3D, the handle above the circuit board picked: dragged up or down, it raises or lowers the board. */
+function LiftHandle({ tilt, doc }: { readonly tilt: TableCamera; readonly doc: CircuitBoardDoc }) {
+  const middle = { x: doc.x + doc.width / 2, y: doc.y + doc.height / 2 };
+  const foot = onScreen(tilt, middle, boardTop(doc));
+  const grip = onScreen(tilt, middle, boardTop(doc) + LIFT_ABOVE);
+  if (!foot || !grip) return null;
+  return (
+    <g className="board-lift">
+      <line className="board-lift-stem" x1={foot.x} y1={foot.y} x2={grip.x} y2={grip.y} />
+      <circle className="board-lift-grip" cx={grip.x} cy={grip.y} r="8" data-raise-board={doc.id}>
+        <title>Drag up or down to raise it off the table, or put it back down</title>
+      </circle>
+      <path className="board-lift-arrows" d={`M${(grip.x - 3).toFixed(1)},${(grip.y - 2).toFixed(1)} l3,-3 l3,3 M${(grip.x - 3).toFixed(1)},${(grip.y + 2).toFixed(1)} l3,3 l3,-3`} />
+    </g>
+  );
+}
+
+/**
+ * In 3D, the hole nearest the pointer on a circuit board's top: lines along its row and its column, and (close enough
+ * that a press starts a wire there) a ring round it. The ones on the table drawing are under the slab, out of sight.
+ */
+/** In 3D, a PCB track being drawn, over the PCB's top (`top`, mm above the table): where it would run. */
+function HudTrack({ tilt, points, top }: { readonly tilt: TableCamera; readonly points: readonly Point[]; readonly top: number }) {
+  const on = points.flatMap((at) => onScreen(tilt, at, top) ?? []);
+  return <polyline className="hud-track" points={pointList(on)} aria-hidden="true" />;
+}
+
+function HoleCross({ tilt, doc, hole, ringed }: { readonly tilt: TableCamera; readonly doc: CircuitBoardDoc; readonly hole: TableHole; readonly ringed: boolean }) {
+  const top = boardTop(doc);
+  const ends = [
+    [{ x: doc.x, y: hole.at.y }, { x: doc.x + doc.width, y: hole.at.y }],
+    [{ x: hole.at.x, y: doc.y }, { x: hole.at.x, y: doc.y + doc.height }],
+  ].map((line) => line.map((at) => onScreen(tilt, at, top)));
+  const middle = onScreen(tilt, hole.at, top);
+  return (
+    <g className="hole-cross hud" aria-hidden="true">
+      {ends.map(([a, b], i) => a && b && <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />)}
+      {ringed && middle && <circle className="hole-ring" cx={middle.x} cy={middle.y} r="6" />}
+    </g>
+  );
+}
 
 /**
  * In 3D, a ring on the table round the selected part, to turn it by: drag anywhere on it and the part turns a quarter
  * at a time as the pointer goes round; click it and it turns one quarter, as R does. Its grip sits on the side nearest
  * you, where no model stands in front of it; while turning, the grip follows the pointer and an arc shows how far.
  */
-function TurnRing(props: { readonly part: PlacedPart; readonly toward: Point; readonly spin: Extract<Gesture, { type: 'spin' }> | undefined }) {
-  const { part, spin } = props;
-  // The part as it was when the turn began: the ring stays put while the part turns inside it.
-  const radius = ringRadius(part);
+function TurnRing(props: {
+  /** What it turns: a part, or a circuit board. */
+  readonly id: string;
+  /** Its middle on the board, and the ring's radius, drawing units. */
+  readonly at: Point;
+  readonly radius: number;
+  readonly toward: Point;
+  readonly spin: Extract<Gesture, { type: 'spin' }> | undefined;
+}) {
+  const { at: part, radius, spin, id } = props;
   const n = (value: number) => String(Math.round(value * 100) / 100);
   const near = Math.atan2(props.toward.y, props.toward.x);
   const grip = spin ? spin.last : near;
@@ -2080,11 +2979,11 @@ function TurnRing(props: { readonly part: PlacedPart; readonly toward: Point; re
     <g className={spin ? 'turn-ring turning' : 'turn-ring'} aria-hidden="true">
       <circle className="turn-track" cx={part.x} cy={part.y} r={radius} />
       {arc && <path className="turn-arc" d={arc} />}
-      <circle className="turn-hit" cx={part.x} cy={part.y} r={radius} data-turn={part.id}>
+      <circle className="turn-hit" cx={part.x} cy={part.y} r={radius} data-turn={id}>
         <title>Drag round to turn it · click to turn it a quarter (R)</title>
       </circle>
       <path className="turn-chevron" d={`${chevron(1)} ${chevron(-1)}`} />
-      <circle className="turn-grip" cx={at.x} cy={at.y} r="7" data-turn={part.id} />
+      <circle className="turn-grip" cx={at.x} cy={at.y} r="7" data-turn={id} />
       {spin && spin.moved && (
         <text className="turn-label" x={label.x} y={label.y + 4} textAnchor="middle">
           {turned === 0 ? '0°' : turned === 270 ? '−90°' : `+${String(turned)}°`}
@@ -2125,6 +3024,78 @@ function ToolShape(props: { readonly tool: Tool; readonly tip: Point; readonly j
       {/* Grabbed by the grip, below the tip: the pin or wire it touches can still be used. */}
       <rect className="tool-hit" x={tip.x - 10} y={tip.y + (tool === 'clamp' ? 14 : 9)} width="20" height="26" rx="6" />
     </>
+  );
+}
+
+/** Where the soldering iron's stand stands, canvas pixels from the left: past the meter's display. */
+const IRON_STAND_X = 290;
+/** Which way the iron runs from its tip to its handle (up and to the right, as a right hand holds one), and across it. */
+const IRON_ALONG = { x: Math.cos((40 * Math.PI) / 180), y: -Math.sin((40 * Math.PI) / 180) };
+const IRON_ACROSS = { x: -IRON_ALONG.y, y: IRON_ALONG.x };
+/** How far along the iron, from its tip, each piece of it reaches, pixels: its bit, its shaft, its guard, its handle. */
+const IRON = { bit: 10, shaft: 30, guard: 35, handle: 80 } as const;
+const ironPoint = (t: number, across = 0): Point => ({ x: IRON_ALONG.x * t + IRON_ACROSS.x * across, y: IRON_ALONG.y * t + IRON_ACROSS.y * across });
+const tenth = (value: number) => String(Math.round(value * 10) / 10);
+
+/** The iron's cable, from its handle's end (its tip at `tip`) hanging down to the back of its stand. */
+function ironCableTo(tip: Point, stand: Point): string {
+  const end = ironPoint(IRON.handle + 2);
+  const from = { x: tip.x + end.x, y: tip.y + end.y };
+  const to = { x: stand.x + 26, y: stand.y };
+  const sag = Math.max(from.y, to.y) + 30;
+  return `M${tenth(from.x)},${tenth(from.y)} C${tenth(from.x + 20)},${tenth(sag)} ${tenth(to.x + 20)},${tenth(sag)} ${tenth(to.x)},${tenth(to.y)}`;
+}
+
+/** A soldering iron, its tip at the origin: a tinned bit, the steel shaft, the guard, and a ridged grip. Hot, it glows. */
+function IronShape({ hot }: { readonly hot: boolean }) {
+  const p = ironPoint;
+  const line = (from: number, to: number, className: string) => <line className={className} x1={p(from).x} y1={p(from).y} x2={p(to).x} y2={p(to).y} />;
+  const bit = [p(0), p(IRON.bit, 2.6), p(IRON.bit, -2.6)].map((at) => `${tenth(at.x)},${tenth(at.y)}`).join(' ');
+  return (
+    <>
+      {hot && <circle className="iron-glow" r="7" />}
+      <polygon className="iron-bit" points={bit} />
+      {line(IRON.bit, IRON.shaft, 'iron-shaft')}
+      {line(IRON.shaft, IRON.guard, 'iron-guard')}
+      {line(IRON.guard + 3, IRON.handle, 'iron-handle')}
+      {[48, 55, 62, 69].map((t) => (
+        <line key={t} className="iron-ridge" x1={p(t, -4.5).x} y1={p(t, -4.5).y} x2={p(t, 4.5).x} y2={p(t, 4.5).y} />
+      ))}
+      {hot && <circle className="iron-tip" r="1.6" />}
+    </>
+  );
+}
+
+/**
+ * The soldering iron's stand by the meter's sockets, and the iron resting in it (taken out by its handle); while it's
+ * `held`, the stand alone (a press on it puts the iron back).
+ */
+function IronStand(props: { readonly stand: Point; readonly rest: Point; readonly held: boolean }) {
+  const { stand, rest, held } = props;
+  const grip = [ironPoint(IRON.shaft, -8), ironPoint(IRON.handle + 6, -8), ironPoint(IRON.handle + 6, 8), ironPoint(IRON.shaft, 8)];
+  const coil = (t: number) => ({ x: rest.x + ironPoint(t).x, y: rest.y + ironPoint(t).y });
+  return (
+    <g className="iron">
+      {/* Its stand: a base, a damp sponge for the tip, and the coil the iron lies in. */}
+      <g data-iron="stand" className="iron-stand">
+        <rect className="iron-base" x={stand.x - 30} y={stand.y - 4} width="66" height="9" rx="3" />
+        <rect className="iron-sponge" x={stand.x - 27} y={stand.y - 8} width="14" height="5" rx="1.5" />
+        <line className="iron-coil" x1={stand.x + 4} y1={stand.y - 4} x2={coil(IRON.shaft).x} y2={coil(IRON.shaft).y} />
+        {[IRON.shaft - 6, IRON.shaft, IRON.shaft + 6].map((t) => (
+          <ellipse key={t} className="iron-coil" cx={coil(t).x} cy={coil(t).y} rx="4" ry="6.5" transform={`rotate(-40 ${tenth(coil(t).x)} ${tenth(coil(t).y)})`} />
+        ))}
+        {held && <rect className="iron-stand-hit" x={stand.x - 34} y={stand.y - 52} width="76" height="60" rx="8" />}
+      </g>
+      {!held && (
+        <>
+          <path className="iron-cable" d={ironCableTo(rest, stand)} />
+          <g data-iron="rest" className="iron-resting" transform={`translate(${String(rest.x)} ${String(rest.y)})`}>
+            <IronShape hot={false} />
+            <polygon className="iron-hit" points={grip.map((at) => `${tenth(at.x)},${tenth(at.y)}`).join(' ')} />
+          </g>
+        </>
+      )}
+    </g>
   );
 }
 

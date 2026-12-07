@@ -5,6 +5,7 @@ import type { FinishName } from '../core/materials';
 import { kit, type Model3d } from '../core/model';
 import type { PinDecl } from '../core/units';
 import { shellBox, type Shell } from '../shells/load';
+import { bentLeads } from '../core/bentLeads';
 import { BANDS, BODY, FITTED, GROOVE_TURNS, INSIDE } from './cfr25';
 import { RESISTOR_PIECES, type ResistorPiece } from './pieces';
 
@@ -91,20 +92,30 @@ export function woundStrip(from: number, to: number, radius: number, turns: numb
   return strip;
 }
 
-export function buildResistor(shell: Shell, ohms: number): Resistor3d {
+/**
+ * `span`: how far apart its leads go into the board, mm. As it comes, KiCad's four holes (FITTED.pitch), its leads as
+ * KiCad's; bent nearer or further (from a rail to a row, say), its body stays in the middle and each lead runs out to
+ * its hole and bends down into it.
+ */
+export function buildResistor(shell: Shell, ohms: number, span: number = FITTED.pitch.mm): Resistor3d {
   // Taken apart, the body lifts off what it covers, and the paint off the body.
   const lift: Record<ResistorPiece, number> = { leads: 0, rod: 0, film: 0, caps: 0, body: 4, bands: 7 };
   const k = kit(RESISTOR_PIECES, MADE_OF, lift);
   const { add, addInside } = k;
 
   // KiCad's outside, as it is: pin 1 already at the origin, the leads along x.
-  add('body', shell.body.clone());
-  add('leads', shell.leads.clone());
+  // Its body (and all on it and in it) kept in the middle of its leads, however far apart they're bent.
+  const pitch = FITTED.pitch.mm;
+  const shift = (span - pitch) / 2;
+  const bentTo = Math.abs(shift) > 0.005;
+  const ends = shellBox(shell, ['body']);
+  add('body', shell.body.clone().translate(shift, 0, 0));
+  add('leads', bentTo ? bentLeads(span, ends.min.x + shift, ends.max.x + shift, BODY.axis.mm, BODY.lead.mm / 2, FITTED.below.mm) : shell.leads.clone());
 
   // The bands, all one mesh, each ring in its own paint.
   const bands = bandsFor(ohms);
   const places = bandPlaces(bands.length);
-  const rings = bands.map((colour, i) => band(places[i].at, places[i].radius, paintOf(colour.color)));
+  const rings = bands.map((colour, i) => band(places[i].at + shift, places[i].radius, paintOf(colour.color)));
   k.materials.bands.color.set('#ffffff');
   k.materials.bands.vertexColors = true;
   add('bands', mergeGeometries(rings));
@@ -112,26 +123,24 @@ export function buildResistor(shell: Shell, ohms: number): Resistor3d {
 
   // What the body covers (cfr25.ts, INSIDE): the rod from cap to cap, the film's strip wound round it between them,
   // and each cap with the end of its lead, which KiCad's stops at the body's face.
-  const pitch = FITTED.pitch.mm;
   const i = INSIDE;
-  const ends = shellBox(shell, ['body']);
-  const leftCap = [i.capFrom.mm, i.capFrom.mm + i.capLong.mm] as const;
-  const rightCap = [pitch - leftCap[1], pitch - leftCap[0]] as const;
+  const leftCap = [i.capFrom.mm + shift, i.capFrom.mm + i.capLong.mm + shift] as const;
+  const rightCap = [pitch - (i.capFrom.mm + i.capLong.mm) + shift, pitch - i.capFrom.mm + shift] as const;
   addInside('rod', bar(i.rod.mm / 2, leftCap[0] + i.capEnd.mm, rightCap[1] - i.capEnd.mm));
   addInside('film', woundStrip(leftCap[1], rightCap[0], i.rod.mm / 2 + i.film.mm, GROOVE_TURNS, i.groove.mm));
   const capped = [
     bar(i.cap.mm / 2, ...leftCap),
     bar(i.cap.mm / 2, ...rightCap),
-    bar(BODY.lead.mm / 2, ends.min.x, leftCap[0]),
-    bar(BODY.lead.mm / 2, rightCap[1], ends.max.x),
+    bar(BODY.lead.mm / 2, ends.min.x + shift, leftCap[0]),
+    bar(BODY.lead.mm / 2, rightCap[1], ends.max.x + shift),
   ];
   addInside('caps', mergeGeometries(capped));
   for (const one of capped) one.dispose();
 
   const anchors = {
     a: k.anchor('leads', -1.5, BODY.axis.mm, 0),
-    b: k.anchor('leads', pitch + 1.5, BODY.axis.mm, 0),
+    b: k.anchor('leads', span + 1.5, BODY.axis.mm, 0),
   };
   const pin = (id: string, name: string, x: number): PinDecl => ({ id, name, at: [x, 0, 0], direction: [0, -1, 0], widthMm: BODY.lead.mm });
-  return k.model([0, 0, 0], [pin('a', 'one end', 0), pin('b', 'the other end', pitch)], anchors);
+  return k.model([0, 0, 0], [pin('a', 'one end', 0), pin('b', 'the other end', span)], anchors);
 }

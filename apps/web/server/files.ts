@@ -74,6 +74,9 @@ export function benchFiles(): Plugin {
   const ownWrites = new Map<string, string>();
 
   async function readConfig(): Promise<string | undefined> {
+    // A home folder of its own (BENCH_HOME), ahead of yours: a second dev server for tests, never touching your work.
+    const own = process.env.BENCH_HOME;
+    if (own !== undefined && own !== '') return own;
     const file = join(repo, CONFIG);
     if (!existsSync(file)) return undefined;
     const { home } = JSON.parse(await readFile(file, 'utf8')) as { home?: unknown };

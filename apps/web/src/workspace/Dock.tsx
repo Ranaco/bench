@@ -15,24 +15,30 @@ import {
   InspectorWindow,
   LessonWindow,
   MeterWindow,
+  IronWindow,
   PartsWindow,
+  ProjectWindow,
   SerialWindow,
   CodeWindow,
   SpecWindow,
   View3dWindow,
+  DriveWindow,
 } from './windows';
 
 const COMPONENTS: Readonly<Record<WindowId, FunctionComponent<IDockviewPanelProps>>> = {
   lesson: LessonWindow,
   board: BoardPanel,
   parts: PartsWindow,
+  project: ProjectWindow,
   meter: MeterWindow,
+  iron: IronWindow,
   inspector: InspectorWindow,
   graph: GraphWindow,
   serial: SerialWindow,
   spec: SpecWindow,
   view3d: View3dPanel,
   code: CodePanel,
+  drive: DrivePanel,
 };
 
 /** The Board in the dock: told when another tab is brought in front of it, which lets go of a part in focus. */
@@ -75,6 +81,20 @@ function View3dPanel({ api }: IDockviewPanelProps) {
     };
   }, [api]);
   return <View3dWindow shown={visible} />;
+}
+
+/** The Drive window in the dock: like Part in 3D, it loads three.js only once its tab's first brought to the front. */
+function DrivePanel({ api }: IDockviewPanelProps) {
+  const [visible, setVisible] = useState(api.isVisible);
+  useEffect(() => {
+    const changed = api.onDidVisibilityChange((event) => {
+      setVisible(event.isVisible);
+    });
+    return () => {
+      changed.dispose();
+    };
+  }, [api]);
+  return <DriveWindow shown={visible} />;
 }
 
 /** Dockview's spaced layout (rounded windows with gaps between), coloured like the rest of Bench in styles.css. */

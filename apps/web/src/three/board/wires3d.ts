@@ -56,23 +56,64 @@ const CORNER_LENGTH_PIECES = 12;
  * along its route lying there, hopping over the wires it crosses (at the fractions along each run in `hops`), and up
  * `leadB` (listed from B's end outward) to its end at B.
  */
+/**
+ * What a wire lies on, where it isn't the table: a circuit board's top. `top` is how high whatever's under a point
+ * is; `edges` where along a run from one point to the next (0 to 1) it crosses a board's edge, so it steps up onto
+ * the board there and down off it.
+ */
+export interface Ground {
+  readonly top: (x: number, z: number) => number;
+  readonly edges: (from: Point, to: Point) => readonly number[];
+}
+
+/** The table, and nothing on it. */
+const FLAT: Ground = { top: () => 0, edges: () => [] };
+
+/**
+ * What a wire lies on, no lower than `floor` (drawing units): a wire both of whose ends are up on a circuit board (in
+ * its holes, or a part sat on it) is a short jumper held up there, not one that hangs down to the table wherever its
+ * route strays past the board's edge. On the table (a floor of 0) it's what lies there, just as it was.
+ */
+export function onFloor(ground: Ground, floor: number): Ground {
+  if (floor <= 0) return ground;
+  const top = (x: number, z: number) => Math.max(ground.top(x, z), floor);
+  return {
+    top,
+    // Only the edges it still steps at: a board's no higher than the floor is under it, not under its feet.
+    edges: (from, to) =>
+      ground.edges(from, to).filter((t) => {
+        const at = (f: number) => top(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        return Math.abs(at(Math.max(t - 1e-3, 0)) - at(Math.min(t + 1e-3, 1))) > 1e-6;
+      }),
+  };
+}
+
 export function wirePoints(
   leadA: readonly THREE.Vector3[],
   route: readonly Point[],
   leadB: readonly THREE.Vector3[],
   hops: readonly (readonly number[])[] = [],
+  ground: Ground = FLAT,
 ): THREE.Vector3[] {
   const points = leadA.map((p) => p.clone());
   route.forEach((here, i) => {
-    points.push(new THREE.Vector3(here.x, LYING, here.y));
+    points.push(new THREE.Vector3(here.x, LYING + ground.top(here.x, here.y), here.y));
     const next = route.at(i + 1);
     if (!next) return;
     const length = Math.hypot(next.x - here.x, next.y - here.y);
     if (length < 1e-6) return;
-    const along = (f: number, y: number) => new THREE.Vector3(here.x + (next.x - here.x) * f, y, here.y + (next.y - here.y) * f);
+    const at = (f: number) => ({ x: here.x + (next.x - here.x) * f, y: here.y + (next.y - here.y) * f });
+    const along = (f: number, y: number) => new THREE.Vector3(at(f).x, y + ground.top(at(f).x, at(f).y), at(f).y);
     const half = HOP.half / length;
-    for (const t of [...(hops[i] ?? [])].sort((x, y) => x - y)) {
-      points.push(along(Math.max(t - half, 0.001), LYING), along(t, LYING + HOP.high), along(Math.min(t + half, 0.999), LYING));
+    // Where it crosses a board's edge: up onto the board (or down off it) there, a hair either side of the edge.
+    const step = Math.min(0.5 / length, 0.01);
+    const marks = [
+      ...[...(hops[i] ?? [])].map((t) => ({ t, hop: true })),
+      ...ground.edges(here, next).map((t) => ({ t, hop: false })),
+    ].sort((x, y) => x.t - y.t);
+    for (const mark of marks) {
+      if (mark.hop) points.push(along(Math.max(mark.t - half, 0.001), LYING), along(mark.t, LYING + HOP.high), along(Math.min(mark.t + half, 0.999), LYING));
+      else points.push(along(Math.max(mark.t - step, 0.001), LYING), along(Math.min(mark.t + step, 0.999), LYING));
     }
   });
   points.push(...[...leadB].reverse().map((p) => p.clone()));

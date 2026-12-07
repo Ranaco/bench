@@ -65,3 +65,8 @@ export function GroundSymbol() {
 export function JunctionSymbol() {
   return <circle className="junction-dot" r="4.5" />;
 }
+
+/** A wire's end in a circuit board's hole: the hole's drawn by the board, and the wire goes into it. */
+export function HoleSymbol() {
+  return <circle className="hole-end" r="1.2" />;
+}

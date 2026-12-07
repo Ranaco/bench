@@ -1,6 +1,6 @@
 import type { Box } from '../components/useCamera';
 import type { Point } from '../geometry';
-import { netsOf, type Board, type PlacedPart, type WireDoc } from './board';
+import { isPoint, netsOf, type Board, type PlacedPart, type WireDoc } from './board';
 import { CATALOG, GRID, pinAt } from './catalog';
 import { labelSpot, partBox, pinFacing, routeBetween, simplify, wireEnds, wireRoute } from './route';
 
@@ -83,7 +83,7 @@ const partObstacles = new WeakMap<PlacedPart, PartObstacles>();
 function obstaclesOfPart(part: PlacedPart): PartObstacles {
   const known = partObstacles.get(part);
   if (known) return known;
-  const solid = part.kind !== 'junction';
+  const solid = !isPoint(part.kind);
   const box = solid ? partBox(part) : undefined;
   const pins = CATALOG[part.kind].pins.map((pin) => pinAt(part, pin.id));
   const fronts = solid

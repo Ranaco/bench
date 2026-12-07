@@ -1,7 +1,7 @@
 import { MODULES, type ModuleId } from '@bench/engine';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BoardCanvas, type MenuTarget } from '../builder/BoardCanvas';
-import type { BendView, PlacedPart } from '../builder/board';
+import { isPoint, type BendView, type PlacedPart } from '../builder/board';
 import type { FlatView } from '../builder/homography';
 import { CATALOG } from '../builder/catalog';
 import { CAPACITOR_VALUES, capacitorSpec } from '../kinds/capacitor/model';
@@ -9,6 +9,18 @@ import { turnOf } from '../kinds/knob/model';
 import { measure } from '../builder/meter';
 import { Inspector } from '../builder/Inspector';
 import { Palette } from '../builder/Palette';
+import { PartPicker } from '../builder/PartPicker';
+import { BoardTools } from '../layout/BoardTools';
+import { BoardChecks } from '../layout/BoardChecks';
+import { boardChecks } from '../layout/checks';
+import { layoutOf } from '../layout/doc';
+import { jointsShown, takesSolder, unsoldered } from '../layout/solder';
+import { kindInfo } from '../layout/boards';
+import { hasTwoEnds } from '../builder/ends';
+import { only as onlyOne, size } from '../builder/selection';
+import { ProjectList } from '../builder/ProjectList';
+import { valueText } from '../builder/partSearch';
+import { recentParts } from '../builder/recentParts';
 import { SpecSheetPanel } from '../builder/SpecSheet';
 import { useSession, type Session } from '../builder/session';
 import { type BoardSim } from '../sim';
@@ -26,7 +38,7 @@ import { useShowWindow } from './show';
 import { preload3d, useBoardView } from './boardView';
 import { Callout } from '../builder/Callout';
 import type { Box } from '../builder/calloutPlan';
-import { boardMayTake, wiringIsOn } from '../builder/keys';
+import { boardMayTake, focusIsOn, wiringIsOn } from '../builder/keys';
 import { onTouchOnly } from '../builder/tiltCheck';
 import { hasModel } from '../builder/modelled';
 import { reducedMotion } from '../builder/tilt';
@@ -62,6 +74,11 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
   /** What puts the view back before the board goes from 2D to 3D or back: a part in focus has moved it. */
   const beforeSwitch = useRef<(() => FlatView | undefined) | undefined>(undefined);
   const view = useBoardView(canvas, beforeSwitch);
+  // Circuit boards are Build's: a lesson keeps to its own parts, and its own boards if it has any.
+  const boardsOffered = session.boards.length > 0;
+  // What's built on them that's worth a second look (a part bypassed, a battery shorted).
+  const checks = useMemo(() => (boardsOffered ? boardChecks(board) : []), [boardsOffered, board]);
+  const flagged = useMemo(() => new Set(checks.flatMap((check) => check.parts)), [checks]);
   /** In 3D, the parts whose models stand on the table: their 2D symbols make way. */
   const [standing, setStanding] = useState<ReadonlySet<string>>(() => new Set());
   const show = useShowWindow();
@@ -72,6 +89,24 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
   };
   const closeMenu = useCallback(() => {
     setMenu(undefined);
+  }, []);
+  /**
+   * The Add part picker, while it's open, and where the pointer was when it was asked for from the keyboard: a part
+   * picked goes there if that's over the board. (From its button, the pointer's on the button: in the middle, then.)
+   */
+  const [adding, setAdding] = useState<{ readonly from: Point | undefined } | undefined>(undefined);
+  const closePicker = useCallback(() => {
+    setAdding(undefined);
+  }, []);
+  const pointer = useRef<Point | undefined>(undefined);
+  useEffect(() => {
+    const moved = (event: PointerEvent) => {
+      pointer.current = { x: event.clientX, y: event.clientY };
+    };
+    window.addEventListener('pointermove', moved, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', moved);
+    };
   }, []);
   /**
    * The part that's in focus (docs/3d.md §12), where it is on the board: the view has gone down to it, the rest of
@@ -161,13 +196,13 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
    */
   const focusOn = (id: string) => {
     const part = board.parts.find((one) => one.id === id);
-    if (!part || part.kind === 'junction' || wiringIsOn()) return;
+    if (!part || isPoint(part.kind) || wiringIsOn()) return;
     setFocused(id);
     setApart(false);
     setPiece(undefined);
     setShape({ changes: 0, extended: false });
     // It's the one part picked while it's in focus: its callout is beside it.
-    if (!(selection.parts.length === 1 && selection.parts[0] === id && selection.wires.length === 0)) select({ parts: [id], wires: [] });
+    if (!(selection.parts.length === 1 && selection.parts[0] === id && size(selection) === 1)) select(onlyOne('part', id));
   };
   // F focuses on the one part that's selected, and lets go of the focus again. Esc lets go of it too, before it
   // does anything else on the board.
@@ -213,6 +248,12 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey || !boardMayTake(event)) return;
+      // + (or the = key it's on) and /: Add part, where the pointer is. Not with a part in focus: nothing's added then.
+      if ((event.key === '+' || event.key === '=' || event.key === '/') && !focusIsOn()) {
+        event.preventDefault();
+        setAdding({ from: pointer.current });
+        return;
+      }
       if (event.key === 'f' || event.key === 'F') focusKeys.current.f();
       else if (event.key === 'Escape' && focusKeys.current.esc()) {
         event.preventDefault();
@@ -234,6 +275,23 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
         sim={sim}
         selection={selection}
         onSelect={select}
+        drawing={boardsOffered ? session.drawing : undefined}
+        onDrawBoard={session.addCircuitBoard}
+        onResizeBoard={session.resizeCircuitBoard}
+        onTurnBoard={session.turnCircuitBoard}
+        onRaiseBoard={session.raiseCircuitBoards}
+        flagged={flagged}
+        tracing={session.tracing}
+        trackWidth={session.trackWidth}
+        onAddTrack={session.addTrack}
+        cutting={session.cutting}
+        onToggleCut={session.toggleCut}
+        soldering={session.soldering}
+        ironShown={boardsOffered && session.ironShown}
+        onShowIron={boardsOffered ? session.setIronShown : undefined}
+        onHoldIron={session.setSoldering}
+        onToggleJoint={session.toggleJoint}
+        onSolderLine={session.solderLine}
         onMove={moveParts}
         onConnect={connect}
         onReplace={replace}
@@ -259,6 +317,24 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
         onFocus={focusOn}
         focus={focusedPart?.id}
         onPiece={setPiece}
+        tools={
+          <>
+            <button
+              type="button"
+              className="add-part"
+              data-picker-toggle
+              aria-expanded={adding !== undefined}
+              disabled={focusedPart !== undefined}
+              onClick={() => {
+                setAdding(adding ? undefined : { from: undefined });
+              }}
+              title="Add a part (+)"
+            >
+              <span aria-hidden="true">+</span> Add part
+            </button>
+            <span className="zoom-gap" aria-hidden="true" />
+          </>
+        }
         over={
           view.tilt &&
           ((shown) =>
@@ -268,7 +344,9 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
                   tilt={view.tilt}
                   sim={sim}
                   parts={shown.parts}
+                  circuitBoards={shown.circuitBoards}
                   selected={selection.parts}
+                  selectedBoards={selection.boards}
                   hovered={shown.hovered}
                   held={shown.held}
                   lifter={shown.lifter}
@@ -305,6 +383,22 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
       >
         {/* Under the board's own buttons and words, over its drawing. */}
         {blurredPart && <FocusBlur part={blurredPart} tilt={view.tilt} leaving={!focusedPart} />}
+        {boardsOffered && !focusedPart && <BoardTools />}
+        {boardsOffered && !focusedPart && <BoardChecks checks={checks} onSelect={select} />}
+        {adding && !focusedPart && (
+          <PartPicker
+            kinds={session.parts}
+            onAddBoard={boardsOffered ? session.drawBoard : undefined}
+            board={board}
+            onPlace={(kind, props) => {
+              session.addNear(kind, props, adding.from);
+            }}
+            onCarry={session.carry}
+            onDrop={session.drop}
+            onCancel={session.cancelCarry}
+            onClose={closePicker}
+          />
+        )}
         <ViewControl view={view} />
         {focusedPart && (
           <FocusBar
@@ -337,9 +431,9 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
             }}
           />
         )}
-        {board.parts.length === 0 && !ghost && (
+        {board.parts.length === 0 && layoutOf(board).boards.length === 0 && !ghost && session.drawing === undefined && (
           <div className="empty-hint" aria-hidden="true">
-            <p>Drag parts in from the Parts window.</p>
+            <p>Add parts with + Add part (or the + key), or drag them in from the Parts window.</p>
             <p>Then drag from pin to pin to wire them up. Right-click for more.</p>
           </div>
         )}
@@ -352,7 +446,9 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
           x={menu.x}
           y={menu.y}
           label={menu.target.kind === 'board' ? 'Board' : 'Selection'}
-          entries={menuEntries(session, menu.target, menu.at, hasCode ? showCode : undefined, view.tilt ? '3d' : '2d', focusOn)}
+          entries={menuEntries(session, menu.target, menu.at, hasCode ? showCode : undefined, view.tilt ? '3d' : '2d', focusOn, () => {
+            setAdding({ from: { x: menu.x, y: menu.y } });
+          })}
           onClose={closeMenu}
         />
       )}
@@ -373,17 +469,30 @@ function menuEntries(
   seen: BendView,
   /** Looks closer at a part (Focus). */
   focus: (id: string) => void,
+  /** Opens the Add part picker, to put what's found where the menu was opened. */
+  findPart: () => void,
 ): MenuEntry[] {
   const { board, selection } = session;
   if (target.kind === 'board') {
+    // A lesson's handful of parts are all listed; with more on offer, the ones used last, and the picker for the rest.
+    const few = session.parts.length <= FEW_PARTS;
+    const quick = few
+      ? session.parts.map((kind) => ({ kind, props: CATALOG[kind].defaults }))
+      : recentParts()
+          .filter((one) => session.parts.includes(one.kind))
+          .slice(0, QUICK_PARTS);
     return [
       { heading: 'Add here' },
-      ...session.parts.map((kind) => ({
-        label: CATALOG[kind].name,
-        onSelect: () => {
-          session.addPart(kind, at);
-        },
-      })),
+      ...quick.map(({ kind, props }) => {
+        const value = few ? undefined : valueText(kind, props);
+        return {
+          label: value ? `${CATALOG[kind].name}, ${value}` : CATALOG[kind].name,
+          onSelect: () => {
+            session.addPart(kind, at, props);
+          },
+        };
+      }),
+      ...(few ? [] : [{ label: 'Find a part…', shortcut: '+', onSelect: findPart }]),
       'separator',
       {
         label: 'Paste here',
@@ -393,11 +502,11 @@ function menuEntries(
           session.paste(at);
         },
       },
-      { label: 'Select all', shortcut: 'Ctrl+A', disabled: board.parts.length === 0, onSelect: session.selectAll },
+      { label: 'Select all', shortcut: 'Ctrl+A', disabled: board.parts.length === 0 && layoutOf(board).boards.length === 0, onSelect: session.selectAll },
       'separator',
       {
         label: 'Fit the parts',
-        disabled: board.parts.length === 0,
+        disabled: board.parts.length === 0 && layoutOf(board).boards.length === 0,
         onSelect: () => {
           session.canvas.current?.fit();
         },
@@ -414,14 +523,39 @@ function menuEntries(
 
   const parts = board.parts.filter((p) => selection.parts.includes(p.id));
   const burnt = parts.filter((p) => session.sim.getSnapshot().parts[p.id]?.burnt);
+  const circuits = layoutOf(board).boards.filter((doc) => selection.boards.includes(doc.id));
   const single = board.parts.find((p) => p.id === target.id) ?? board.wires.find((w) => w.id === target.id);
+  const circuit = circuits.find((doc) => doc.id === target.id);
   const heading =
-    selection.parts.length + selection.wires.length > 1
-      ? `${String(selection.parts.length + selection.wires.length)} selected`
-      : single && 'kind' in single
-        ? `${single.label} · ${CATALOG[single.kind].name}`
-        : `${single?.label ?? ''} · Jumper wire`;
+    size(selection) > 1
+      ? `${String(size(selection))} selected`
+      : circuit
+        ? `${circuit.label} · ${kindInfo(circuit.kind).name}`
+        : target.kind === 'circuit'
+          ? 'Track'
+          : single && 'kind' in single
+            ? `${single.label} · ${CATALOG[single.kind].name}`
+            : `${single?.label ?? ''} · Jumper wire`;
   const entries: MenuEntry[] = [{ heading }];
+  // One circuit board: its own tools.
+  if (circuit && size(selection) === 1 && (circuit.kind === 'stripboard' || circuit.kind === 'pcb')) {
+    entries.push(
+      circuit.kind === 'stripboard'
+        ? {
+            label: session.cutting === circuit.id ? 'Done cutting' : 'Cut strips',
+            onSelect: () => {
+              session.setCutting(session.cutting === circuit.id ? undefined : circuit.id);
+            },
+          }
+        : {
+            label: session.tracing === circuit.id ? 'Done drawing' : 'Draw tracks',
+            onSelect: () => {
+              session.setTracing(session.tracing === circuit.id ? undefined : circuit.id);
+            },
+          },
+      'separator',
+    );
+  }
   // A wire you've bent in this view: back to the clean route Bench finds for it here.
   const bent = target.kind === 'wire' ? board.wires.find((w) => w.id === target.id && (seen === '3d' ? w.bends3d : w.bends) !== undefined) : undefined;
   if (bent) {
@@ -435,8 +569,8 @@ function menuEntries(
       'separator',
     );
   }
-  const only = parts.length === 1 && selection.wires.length === 0 ? parts[0] : undefined;
-  if (only && only.kind !== 'junction') {
+  const only = parts.length === 1 && size(selection) === 1 ? parts[0] : undefined;
+  if (only && !isPoint(only.kind)) {
     entries.push(
       {
         label: 'Focus on it',
@@ -485,7 +619,7 @@ function menuEntries(
       'separator',
     );
   }
-  if (parts.length > 0) {
+  if (parts.length + circuits.length > 0) {
     entries.push(
       {
         label: 'Rotate',
@@ -494,6 +628,7 @@ function menuEntries(
           session.rotate();
         },
       },
+      ...(parts.some((p) => hasTwoEnds(p.kind)) ? [{ label: 'Switch wires', shortcut: 'S', onSelect: session.switchWires }] : []),
       { label: 'Duplicate', shortcut: 'Ctrl+D', onSelect: session.duplicate },
       { label: 'Copy', shortcut: 'Ctrl+C', onSelect: session.copy },
     );
@@ -510,11 +645,32 @@ function menuEntries(
   return entries;
 }
 
+/** Up to this many parts on offer, the right-click menu lists them all (a lesson's); more, and it offers the picker. */
+const FEW_PARTS = 6;
+/** How many of the parts used last the right-click menu offers to add straight away. */
+const QUICK_PARTS = 4;
+
 export function PartsWindow() {
   const s = useSession();
   return (
     <div className="pane pane-scroll pane-parts">
-      <Palette kinds={s.parts} onCarry={s.carry} onDrop={s.drop} onCancel={s.cancelCarry} />
+      <Palette kinds={s.parts} boards={s.boards} onCarry={s.carry} onDrop={s.drop} onCancel={s.cancelCarry} onAddBoard={s.boards.length > 0 ? s.drawBoard : undefined} />
+    </div>
+  );
+}
+
+export function ProjectWindow() {
+  const s = useSession();
+  return (
+    <div className="pane pane-scroll pane-project">
+      <ProjectList
+        board={s.board}
+        selection={s.selection}
+        onSelect={s.select}
+        onShow={(ids) => {
+          s.canvas.current?.show(ids);
+        }}
+      />
     </div>
   );
 }
@@ -533,6 +689,7 @@ export function InspectorWindow() {
         onRotate={() => {
           s.rotate();
         }}
+        onSwitchWires={s.switchWires}
         onRaise={s.raise}
         onDuplicate={s.duplicate}
         onDelete={s.remove}
@@ -540,6 +697,7 @@ export function InspectorWindow() {
         onFlip={s.flip}
         holds={s.holds}
         onHold={s.setHold}
+        onPlug={s.plug}
         onShowSpec={() => {
           show('spec');
         }}
@@ -609,7 +767,7 @@ export function SerialWindow() {
             type="button"
             className="ghost"
             onClick={() => {
-              select({ parts: [program.chip], wires: [] });
+              select(onlyOne('part', program.chip));
               askFor({ view: 'program' });
               show('code');
             }}
@@ -643,6 +801,26 @@ export function SpecWindow() {
 // three.js, react-three-fiber and drei are big: they load the first time the 3D window opens, not with the rest of
 // Bench.
 const Viewer3d = lazy(() => import('../three/Viewer3d'));
+const DriveView = lazy(() => import('../three/drive/DriveView'));
+
+/**
+ * The Drive window: the car on the board (a chassis and what's on it) driving on its floor, in 3D (three/drive). It
+ * loads three.js the first time it's `shown`, and stays loaded after.
+ */
+export function DriveWindow({ shown = true }: { readonly shown?: boolean }) {
+  const [opened, setOpened] = useState(shown);
+  if (shown && !opened) setOpened(true);
+  const s = useSession();
+  return (
+    <div className="pane pane-drive">
+      {opened && (
+        <Suspense fallback={<p className="pane-note">Loading the room…</p>}>
+          <DriveView board={s.board} sim={s.sim} />
+        </Suspense>
+      )}
+    </div>
+  );
+}
 const CodeEditor = lazy(() => import('../code/CodeWindow'));
 
 /** The Code window: the selected part's code, in an editor that loads the first time the window is shown. */
@@ -813,6 +991,59 @@ export function MeterWindow() {
   );
 }
 
+/**
+ * The soldering iron: picked up (J) to solder a stripboard's or perfboard's holes, or bridge two with solder; and
+ * what's soldered on them, and what's still loose.
+ */
+export function IronWindow() {
+  const s = useSession();
+  const boards = layoutOf(s.board).boards.filter(takesSolder);
+  const left = unsoldered(s.board).reduce((n, one) => n + one.holes.length, 0);
+  const joints = boards.reduce((n, doc) => n + jointsShown(s.board, doc).length, 0);
+  const bridges = boards.reduce((n, doc) => n + (doc.bridges?.length ?? 0), 0);
+  const count = (n: number, one: string) => `${String(n)} ${one}${n === 1 ? '' : 's'}`;
+  return (
+    <div className="pane pane-scroll iron-pane">
+      <button
+        type="button"
+        className={s.soldering ? 'board-cut on' : 'board-cut'}
+        aria-pressed={s.soldering}
+        aria-keyshortcuts="J"
+        onClick={() => {
+          s.setSoldering(!s.soldering);
+        }}
+      >
+        {s.soldering ? 'Put the iron down' : 'Pick up the iron'} <kbd>J</kbd>
+      </button>
+      <p className="aside">
+        On a stripboard, a perfboard or a PCB, a leg (or a wire’s end) is loose until it’s soldered: joined to nothing, not even a wire drawn
+        to it. On a PCB, each leg is soldered to its pad. The iron stands at the bottom left of the board (the button beside it puts it away, or gets it out). Take it up by its
+        handle: touch a hole with its tip to solder it, again to take the solder off, or draw across holes to run a line of solder along them.
+        Put it back on its stand when you’re done.
+      </p>
+      {boards.length === 0 ? (
+        <p className="aside">Draw a stripboard or a perfboard to solder on. A breadboard needs none: its clips grip a lead.</p>
+      ) : (
+        <>
+          <p className="iron-count">
+            {count(joints, 'joint')}, {count(bridges, 'bridge')}
+          </p>
+          {left > 0 ? (
+            <div className="notice-row">
+              <p>{`${count(left, 'hole')} with a leg or a wire’s end in ${left === 1 ? 'it' : 'them'} not soldered yet.`}</p>
+              <button type="button" className="ghost" onClick={s.solderAll}>
+                Solder them all
+              </button>
+            </div>
+          ) : (
+            <p className="aside">Everything in their holes is soldered.</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function LessonWindow() {
   return (
     <div className="pane pane-scroll">
@@ -881,7 +1112,7 @@ function StatusCard({ sim }: { readonly sim: BoardSim }) {
                 home={code?.store.home}
                 onOpen={() => {
                   const part = board.parts.find((p) => p.label === missing.part);
-                  if (part) select({ parts: [part.id], wires: [] });
+                  if (part) select(onlyOne('part', part.id));
                   askFor({ view: 'source', module: moduleOf(missing.file) });
                   show('code');
                 }}

@@ -15,6 +15,8 @@ export const led = defineKind<LedModel, LedMemo>({
   kind: 'led',
   name: 'LED',
   blurb: 'Lights up when current flows anode → cathode',
+  group: 'output',
+  aliases: ['light', 'lamp', 'indicator', 'red', 'light emitting diode'],
   pins: [
     { id: 'anode', x: 0, y: -60, name: 'anode (+)' },
     { id: 'cathode', x: 0, y: 60, name: 'cathode (−)' },

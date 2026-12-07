@@ -17,6 +17,8 @@ export const driver = defineKind<DriverModel>({
   name: 'Motor driver',
   tile: 'Driver',
   blurb: 'A TB6612FNG: runs two motors either way, three pins each',
+  group: 'chips',
+  aliases: ['h bridge', 'h-bridge', 'tb6612', 'tb6612fng', 'motor controller', 'pololu'],
   pins: DRIVER_PINS.map(({ id, name, x, y }) => ({ id, name, x, y })),
   box: { x: -DRIVER_BODY.halfX - 20, y: DRIVER_BODY.top, width: 2 * DRIVER_BODY.halfX + 40, height: DRIVER_BODY.bottom - DRIVER_BODY.top },
   defaults: {},

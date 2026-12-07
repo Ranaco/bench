@@ -51,6 +51,17 @@ export interface Kind3d<M extends Model3d = Model3d> {
   update?(model: M, part: PlacedPart, reading: PartReading | undefined): boolean | 'look';
 }
 
+/** An axial part's leads' span as its model is built to (mm, to a hundredth: holes' places are sums of floats). */
+const SPAN_STEP = 100;
+
+/**
+ * A part's settings as its model is built from them: its own, and (bent to fit a circuit board's holes) its leads'
+ * span, so a bent part has a model of its own (layout/footprints.ts BEND).
+ */
+export function modelProps(part: PlacedPart): Props {
+  return part.span === undefined ? part.props : { ...part.props, span: Math.round(part.span * SPAN_STEP) / SPAN_STEP };
+}
+
 /** A model standing on the board for one part. */
 export interface Standing {
   readonly part: PlacedPart;

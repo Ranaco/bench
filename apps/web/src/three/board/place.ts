@@ -3,7 +3,7 @@ import type { PlacedPart } from '../../builder/board';
 import { pinAt } from '../../builder/catalog';
 import type { Point } from '../../geometry';
 import { outsideBox, type Model3d } from '../core/model';
-import type { Kind3d } from './kind3d';
+import { modelProps, type Kind3d } from './kind3d';
 import { UNITS_PER_MM } from './scale';
 
 /**
@@ -28,7 +28,7 @@ const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
 /** Stands a model over its part. */
 export function place(part: PlacedPart, kind: Kind3d, model: Model3d): Placement {
   const stance = new THREE.Group();
-  const how = kind.stance(part.props, model);
+  const how = kind.stance(modelProps(part), model);
   stance.rotation.set(...how.euler);
   stance.add(model.root);
   // Lowered onto the table, with the chosen point (or the middle of its footprint) over the part's middle.
@@ -36,7 +36,14 @@ export function place(part: PlacedPart, kind: Kind3d, model: Model3d): Placement
   holder.add(stance);
   holder.updateWorldMatrix(true, true);
   const box = outsideBox(stance);
-  const at = how.at ? new THREE.Vector3(...how.at).applyEuler(stance.rotation) : box.getCenter(new THREE.Vector3());
+  // On a circuit board, the middle of its legs goes over the part's middle: its footprint's, so its legs are in the
+  // holes its footprint is in (layout/footprints.ts).
+  const at =
+    part.onBoard !== undefined && model.pins.length > 0
+      ? legsMiddle(model, stance)
+      : how.at
+        ? new THREE.Vector3(...how.at).applyEuler(stance.rotation)
+        : box.getCenter(new THREE.Vector3());
   stance.position.set(-at.x, -seatOf(model, stance, box), -at.z);
   holder.remove(stance);
 
@@ -85,7 +92,7 @@ export function turnTowards(model: THREE.Object3D, across: THREE.Vector3): numbe
 export function pinDirectionsInWorld(part: PlacedPart, kind: Kind3d, model: Model3d): Map<string, THREE.Vector3> {
   const byModelId = new Map(model.pins.map((pin) => [pin.id, pin]));
   const directions = new Map<string, THREE.Vector3>();
-  for (const [partPin, modelPin] of Object.entries(kind.pins(part.props))) {
+  for (const [partPin, modelPin] of Object.entries(kind.pins(modelProps(part)))) {
     const pin = byModelId.get(modelPin);
     if (pin) directions.set(partPin, new THREE.Vector3(...pin.direction).transformDirection(model.root.matrixWorld));
   }
@@ -96,7 +103,7 @@ export function pinDirectionsInWorld(part: PlacedPart, kind: Kind3d, model: Mode
 export function pinsInWorld(part: PlacedPart, kind: Kind3d, model: Model3d): Map<string, THREE.Vector3> {
   const byModelId = new Map(model.pins.map((pin) => [pin.id, pin]));
   const pins = new Map<string, THREE.Vector3>();
-  for (const [partPin, modelPin] of Object.entries(kind.pins(part.props))) {
+  for (const [partPin, modelPin] of Object.entries(kind.pins(modelProps(part)))) {
     const pin = byModelId.get(modelPin);
     if (!pin) continue;
     const at = model.root.localToWorld(new THREE.Vector3(...pin.at));
@@ -130,6 +137,13 @@ function liftedBy(model: Model3d, piece: string): THREE.Vector3 | undefined {
   if (!group || !holder || group.position.lengthSq() === 0) return undefined;
   holder.updateWorldMatrix(true, false);
   return holder.localToWorld(group.position.clone()).sub(holder.localToWorld(new THREE.Vector3()));
+}
+
+/** The middle of a model's pins, in the holder its stance stands in. */
+function legsMiddle(model: Model3d, stance: THREE.Group): THREE.Vector3 {
+  const sum = new THREE.Vector3();
+  for (const pin of model.pins) sum.add(stance.localToWorld(new THREE.Vector3(...pin.at).applyMatrix4(model.root.matrix)));
+  return sum.divideScalar(model.pins.length);
 }
 
 const DOWN = new THREE.Vector3(0, -1, 0);

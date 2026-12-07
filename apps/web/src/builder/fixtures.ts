@@ -3,6 +3,9 @@ import { arduino, Gpio, GROUND, NotWrittenYet, ProgramRunner, TICK, type Node, t
 import { EMPTY_BOARD, addPart, addWire, type Board, type PartKind } from './board';
 import { CATALOG } from './catalog';
 import { BoardSim } from '../sim';
+import type { Point } from '../geometry';
+import { layoutOf } from '../layout/doc';
+import { holeLanding } from '../layout/holes';
 
 export function place(board: Board, kind: PartKind, x = 0, y = 0, props = CATALOG[kind].defaults) {
   return addPart(board, kind, x, y, props);
@@ -92,3 +95,10 @@ export const gpioWritten = (() => {
     throw error;
   }
 })();
+
+/** Where a hole of one of the board's circuit boards is (the first, unless another's id is given), board units. */
+export function holePoint(board: Board, hole: string, boardId = layoutOf(board).boards[0]?.id ?? ''): Point {
+  const landing = holeLanding(board, boardId, hole);
+  if (!landing) throw new Error(`no hole ${hole}`);
+  return landing.at;
+}

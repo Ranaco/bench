@@ -12,6 +12,7 @@ import type { SwitchSpec } from './switch/default';
 import type { PotSpec } from './potentiometer/default';
 import type { Inside, TransistorSpec } from './transistor/default';
 import type { MotorSpec } from './motor/default';
+import type { AxleSpec, Steered } from '../parts/axle';
 import type { ChannelInputs, DriverPins, DriverSpec, Outputs } from './driver/default';
 import type { RegulatorMode, RegulatorSpec } from './regulator/default';
 import type { BoardPower, ChipPower } from '../parts/esp32';
@@ -97,10 +98,10 @@ export interface MotorModel extends Part {
   readonly spec: MotorSpec;
   /** The winding's current at the end of the last step, A. */
   readonly amps: number;
-  /** How fast the shaft turns, radians per second. */
-  readonly speed: number;
-  /** How far the shaft has turned, radians. */
-  readonly angle: number;
+  /** How fast the shaft turns, radians per second: a car on its wheel sets it too (see vehicle/vehicle.ts). */
+  speed: number;
+  /** How far the shaft has turned, radians: kept in step with `speed`. */
+  angle: number;
   /** The volts it makes by turning. */
   readonly backEmf: number;
   /** True while something holds the shaft still. */
@@ -158,6 +159,19 @@ export interface ServoModel extends Part {
   /** Where the arm is after one more step, told `microseconds` and able to turn `step` degrees in it. */
   aim(microseconds: number, step: number): number;
   mode(): ServoMode;
+}
+
+export interface AxleModel extends Part {
+  readonly spec: AxleSpec;
+  /** Each front wheel's angle after the last step, degrees: + turns the car to its left. */
+  readonly left: number;
+  readonly right: number;
+  /** Where the servo's arm points now, degrees, or undefined with none: set by whoever builds the car. */
+  servo: () => number | undefined;
+  /** From the axle back to the back wheels' axle, m: set by whoever builds the car. */
+  wheelbase: number;
+  /** Each front wheel's angle for the servo's arm at `servoAngle` degrees. */
+  steer(servoAngle: number): Steered;
 }
 
 export interface GpioModel extends Part {
@@ -227,6 +241,7 @@ export interface ModuleClasses {
   driver: new (name: string, pins: DriverPins, spec?: DriverSpec, grounds?: readonly Node[]) => DriverModel;
   regulator: new (name: string, input: Node, output: Node, gnd: Node, spec?: RegulatorSpec) => RegulatorModel;
   servo: new (name: string, vplus: Node, gnd: Node, signal: Node, spec?: ServoSpec, start?: number) => ServoModel;
+  axle: new (name: string, spec?: AxleSpec) => AxleModel;
   gpio: new (name: string, pin: Node, vdd: Node, gnd: Node, spec?: GpioSpec) => GpioModel;
   esp32: new (
     name: string,
@@ -266,6 +281,7 @@ export const MODULES: readonly ModuleId[] = [
   'driver',
   'regulator',
   'servo',
+  'axle',
 ];
 
 /** Cell specs, for code that builds a battery from one. */

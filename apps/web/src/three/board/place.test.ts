@@ -84,7 +84,7 @@ describe('a model moved with its part', () => {
 describe('models on the board', () => {
   it('covers every kind but ground and wire taps, by a model or by a "no model yet" marker', () => {
     expect(modelled.filter((kind) => NO_MODEL_NEEDED.has(kind))).toEqual([]);
-    expect(modelled.sort()).toEqual(['battery', 'button', 'capacitor', 'diode', 'driver', 'esp32', 'knob', 'led', 'motor', 'resistor', 'servo', 'switch', 'transistor']);
+    expect(modelled.sort()).toEqual(['axle', 'battery', 'button', 'capacitor', 'diode', 'driver', 'esp32', 'knob', 'led', 'motor', 'powerbank', 'resistor', 'servo', 'switch', 'transistor', 'usbc', 'usbcbreakout', 'usbcplug']);
   });
 
   // Every kind as it's first put down, and the settings that give a kind another model.
@@ -182,7 +182,8 @@ describe('models on the board', () => {
           const placement = place(part, kind3d, model);
           // The box the board measures a part by: its outside, whatever is turning inside it.
           const box = outsideBox(placement.group);
-          const intoBoard = model.pins.every((pin) => pin.direction[1] === -1);
+          // (A model with no pins at all, a steering axle, stands on the table.)
+          const intoBoard = model.pins.length > 0 && model.pins.every((pin) => pin.direction[1] === -1);
           if (intoBoard) {
             // Its pins where they go into the table, and its leads' ends below it.
             for (const [pin, at] of placement.pins) expect(at.y, pin).toBeCloseTo(0, 3);

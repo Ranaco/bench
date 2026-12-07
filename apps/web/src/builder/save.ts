@@ -1,5 +1,7 @@
 import { JUMPER } from '@bench/engine';
-import { cleanPartName, cleanRaised, type Board, type PartKind, type PlacedPart, type Rotation, type WireDoc, type WireEnd } from './board';
+import { readLayout } from '../layout/doc';
+import { BEND } from '../layout/footprints';
+import { cleanPartName, cleanRaised, offBoard, type Board, type PartKind, type PlacedPart, type Rotation, type WireDoc, type WireEnd } from './board';
 import { CATALOG } from './catalog';
 
 /**
@@ -41,7 +43,17 @@ function readPart(value: unknown): PlacedPart | undefined {
   const part: PlacedPart = { id, kind: value.kind, label, x, y, rotation: rotation as Rotation, props: settings };
   const name = typeof value.name === 'string' ? cleanPartName(value.name) : undefined;
   const raised = typeof value.raised === 'number' && Number.isFinite(value.raised) ? cleanRaised(value.raised) : 0;
-  return { ...part, ...(name === undefined ? {} : { name }), ...(raised > 0 ? { raised } : {}) };
+  const onBoard = typeof value.onBoard === 'string' ? value.onBoard : undefined;
+  // Legs bent on a board, as far as they bend.
+  const bend = BEND[value.kind];
+  const span = onBoard !== undefined && bend && typeof value.span === 'number' && Number.isFinite(value.span) ? Math.min(bend.max, Math.max(bend.min, value.span)) : undefined;
+  return {
+    ...part,
+    ...(name === undefined ? {} : { name }),
+    ...(raised > 0 ? { raised } : {}),
+    ...(onBoard === undefined ? {} : { onBoard }),
+    ...(span === undefined ? {} : { span }),
+  };
 }
 
 function readPin(value: unknown, parts: ReadonlyMap<string, PlacedPart>): WireEnd | undefined {
@@ -88,11 +100,27 @@ export function parseBoard(text: string | null): Board | undefined {
     }
   }
 
+  const layout = readLayout(value.layout);
+  // A part on a circuit board that isn't there (any more) is off it.
+  for (const part of parts.values()) {
+    if (part.onBoard !== undefined && !layout?.boards.some((doc) => doc.id === part.onBoard)) parts.set(part.id, offBoard(part));
+  }
+
+  // A power bank saved while its labels were PB1, PB2… (a perfboard's too) is BANK1, BANK2…: one name, one thing.
+  for (const part of parts.values()) {
+    if (part.kind !== 'powerbank' || !/^PB\d+$/.test(part.label)) continue;
+    const taken = new Set([...parts.values()].map((one) => one.label));
+    let n = 1;
+    while (taken.has(`BANK${String(n)}`)) n++;
+    parts.set(part.id, { ...part, label: `BANK${String(n)}` });
+  }
+
   // Ids must never repeat, whatever the saved counter says.
-  const used = [...parts.keys(), ...wires.map((w) => w.id)].map((id) => Number(id.slice(1))).filter(Number.isFinite);
+  const layoutIds = layout?.boards.flatMap((doc) => [doc.id, ...(doc.tracks ?? []).map((track) => track.id)]) ?? [];
+  const used = [...parts.keys(), ...wires.map((w) => w.id), ...layoutIds].map((id) => Number(id.slice(1))).filter(Number.isFinite);
   const saved = typeof value.nextId === 'number' && Number.isInteger(value.nextId) ? value.nextId : 1;
   const nextId = Math.max(saved, ...used.map((n) => n + 1));
-  return { version: 1, parts: [...parts.values()], wires, nextId };
+  return { version: 1, parts: [...parts.values()], wires, nextId, ...(layout && layout.boards.length > 0 ? { layout } : {}) };
 }
 
 /** Reads the board saved under `key` (each lesson keeps its own, apart from Build's). */

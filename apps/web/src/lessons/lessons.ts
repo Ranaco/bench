@@ -4,6 +4,7 @@ import { CATALOG } from '../builder/catalog';
 import { supplyFor } from '../kinds/battery/model';
 import { motorModelFor } from '../kinds/motor/model';
 import type { MeterState } from '../builder/meter';
+import type { BoardKind } from '../layout/boards';
 import type { BoardSnapshot, ChipPin, PartReading } from '../sim';
 import { formatSI } from '../format';
 import { GLOW_AMPS } from '../kit';
@@ -35,6 +36,8 @@ export interface Lesson {
   readonly title: string;
   readonly goal: string;
   readonly parts: readonly PartKind[];
+  /** The kinds of board it offers, if any: none, unless given (Lesson 11's car chassis). */
+  readonly boards?: readonly BoardKind[];
   /** Done in order: only the first unfinished step is checked, and a step stays done once passed. */
   readonly steps: readonly Step[];
   /** Said once every step is done: what you've learnt, and what to try next. */
@@ -832,6 +835,8 @@ function leadNets({ board, meter }: LessonState): readonly [string, string] | un
   const net = netsOf(board);
   const at = (target: MeterState['leads']['red']) => {
     if (target?.kind === 'pin') return net(target.pin);
+    // Lessons have no circuit boards (yet): a lead in a hole isn't on any of their nets.
+    if (target?.kind === 'hole') return undefined;
     const wire = target && board.wires.find((w) => w.id === target.wire);
     return wire ? net(wire.a) : undefined;
   };

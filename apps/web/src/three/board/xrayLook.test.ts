@@ -54,7 +54,7 @@ describe('What a piece wears through x-ray', () => {
 
   it('is light that adds up, marking the canvas covered by as much as it adds, so every browser draws it', () => {
     const look = new XrayLook();
-    const finishes: readonly THREE.Material[] = [look.dense, look.soft, look.copies.oneSided];
+    const finishes: readonly THREE.Material[] = [look.dense, look.soft, look.copies.oneSided, look.plate];
     for (const finish of finishes) {
       expect(finish.transparent).toBe(true);
       expect(finish.depthWrite).toBe(false);

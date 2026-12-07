@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "pnpm --filter @bench/web dev",
+    "bench": "node tools/bench.mjs",
     "build": "pnpm --filter @bench/web build",
     "test": "pnpm -r test && vitest run api",
     "test:watch": "pnpm --filter @bench/engine test:watch",

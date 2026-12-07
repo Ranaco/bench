@@ -1,6 +1,9 @@
 import { partTitle, type Board, type PinRef, type Split } from './board';
 import { CATALOG } from './catalog';
 import type { BoardSnapshot } from '../sim';
+import { holesOn } from '../layout/boards';
+import { occupantsOf } from '../layout/copper';
+import { layoutOf } from '../layout/doc';
 
 /**
  * The multimeter. In Volts it's a voltmeter: red and black leads on any two
@@ -13,10 +16,22 @@ import type { BoardSnapshot } from '../sim';
 export type MeterMode = 'volts' | 'amps';
 export type Tool = 'red' | 'black' | 'clamp';
 
-/** Where a lead touches: a pin, or a point a fraction `t` of the way along a wire. */
+/**
+ * Where a lead touches: a pin, a point a fraction `t` of the way along a wire, or a hole in a circuit board (a probe
+ * pushed into it, touching the metal clip or copper strip under it, as a real one is).
+ */
 export type ProbeTarget =
   | { readonly kind: 'pin'; readonly pin: PinRef }
-  | { readonly kind: 'wire'; readonly wire: string; readonly t: number };
+  | { readonly kind: 'wire'; readonly wire: string; readonly t: number }
+  | { readonly kind: 'hole'; readonly board: string; readonly hole: string };
+
+/** A hole a lead is in: its board, the hole, and every pin its strip joins (none, if the strip is empty). */
+function holeOf(board: Board, target: { readonly board: string; readonly hole: string }) {
+  const doc = layoutOf(board).boards.find((one) => one.id === target.board);
+  const hole = doc && holesOn(doc).find((one) => one.id === target.hole);
+  if (!doc || !hole) return undefined;
+  return { doc, hole, joined: (occupantsOf(board, doc).get(hole.strip) ?? []).map((one) => one.ref) };
+}
 
 export interface MeterState {
   readonly mode: MeterMode;
@@ -39,6 +54,7 @@ export interface Measurement {
 export function liveTarget(board: Board, target: ProbeTarget | undefined): ProbeTarget | undefined {
   if (!target) return undefined;
   if (target.kind === 'wire') return board.wires.some((w) => w.id === target.wire) ? target : undefined;
+  if (target.kind === 'hole') return holeOf(board, target) ? target : undefined;
   const part = board.parts.find((p) => p.id === target.pin.part);
   return part && CATALOG[part.kind].pins.some((pin) => pin.id === target.pin.pin) ? target : undefined;
 }
@@ -69,6 +85,11 @@ const pinVolts = (snapshot: BoardSnapshot, pin: PinRef) => snapshot.readout?.pin
  */
 export function voltsAt(board: Board, snapshot: BoardSnapshot, target: ProbeTarget): number | undefined {
   if (target.kind === 'pin') return pinVolts(snapshot, target.pin);
+  // In a hole: the strip's metal, at the voltage of whatever's in it (all one, give or take a clip's half-milliohm).
+  if (target.kind === 'hole') {
+    const pin = holeOf(board, target)?.joined[0];
+    return pin && pinVolts(snapshot, pin);
+  }
   const wire = board.wires.find((w) => w.id === target.wire);
   const a = wire && pinVolts(snapshot, wire.a);
   const b = wire && pinVolts(snapshot, wire.b);
@@ -78,15 +99,23 @@ export function voltsAt(board: Board, snapshot: BoardSnapshot, target: ProbeTarg
 /** What a lead is on, in words: "D1 anode (+)", "wire W2". */
 export function describeTarget(board: Board, target: ProbeTarget): string {
   if (target.kind === 'wire') return `wire ${board.wires.find((w) => w.id === target.wire)?.label ?? ''}`;
+  if (target.kind === 'hole') {
+    const found = holeOf(board, target);
+    return found ? `${found.doc.label} ${found.hole.name}` : 'nothing';
+  }
   const part = board.parts.find((p) => p.id === target.pin.part);
   if (!part) return 'nothing';
   if (part.kind === 'junction') return `junction ${part.label}`;
+  if (part.kind === 'hole') return `hole ${String(part.props.hole).toUpperCase()}`;
   const name = CATALOG[part.kind].pins.find((p) => p.id === target.pin.pin)?.name ?? target.pin.pin;
   return `${partTitle(part)} ${name}`;
 }
 
-/** Same spot for a guess: a pin, or a wire (anywhere along it). */
-const targetKey = (target: ProbeTarget) => (target.kind === 'pin' ? pinKey(target.pin) : `wire:${target.wire}`);
+/** Same spot for a guess: a pin, a wire (anywhere along it), or a hole. */
+const targetKey = (target: ProbeTarget) => (target.kind === 'pin' ? pinKey(target.pin) : target.kind === 'hole' ? `hole:${target.board}.${target.hole}` : `wire:${target.wire}`);
+
+/** A lead in a hole whose strip has nothing in it: its metal is joined to nothing, so there's no voltage to read. */
+const emptyStrip = (board: Board, target: ProbeTarget) => target.kind === 'hole' && holeOf(board, target)?.joined.length === 0;
 
 /** What the meter reads, or what to do next when it can't read anything yet. */
 export function measure(meter: MeterState, board: Board, snapshot: BoardSnapshot): Measurement | string {
@@ -94,6 +123,9 @@ export function measure(meter: MeterState, board: Board, snapshot: BoardSnapshot
     const red = liveTarget(board, meter.leads.red);
     const black = liveTarget(board, meter.leads.black);
     if (red && black) {
+      for (const [lead, target] of [['red', red], ['black', black]] as const) {
+        if (emptyStrip(board, target)) return `The ${lead} lead is in ${describeTarget(board, target)}: nothing is plugged into that strip, so its metal isn't joined to anything and there's no voltage to read. Put it in a hole whose strip has something in it.`;
+      }
       const high = voltsAt(board, snapshot, red);
       const low = voltsAt(board, snapshot, black);
       if (high === undefined || low === undefined) return 'Reading…';
@@ -104,9 +136,9 @@ export function measure(meter: MeterState, board: Board, snapshot: BoardSnapshot
         what: `Red on ${describeTarget(board, red)}, black on ${describeTarget(board, black)}.`,
       };
     }
-    if (red) return 'Now put the black lead on another pin or wire.';
-    if (black) return 'Now put the red lead on a pin or wire.';
-    return 'Drag the red and black leads from the bottom-left of the board onto two pins or wires.';
+    if (red) return 'Now put the black lead on another pin, wire or hole.';
+    if (black) return 'Now put the red lead on a pin, wire or hole.';
+    return 'Drag the red and black leads from the bottom-left of the board onto two pins, wires or holes.';
   }
   const clamp = liveTarget(board, meter.leads.clamp);
   if (clamp?.kind !== 'wire') return 'Drag the clamp from the bottom-left of the board onto a wire.';

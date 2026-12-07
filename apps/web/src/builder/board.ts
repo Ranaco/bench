@@ -6,6 +6,7 @@
 
 import { JUMPER } from '@bench/engine';
 import type { Point } from '../geometry';
+import type { LayoutDoc } from '../layout/doc';
 
 export type Rotation = 0 | 90 | 180 | 270;
 
@@ -25,7 +26,13 @@ export type PartKind =
   | 'driver'
   | 'esp32'
   | 'servo'
-  | 'junction';
+  | 'axle'
+  | 'usbc'
+  | 'usbcbreakout'
+  | 'usbcplug'
+  | 'powerbank'
+  | 'junction'
+  | 'hole';
 
 export interface PlacedPart {
   readonly id: string;
@@ -43,7 +50,21 @@ export interface PlacedPart {
    */
   readonly raised?: number;
   readonly props: Readonly<Record<string, string | number>>;
+  /**
+   * The circuit board it's on (layout/mount.ts), its legs in that board's holes: it's drawn as itself, true size,
+   * its pins where its legs are. Left out, it's off any board, drawn as its symbol.
+   */
+  readonly onBoard?: string;
+  /**
+   * On a circuit board, an axial part's (a resistor's, a diode's) legs bent this far apart, mm, to go into the holes
+   * they're in: from a rail to a row, say. Left out, as it comes, four holes apart (layout/footprints.ts). Changing it
+   * changes nothing electrical.
+   */
+  readonly span?: number;
 }
+
+/** A part off any circuit board: drawn as its symbol again (its legs as they come, unbent). */
+export const offBoard = (part: PlacedPart): PlacedPart => (part.onBoard === undefined && part.span === undefined ? part : { ...part, onBoard: undefined, span: undefined });
 
 export interface PinRef {
   readonly part: string;
@@ -100,6 +121,8 @@ export interface Board {
   readonly version: 1;
   readonly parts: readonly PlacedPart[];
   readonly wires: readonly WireDoc[];
+  /** What's been built, at true size (layout/doc.ts): left out on a board that's only ever been drawn. */
+  readonly layout?: LayoutDoc;
   /** Hands out unique ids; never reused, so undo can't confuse two parts. */
   readonly nextId: number;
 }
@@ -121,8 +144,19 @@ const PREFIX: Readonly<Record<PartKind, string>> = {
   driver: 'U',
   esp32: 'U',
   servo: 'SV',
+  axle: 'AX',
+  usbc: 'USB',
+  usbcbreakout: 'USB',
+  // A plug, as connectors' plugs are lettered (a socket's J).
+  usbcplug: 'P',
+  // Not PB: that's a perfboard's (layout/boards.ts), and the two would share a name.
+  powerbank: 'BANK',
   junction: 'J',
+  hole: 'H',
 };
+
+/** Kinds that are only a point wires meet at: a junction (a tap on a wire), a hole (a wire's end in a circuit board). */
+export const isPoint = (kind: PartKind) => kind === 'junction' || kind === 'hole';
 
 /** The lowest free label for a kind: R1, then R2… (GND has no number when there's one). */
 function freeLabel(taken: readonly string[], prefix: string): string {
@@ -223,7 +257,23 @@ export interface Tap {
 }
 
 /** Where a wire end lands: on a pin, or on a point partway along another wire. */
-export type Landing = { readonly pin: PinRef } | { readonly tap: Tap };
+/** A circuit board's hole a wire lands in: which board, which hole, and where it is (board units). */
+export interface HoleLanding {
+  readonly board: string;
+  readonly hole: string;
+  readonly at: Point;
+}
+
+export type Landing = { readonly pin: PinRef } | { readonly tap: Tap } | { readonly hole: HoleLanding };
+
+/** The part standing for a wire's end in this hole: the one already there, or a new one. */
+function holePart(board: Board, landing: HoleLanding): { board: Board; ref: PinRef } {
+  const there = board.parts.find((p) => p.kind === 'hole' && p.onBoard === landing.board && p.props.hole === landing.hole);
+  if (there) return { board, ref: { part: there.id, pin: 'pin' } };
+  const added = addPart(board, 'hole', landing.at.x, landing.at.y, { hole: landing.hole });
+  const parts = added.board.parts.map((p) => (p.id === added.id ? { ...p, onBoard: landing.board } : p));
+  return { board: { ...added.board, parts }, ref: { part: added.id, pin: 'pin' } };
+}
 
 /** A wire cut in two at a junction: which wire, how far along, the two halves that replaced it, and the junction. */
 export interface Split {
@@ -278,6 +328,11 @@ export function connect(board: Board, a: Landing, b: Landing): { board: Board; s
   let next = board;
   const land = (landing: Landing, onto?: { split: Split; scale: number }): PinRef | undefined => {
     if ('pin' in landing) return landing.pin;
+    if ('hole' in landing) {
+      const made = holePart(next, landing.hole);
+      next = made.board;
+      return made.ref;
+    }
     // A second tap on a wire the first one cut lands on the first half, at its share of that half.
     const tap = onto ? { ...landing.tap, wire: onto.split.halves[0], t: landing.tap.t / onto.scale } : landing.tap;
     const done = splitWire(next, tap);
@@ -425,7 +480,23 @@ export function removeItems(board: Board, parts: readonly string[], wires: reado
       wires: next.wires.filter((w) => !left.includes(w.a.part) && !left.includes(w.b.part)),
     });
   }
-  return next;
+  return jointsGone(emptyHolesGone(next), others);
+}
+
+/** A PCB's joints are its parts' legs ("p12.a"): a part taken away takes its solder with it. */
+function jointsGone(board: Board, gone: readonly string[]): Board {
+  const kept = (joint: string) => !gone.includes(joint.split('.')[0]);
+  if (!board.layout?.boards.some((doc) => doc.kind === 'pcb' && doc.joints?.some((joint) => !kept(joint)))) return board;
+  return {
+    ...board,
+    layout: { ...board.layout, boards: board.layout.boards.map((doc) => (doc.kind === 'pcb' && doc.joints ? { ...doc, joints: doc.joints.filter(kept) } : doc)) },
+  };
+}
+
+/** A wire's end in a circuit board's hole is there for its wires: with none left, it goes. */
+function emptyHolesGone(board: Board): Board {
+  const empty = board.parts.filter((p) => p.kind === 'hole' && !board.wires.some((w) => w.a.part === p.id || w.b.part === p.id));
+  return empty.length === 0 ? board : { ...board, parts: board.parts.filter((p) => !empty.includes(p)) };
 }
 
 /** Copied parts, and the wires between them, as they were on the board. */
@@ -489,7 +560,7 @@ export function pasteClip(
  * few milliohms). Returns a function naming a pin's net; a pin with nothing
  * wired to it is a net of its own.
  */
-export function netsOf(board: Pick<Board, 'wires'>): (ref: PinRef) => string {
+export function netsOf(board: Pick<Board, 'wires'>, joined: readonly (readonly [PinRef, PinRef])[] = []): (ref: PinRef) => string {
   const parent = new Map<string, string>();
   const find = (key: string): string => {
     let root = key;
@@ -498,9 +569,10 @@ export function netsOf(board: Pick<Board, 'wires'>): (ref: PinRef) => string {
     return root;
   };
   const key = (ref: PinRef) => `${ref.part}.${ref.pin}`;
-  for (const wire of board.wires) {
-    const a = find(key(wire.a));
-    const b = find(key(wire.b));
+  // Wires, and anything else that joins two pins (a circuit board's copper: layout/copper.ts).
+  for (const [one, other] of [...board.wires.map((wire) => [wire.a, wire.b] as const), ...joined]) {
+    const a = find(key(one));
+    const b = find(key(other));
     if (a !== b) parent.set(a, b);
   }
   return (ref) => find(key(ref));

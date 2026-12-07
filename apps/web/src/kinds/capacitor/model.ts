@@ -48,6 +48,8 @@ export const capacitor = defineKind<ElectrolyticModel, { times: number[]; volts:
   kind: 'capacitor',
   name: 'Capacitor',
   blurb: 'Stores charge: it fills up, holds it, and gives it back',
+  group: 'passive',
+  aliases: ['cap', 'electrolytic', 'storage', 'charge'],
   pins: [
     { id: 'plus', x: 0, y: -60, name: 'plus (+)' },
     { id: 'minus', x: 0, y: 60, name: 'minus (−)' },

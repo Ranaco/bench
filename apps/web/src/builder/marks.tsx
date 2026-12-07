@@ -12,10 +12,13 @@ function activate(action: () => void) {
   };
 }
 
-/** A flash, then a few puffs of smoke. */
-export function Burst({ at }: { readonly at: Point }) {
+/**
+ * A flash, then a few puffs of smoke. `scale`: smaller than a symbol's for a part on a circuit board, which is drawn
+ * true size, as its label is.
+ */
+export function Burst({ at, scale = 1 }: { readonly at: Point; readonly scale?: number }) {
   return (
-    <g className="burst" aria-hidden="true" transform={`translate(${String(at.x)} ${String(at.y)})`}>
+    <g className="burst" aria-hidden="true" transform={`translate(${String(at.x)} ${String(at.y)}) scale(${String(scale)})`}>
       <circle className="flash" r="26" />
       <circle className="puff" r="7" />
       <circle className="puff" r="9" />
@@ -24,15 +27,16 @@ export function Burst({ at }: { readonly at: Point }) {
   );
 }
 
-export function ReplaceButton(props: { readonly at: Point; readonly label: string; readonly onPress: () => void }) {
-  const { at, label, onPress } = props;
+/** The button to replace what burnt, its top-left at `at`; `scale` as Burst's. */
+export function ReplaceButton(props: { readonly at: Point; readonly label: string; readonly onPress: () => void; readonly scale?: number }) {
+  const { at, label, onPress, scale = 1 } = props;
   return (
     <g
       className="pill"
       role="button"
       tabIndex={0}
       aria-label={label}
-      transform={`translate(${String(at.x)} ${String(at.y)})`}
+      transform={`translate(${String(at.x)} ${String(at.y)}) scale(${String(scale)})`}
       onClick={onPress}
       onKeyDown={activate(onPress)}
     >

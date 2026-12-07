@@ -5,6 +5,7 @@
 import type { ChannelInputs, ChipPower, FloatingRead, GpioMode, Level, Outputs, RegulatorMode, Unwritten } from '@bench/engine';
 import type { PinRef } from '../builder/board';
 import type { BoardHeat } from './heat';
+import type { VehicleReading } from './car';
 
 export interface PartReading {
   /**
@@ -25,7 +26,7 @@ export interface PartReading {
    * over its rated temperature, a switch carrying more than its contacts are rated for.
    */
   readonly over: boolean;
-  /** For a push button: whether it's held down right now. */
+  /** For a push button: whether it's held down right now. For a USB-C power bank: whether its port has VBUS on. */
   readonly closed: boolean | undefined;
   /** For a knob: its two legs and the current along each. */
   readonly knob: KnobReading | undefined;
@@ -41,6 +42,8 @@ export interface PartReading {
   readonly chip: ChipReading | undefined;
   /** For a servo: where its arm is, where it's been told to go, and what's telling it. */
   readonly servo: ServoReading | undefined;
+  /** For a steering axle: how far each front wheel is turned, and what turns them. */
+  readonly axle: AxleReading | undefined;
   /** For an LED: how many times it's come on since it was placed (or the board was loaded). */
   readonly flips: number | undefined;
   /** For an LED: seconds it's been glowing without a break (at least the faintest current its datasheet plots). */
@@ -248,6 +251,16 @@ export interface ServoReading {
   readonly starved: boolean;
 }
 
+export interface AxleReading {
+  /** Each front wheel's angle, degrees: + turns the car to its left. */
+  readonly left: number;
+  readonly right: number;
+  /** Where the arm of the servo that turns it points, degrees; undefined with no servo on its car (straight ahead). */
+  readonly servoAngle: number | undefined;
+  /** From it back to the back wheels, mm, as its car is built. */
+  readonly wheelbase: number;
+}
+
 export interface MotorReading {
   /** How fast its shaft turns, rpm. */
   readonly rpm: number;
@@ -282,6 +295,11 @@ export interface BoardSnapshot {
   /** By part id. A part added this frame has no reading until the next step. */
   readonly parts: Readonly<Partial<Record<string, PartReading>>>;
   readonly wires: Readonly<Partial<Record<string, WireReading>>>;
+  /**
+   * Amps along each PCB track in the circuit, by its id: the most through any piece of it (a track that branches, or
+   * that legs join along it, carries more in some pieces than others).
+   */
+  readonly tracks: Readonly<Partial<Record<string, number>>>;
   /** Volts at each pin ("p3.anode"), measured from ground. */
   readonly pins: Readonly<Partial<Record<string, number>>>;
   /** True when a ground symbol is wired in, so pin voltages mean something on their own. */
@@ -306,6 +324,8 @@ export interface BoardSnapshot {
   readonly readout: MeterReadout | undefined;
   /** Where the board's power is turning into heat, as of the last readout; undefined until the first (see heat.ts). */
   readonly heat: BoardHeat | undefined;
+  /** The car on the board, if there's a chassis on it: where it is on its floor, and how it's going (sim/car.ts). */
+  readonly vehicle: VehicleReading | undefined;
 }
 
 export const pinKey = (ref: PinRef) => `${ref.part}.${ref.pin}`;

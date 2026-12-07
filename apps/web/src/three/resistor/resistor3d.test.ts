@@ -233,3 +233,29 @@ describe('the resistor’s model', () => {
     model.dispose();
   });
 });
+
+describe('the resistor with its leads bent to fit a board', () => {
+  it('puts its leads into holes the given span apart, its body in the middle of them', () => {
+    // From a breadboard's row A to its outer rail: 9.27 mm (layout/breadboard.ts).
+    const span = 9.271;
+    const model = buildResistor(shell, 330, span);
+    expect(model.pins.find((pin) => pin.id === 'a')?.at).toEqual([0, 0, 0]);
+    expect(model.pins.find((pin) => pin.id === 'b')?.at).toEqual([span, 0, 0]);
+    const leads = new THREE.Box3().setFromObject(meshOf(model, 'leads'));
+    // Down into each hole, to KiCad's length below the board.
+    expect(leads.min.y).toBeCloseTo(-FITTED.below.mm, 2);
+    // (Each lead a tube of ten sides: its edge a hair inside its radius.)
+    expect(Math.abs(leads.min.x + BODY.lead.mm / 2)).toBeLessThan(0.02);
+    expect(Math.abs(leads.max.x - span - BODY.lead.mm / 2)).toBeLessThan(0.02);
+    const body = new THREE.Box3().setFromObject(meshOf(model, 'body'));
+    expect((body.min.x + body.max.x) / 2).toBeCloseTo(span / 2, 2);
+    model.dispose();
+  });
+
+  it('as it comes, is KiCad’s own, leads and all', () => {
+    const model = buildResistor(shell, 330);
+    const leads = new THREE.Box3().setFromObject(meshOf(model, 'leads'));
+    expect(leads.max.x - leads.min.x).toBeCloseTo(shellBox(shell, ['leads']).max.x - shellBox(shell, ['leads']).min.x, 3);
+    model.dispose();
+  });
+});

@@ -184,7 +184,7 @@ function ProjectWorkspace({ slug, opened, nav }: { readonly slug: string; readon
   return (
     <CodeContext value={code}>
       <Paused code={code} />
-      <Workspace lesson={undefined} source={running} nav={nav} actions={<ShareButton store={opened.store} slug={slug} />} />
+      <Workspace lesson={undefined} project={slug} source={running} nav={nav} actions={<ShareButton store={opened.store} slug={slug} />} />
     </CodeContext>
   );
 }

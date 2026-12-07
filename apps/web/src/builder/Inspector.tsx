@@ -3,12 +3,16 @@ import { useState, useSyncExternalStore } from 'react';
 import { formatSI } from '../format';
 import { cleanPartName, PART_NAME_LENGTH, partTitle, type Board, type PlacedPart, type WireDoc } from './board';
 import { CATALOG } from './catalog';
+import { netOfWire, pinText } from './net';
 import { isEmpty, size, type Selection } from './selection';
 import { sheetFor } from './specs';
 import { amps, volts } from '../kinds/view';
 import { VIEWS } from '../kinds/views';
 import type { BoardSim, BoardSnapshot, PartReading } from '../sim';
+import { pinKey } from '../sim/readings';
 import type { CodeView } from '../code/asked';
+import { CircuitBoardInspector, TrackInspector } from '../layout/BoardInspector';
+import { hasTwoEnds } from './ends';
 
 interface InspectorProps {
   readonly board: Board;
@@ -19,6 +23,8 @@ interface InspectorProps {
   readonly onName: (id: string, name: string) => void;
   /** Turns the selected parts. */
   readonly onRotate: () => void;
+  /** Switches the wires at the ends of the selected two-pinned parts. */
+  readonly onSwitchWires?: () => void;
   /** Raises parts off the table by some millimetres (lowers them, if negative): seen in 3D. */
   readonly onRaise: (ids: readonly string[], mm: number) => void;
   readonly onDuplicate: () => void;
@@ -30,6 +36,8 @@ interface InspectorProps {
   /** Push buttons kept held down, and holding or letting one go. */
   readonly holds: ReadonlySet<string>;
   readonly onHold: (id: string, held: boolean) => void;
+  /** Plugs a power bank into a USB-C socket, one way up or the other; no socket takes it out. */
+  readonly onPlug: (bank: string, socket: string | undefined, flipped: boolean) => void;
   /** Brings up the Spec sheet window. */
   readonly onShowSpec: () => void;
   /** Brings up the 3D window. */
@@ -78,6 +86,12 @@ export function Inspector(props: InspectorProps) {
   const one = size(selection) === 1;
   const part = one ? board.parts.find((p) => p.id === selection.parts.at(0)) : undefined;
   const wire = one ? board.wires.find((w) => w.id === selection.wires.at(0)) : undefined;
+  // A circuit board, or a PCB's track.
+  const circuitBoards = board.layout?.boards ?? [];
+  const picked = one ? selection.boards.at(0) : undefined;
+  const circuit = picked === undefined ? undefined : circuitBoards.find((doc) => doc.id === picked);
+  const pcb = picked === undefined || circuit ? undefined : circuitBoards.find((doc) => doc.tracks?.some((track) => track.id === picked));
+  const track = pcb?.tracks?.find((one) => one.id === picked);
 
   // While a program switches pins, the numbers are a meter's: averages, four times a second (see sim/readout.ts).
   const readout = snapshot.readout;
@@ -92,7 +106,20 @@ export function Inspector(props: InspectorProps) {
       />
     );
   }
-  if (wire) return <WireInspector wire={wire} amps={readout?.wires[wire.id] ?? snapshot.wires[wire.id]?.amps} onDelete={props.onDelete} />;
+  if (wire) {
+    return (
+      <WireInspector
+        wire={wire}
+        board={board}
+        amps={readout?.wires[wire.id] ?? snapshot.wires[wire.id]?.amps}
+        pins={readout ? { ...snapshot.pins, ...readout.pins } : snapshot.pins}
+        grounded={snapshot.grounded}
+        onDelete={props.onDelete}
+      />
+    );
+  }
+  if (circuit) return <CircuitBoardInspector doc={circuit} board={board} onRotate={props.onRotate} onDuplicate={props.onDuplicate} onDelete={props.onDelete} />;
+  if (pcb && track) return <TrackInspector track={track} pcb={pcb} onDelete={props.onDelete} />;
   if (!isEmpty(selection)) return <GroupInspector {...props} />;
 
   return (
@@ -129,6 +156,8 @@ function PartInspector(
   const { part, reading } = props;
   const kind = CATALOG[part.kind];
   const view = VIEWS[part.kind];
+  const pin = (id: string) => props.pins[`${part.id}.${id}`] ?? 0;
+  const state = reading && view.state?.(reading, part, pin);
   return (
     <section className="inspector" aria-labelledby="inspector-label">
       <div className="row">
@@ -161,10 +190,12 @@ function PartInspector(
           onFlip={props.onFlip}
           holds={props.holds}
           onHold={props.onHold}
+          board={props.board}
+          onPlug={props.onPlug}
         />
       )}
 
-      {reading && view.state?.(reading, part) && <p className="part-state">{view.state(reading, part)}</p>}
+      {state && <p className="part-state">{state}</p>}
       {reading && <Readings part={part} reading={props.metered ? { ...reading, ...props.metered } : reading} pins={props.pins} />}
 
       {reading?.burnt && (
@@ -229,6 +260,11 @@ function PartInspector(
         >
           Rotate <kbd>R</kbd>
         </button>
+        {hasTwoEnds(part.kind) && props.onSwitchWires && (
+          <button type="button" className="ghost" aria-keyshortcuts="S" onClick={props.onSwitchWires} title="Swap what's connected to its two ends">
+            Switch wires <kbd>S</kbd>
+          </button>
+        )}
         <button type="button" className="ghost" aria-keyshortcuts="Control+D" onClick={props.onDuplicate}>
           Duplicate
         </button>
@@ -247,12 +283,19 @@ function GroupInspector(props: InspectorProps) {
   const parts = board.parts.filter((p) => selection.parts.includes(p.id));
   const burnt = parts.filter((p) => snapshot.parts[p.id]?.burnt);
   const count = (n: number, one: string) => `${String(n)} ${one}${n === 1 ? '' : 's'}`;
-  const what = [parts.length > 0 && count(parts.length, 'part'), selection.wires.length > 0 && count(selection.wires.length, 'wire')];
+  const circuits = (board.layout?.boards ?? []).filter((doc) => selection.boards.includes(doc.id));
+  const tracks = selection.boards.length - circuits.length;
+  const what = [
+    circuits.length > 0 && count(circuits.length, 'circuit board'),
+    parts.length > 0 && count(parts.length, 'part'),
+    selection.wires.length > 0 && count(selection.wires.length, 'wire'),
+    tracks > 0 && count(tracks, 'track'),
+  ];
   return (
     <section className="inspector" aria-labelledby="inspector-label">
       <h2 id="inspector-label">{what.filter(Boolean).join(' and ')} selected</h2>
-      {parts.length > 0 && (
-        <p className="inspector-blurb">{parts.map(partTitle).join(', ')}</p>
+      {parts.length + circuits.length > 0 && (
+        <p className="inspector-blurb">{[...circuits.map((doc) => doc.label), ...parts.map(partTitle)].join(', ')}</p>
       )}
       {burnt.length > 0 && (
         <div className="notice-row">
@@ -269,11 +312,16 @@ function GroupInspector(props: InspectorProps) {
         </div>
       )}
       <div className="actions">
-        {parts.length > 0 && (
+        {parts.length + circuits.length > 0 && (
           <>
             <button type="button" className="ghost" aria-keyshortcuts="R" onClick={props.onRotate}>
               Rotate <kbd>R</kbd>
             </button>
+            {parts.some((p) => hasTwoEnds(p.kind)) && props.onSwitchWires && (
+              <button type="button" className="ghost" aria-keyshortcuts="S" onClick={props.onSwitchWires} title="Swap what's connected to each one's two ends">
+                Switch wires <kbd>S</kbd>
+              </button>
+            )}
             <button type="button" className="ghost" aria-keyshortcuts="Control+D" onClick={props.onDuplicate}>
               Duplicate
             </button>
@@ -308,8 +356,22 @@ function Readings(props: {
   );
 }
 
-function WireInspector(props: { readonly wire: WireDoc; readonly amps: number | undefined; readonly onDelete: () => void }) {
+interface WireInspectorProps {
+  readonly wire: WireDoc;
+  readonly board: Board;
+  readonly amps: number | undefined;
+  /** Every pin's voltage, by "part.pin". */
+  readonly pins: Readonly<Partial<Record<string, number>>>;
+  readonly grounded: boolean;
+  readonly onDelete: () => void;
+}
+
+function WireInspector(props: WireInspectorProps) {
   const { wire } = props;
+  // Its net: what it joins, all at one voltage (lit on the board).
+  const net = netOfWire(props.board, wire.id);
+  const reached = net?.pins ?? [];
+  const netVolts = reached.map((pin) => props.pins[pinKey(pin)]).find((v) => v !== undefined);
   const current = props.amps ?? 0;
   const ohms = wireOhms(wire);
   const cm = formatSI(wire.metres * 100, '', { digits: 2, trim: true });
@@ -334,6 +396,20 @@ function WireInspector(props: { readonly wire: WireDoc; readonly amps: number | 
           <dd>{volts(Math.abs(current) * ohms)}</dd>
         </div>
       </dl>
+      <h3 className="inspector-sub">Its connection</h3>
+      <p className="inspector-blurb">
+        {reached.length === 0
+          ? 'It joins no part’s pin yet.'
+          : `It joins ${reached.map((pin) => pinText(props.board, pin)).join(', ')}. Everything joined to it is lit on the board: one connection, one voltage.`}
+      </p>
+      {reached.length > 0 && (
+        <dl className="readings">
+          <div>
+            <dt>Voltage</dt>
+            <dd>{props.grounded && netVolts !== undefined ? volts(netVolts) : 'needs a ground'}</dd>
+          </div>
+        </dl>
+      )}
       <div className="actions">
         <button type="button" className="ghost" aria-keyshortcuts="Delete" onClick={props.onDelete}>
           Delete <kbd>⌫</kbd>

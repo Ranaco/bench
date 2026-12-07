@@ -38,6 +38,7 @@ const TAB_NAMES: Readonly<Record<ModuleId, string>> = {
   driver: 'Driver',
   regulator: 'Regulator',
   servo: 'Servo',
+  axle: 'Axle',
 };
 
 /** What's open in the editor: its text, its file, and whether it can be changed. */
@@ -118,7 +119,7 @@ function PickPart({ part, view }: { readonly part: PlacedPart | undefined; reado
                 type="button"
                 className="ghost"
                 onClick={() => {
-                  select({ parts: [p.id], wires: [] });
+                  select({ parts: [p.id], wires: [], boards: [] });
                 }}
               >
                 <strong>{partTitle(p)}</strong> {CATALOG[p.kind].name}

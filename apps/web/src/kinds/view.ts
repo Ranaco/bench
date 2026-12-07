@@ -4,7 +4,7 @@
  */
 import type { SwitchSpec } from '@bench/engine';
 import type { ComponentType } from 'react';
-import type { PlacedPart } from '../builder/board';
+import type { Board, PlacedPart } from '../builder/board';
 import type { SpecSheet } from '../builder/specs';
 import { formatSI } from '../format';
 import type { BoardSim, PartReading } from '../sim';
@@ -37,6 +37,10 @@ export interface ControlProps {
   /** Push buttons kept held down, and holding or letting one go. */
   readonly holds: ReadonlySet<string>;
   readonly onHold: (id: string, held: boolean) => void;
+  /** Everything on the board: what a power bank can be plugged into. */
+  readonly board: Board;
+  /** Plugs a power bank into a USB-C socket, one way up or the other; no socket takes it out. */
+  readonly onPlug: (bank: string, socket: string | undefined, flipped: boolean) => void;
 }
 
 export interface KindView {
@@ -51,8 +55,8 @@ export interface KindView {
   readonly callout?: readonly string[];
   /** For a part with something that turns (a motor's shaft, a servo's arm): how far round it is, for its callout. */
   dial?(part: PlacedPart, reading: PartReading): Dial | undefined;
-  /** One line about the state it's in, above the rows. */
-  state?(reading: PartReading, part: PlacedPart): string | undefined;
+  /** One line about the state it's in, above the rows: `pin` as for its rows. */
+  state?(reading: PartReading, part: PlacedPart, pin: (id: string) => number): string | undefined;
   /** What the Inspector says when it's over what its datasheet allows. */
   overWarning?(part: PlacedPart, reading: PartReading): string | undefined;
   /** Its spec sheet, for its settings. */

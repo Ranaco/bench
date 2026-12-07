@@ -17,6 +17,8 @@ export const battery = defineKind<BatteryModel>({
   kind: 'battery',
   name: 'Battery',
   blurb: 'Pushes current out of its plus terminal',
+  group: 'power',
+  aliases: ['cell', 'power', 'supply', 'pack', 'aa', '9v', 'usb'],
   pins: [
     { id: 'plus', x: 0, y: -60, name: 'plus' },
     { id: 'minus', x: 0, y: 60, name: 'minus' },

@@ -1,6 +1,8 @@
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+import { benchAssistant } from './server/assistant/index.ts';
+import { benchControl } from './server/control.ts';
 import { benchBundledLessons, benchFiles } from './server/files.ts';
 
 /** Monaco's ESM folder (through this app's node_modules link, which Vite follows to the real one). */
@@ -8,8 +10,9 @@ const MONACO_VS = fileURLToPath(new URL('./node_modules/monaco-editor/esm/vs', i
 
 export default defineConfig({
   // benchFiles: your home folder, read and written through the dev server; benchBundledLessons: your lesson code, in a
-  // build (see server/files.ts).
-  plugins: [react(), benchFiles(), benchBundledLessons()],
+  // build (see server/files.ts); benchControl: Claude's control channel, and benchAssistant: talking to an AI that
+  // drives it, both the dev server only (server/control.ts, server/assistant).
+  plugins: [react(), benchFiles(), benchControl(), benchAssistant(), benchBundledLessons()],
   // Reused 3D outsides (src/three/shells): files to fetch, not code.
   assetsInclude: ['**/*.glb'],
   resolve: {

@@ -2,6 +2,7 @@ import { Segmented } from '../../components/Segmented';
 import { formatSI } from '../../format';
 import { MotorSymbol } from '../simple-symbols';
 import { amps, volts, type KindView } from '../view';
+import { WHEEL_ID } from '../../car/masses';
 import { MOTOR_MODELS, motorModelFor } from './model';
 import { motorSheet } from './sheet';
 import { Shaft } from './shaft';
@@ -19,6 +20,19 @@ export const motorView: KindView = {
           onProp(part.id, 'model', id);
         }}
       />
+      {motorModelFor(part.props).id === 'tt' && (
+        <Segmented
+          label="Wheel"
+          options={[
+            { value: 'none', label: 'None', detail: 'its shaft bare' },
+            { value: WHEEL_ID, label: '65 mm wheel', detail: 'Adafruit 3763' },
+          ]}
+          value={part.props.wheel === WHEEL_ID ? WHEEL_ID : 'none'}
+          onChange={(wheel) => {
+            onProp(part.id, 'wheel', wheel);
+          }}
+        />
+      )}
     <div className="notice-row">
       <p>{reading?.motor?.held ? 'Held still: a finger on its shaft.' : 'Free to turn.'}</p>
       <button

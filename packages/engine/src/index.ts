@@ -1,4 +1,4 @@
-export { Circuit, TICK, watchSolves, type Audit, type Readout, type SolverReport, type SolveWatcher, type StepResult } from './circuit';
+export { Circuit, TICK, watchSolves, type Audit, type Mechanism, type Readout, type SolverReport, type SolveWatcher, type StepResult } from './circuit';
 export { FLICKER_FUSION_HZ, SeenAverage } from './seen';
 export { SingularMatrix } from './linear';
 export { awgArea, conductorOhms, COPPER, type Conductor } from './materials';
@@ -7,6 +7,7 @@ export { Battery, ENERGIZER_522, ENERGIZER_E91, WORN_AA, type CellSpec } from '.
 export { Led, RED_LED, type LedSpec } from './models/led/default';
 export { QUARTER_WATT, Resistor, type ResistorSpec } from './parts/resistor';
 export { Supply } from './parts/supply';
+export { USB_C, USB_VBUS, UsbCBreakout, UsbCPlugLead, UsbCReceptacle, UsbCSource } from './parts/usb-c';
 export { SLIDE_SWITCH, Switch, TACT_SWITCH, type SwitchSpec } from './models/switch/default';
 export { SlideSwitch, type Side } from './parts/slide-switch';
 export { KNOB_10K, Potentiometer, type PotSpec } from './models/potentiometer/default';
@@ -17,6 +18,24 @@ export { ESP32_GPIO, Gpio, type GpioMode, type GpioSpec, type Level } from './mo
 export { Esp32, ESP32_CHIP, USB_CABLE_OHMS, USB_VOLTS, type BoardPower, type ChipPower, type ChipSpec } from './parts/esp32';
 export { Diode, DIODES_BAT760, VISHAY_1N4007, type DiodeSpec } from './parts/diode';
 export { ServoMotor, TOWERPRO_SG90, type ServoMode, type ServoSpec } from './parts/servo';
+export { STARTER_AXLE, SteeringAxle, type AxleSpec, type Steered } from './parts/axle';
+export {
+  GRAVITY,
+  Vehicle,
+  wheelLoads,
+  type Drive,
+  type Floor,
+  type Obstacles,
+  type Pose,
+  type Touch,
+  type Vec,
+  type VehicleSpec,
+  type WheelMotor,
+  type WheelReading,
+  type WheelSpec,
+} from './vehicle/vehicle';
+export { Arena, BOUNCE, room, WOODEN_FLOOR, type ArenaSpec, type Cone, type Wall } from './vehicle/arena';
+export { ADAFRUIT_3763, type WheelSize } from './vehicle/wheels';
 export { arduinoMap, pulseForWrite, SERVO_MAX_MICROSECONDS, SERVO_MIN_MICROSECONDS, SERVO_TIMER_BITS } from './program/esp32servo';
 export { ADAFRUIT_3777_TT, FAULHABER_1516_009SR, Motor, type MotorSpec } from './models/motor/default';
 export {
@@ -39,6 +58,7 @@ export {
   type DriverModel,
   type RegulatorModel,
   type ServoModel,
+  type AxleModel,
   type MotorModel,
   type ElectrolyticModel,
   type Esp32Model,
@@ -63,6 +83,7 @@ export * as arduino from './program/arduino';
 export * as yourProgram from './lesson-6-microcontroller/program';
 export { Ground } from './parts/ground';
 export { Junction } from './parts/junction';
+export { Contact } from './parts/contact';
 export { JUMPER, Wire, type WireSpec } from './parts/wire';
 export { ThermalMass } from './thermal';
 export {

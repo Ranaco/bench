@@ -19,6 +19,11 @@ import {
 /** The engine's heartbeat, in seconds. Time always advances in whole ticks. */
 export const TICK = 0.001;
 
+/** Something that moves on with a circuit without being in it (see Circuit.addMechanism). */
+export interface Mechanism {
+  settle(dt: number): void;
+}
+
 /**
  * The first of the small steps a tick is cut into after something changes all at once, with a fast part on the board
  * (see Part.fast), s. Each step after it is twice as long, until the tick is done.
@@ -181,6 +186,7 @@ export class Circuit {
 
   private readonly nodeNames: string[] = ['ground'];
   private readonly parts: Part[] = [];
+  private readonly mechanisms: Mechanism[] = [];
   private readonly missing = new Map<Part, Map<Method, NotWrittenYet>>();
   private readonly junctionVolts = new Map<Part, Map<number, number>>();
   private readonly internals = new Map<Part, Map<string, Node>>();
@@ -244,6 +250,20 @@ export class Circuit {
    */
   changed(): void {
     this.sudden = true;
+  }
+
+  /**
+   * Adds something that moves on with the circuit without being in it: a car on its wheels, whose motors are. It moves
+   * on after the parts have settled, every step, fine ones too, with the same step length.
+   */
+  addMechanism<M extends Mechanism>(mechanism: M): M {
+    if (!this.mechanisms.includes(mechanism)) this.mechanisms.push(mechanism);
+    return mechanism;
+  }
+
+  removeMechanism(mechanism: Mechanism): void {
+    const index = this.mechanisms.indexOf(mechanism);
+    if (index !== -1) this.mechanisms.splice(index, 1);
   }
 
   /** Adds a part and returns it. */
@@ -569,6 +589,7 @@ export class Circuit {
       if (this.lacks(part, 'stamp') || this.lacks(part, 'settle')) continue;
       this.call(part, 'settle', () => part.settle?.(readings, this.stepDt));
     }
+    for (const mechanism of this.mechanisms) mechanism.settle(this.stepDt);
   }
 
   private lacks(part: Part, method: Method): boolean {

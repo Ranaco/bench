@@ -14,6 +14,8 @@ export const knob = defineKind<PotentiometerModel>({
   kind: 'knob',
   name: 'Knob',
   blurb: 'A potentiometer: turning it slides its wiper along a 10 kΩ track',
+  group: 'controls',
+  aliases: ['pot', 'potentiometer', 'dial', 'variable resistor', 'trimmer'],
   pins: [
     { id: 'a', x: -60, y: 0, name: 'pin 1' },
     { id: 'wiper', x: 0, y: 40, name: 'wiper (pin 2)' },

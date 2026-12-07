@@ -31,6 +31,7 @@ const MODELS: Readonly<Record<string, readonly [withArticle: string, bare: strin
   driver: ['a motor driver', 'motor driver'],
   regulator: ['a voltage regulator', 'regulator'],
   servo: ['a servo', 'servo'],
+  axle: ['a steering axle', 'steering axle'],
 };
 
 
@@ -40,6 +41,7 @@ const STAMP_JOBS: Readonly<Record<string, string>> = {
   'motor driver': 'drive(), which its stamp() asks which way each output goes',
   regulator: 'regulate(), which its stamp() asks what voltage to put out',
   servo: 'aim(), which its stamp() and settle() ask where its arm goes',
+  'steering axle': 'steer(), which its settle() asks how far each front wheel turns',
 };
 
 /** What waits on the jobs left, for a part something else waits on: a program can't run on a half-written pin. */

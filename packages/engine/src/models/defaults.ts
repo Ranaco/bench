@@ -5,6 +5,7 @@
 import { Battery } from '../parts/battery';
 import { Diode } from '../parts/diode';
 import { ServoMotor } from '../parts/servo';
+import { SteeringAxle } from '../parts/axle';
 import { Electrolytic } from '../parts/electrolytic';
 import { Esp32 } from '../parts/esp32';
 import { Resistor } from '../parts/resistor';
@@ -37,4 +38,5 @@ export const DEFAULTS: Code = {
   motor: Motor,
   driver: MotorDriver,
   regulator: Regulator,
+  axle: SteeringAxle,
 };

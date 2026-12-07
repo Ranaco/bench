@@ -154,8 +154,8 @@ describe('pointing at what is inside each part, with the board looked through', 
       model.dispose();
     }
     expect(missed).toEqual(NOT_REACHED);
-    // Every model has pieces inside it.
-    expect(withInsides).toBe(MODELS.length);
+    // Every model has pieces inside it, but the steering axle's: all of it is on show.
+    expect(withInsides).toBe(MODELS.filter((one) => one.kind !== 'axle').length);
   });
 
   it('gives a card for every piece it can reach', () => {
