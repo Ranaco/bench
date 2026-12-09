@@ -8,7 +8,7 @@
  */
 import { cleanRaised, offBoard, removeItems, type Board, type PinRef, type PlacedPart, type Rotation } from '../builder/board';
 import { rotate, snap } from '../builder/catalog';
-import { UNITS_PER_MM } from '../three/board/scale';
+import { MM_PER_UNIT, UNITS_PER_MM } from '../three/board/scale';
 import type { Point } from '../geometry';
 import { BOARD_KINDS, fitBoard, holesOn, kindInfo, neighbours, type BoardKind, type Placed, type Rect, type TableHole } from './boards';
 import { PITCH } from './breadboard';
@@ -136,10 +136,28 @@ export function addCircuitBoard(board: Board, kind: BoardKind, drawn: Rect): { b
   return { board: { ...board, layout: { ...layout, boards: [...layout.boards, doc] }, nextId: board.nextId + 1 }, id };
 }
 
-/** Moves circuit boards by (dx, dy) mm, each corner landing on the half-pitch grid, and the parts on them with them. */
-export function moveCircuitBoards(board: Board, ids: readonly string[], dx: number, dy: number): Board {
+/** How far past a car's chassis's edge a part's middle can be and still ride on it, mm (as car/make.ts has it). */
+const RIDES_WITHIN = 20;
+
+/**
+ * Moves circuit boards by (dx, dy) mm, each corner landing on the half-pitch grid, and the parts on them with them. A
+ * car's chassis takes what rides on it too: the boards whose middles are over it, and the loose parts whose middles
+ * are (or just past its edge, a motor's wheel out over the side), as car/make.ts counts them.
+ */
+export function moveCircuitBoards(board: Board, chosen: readonly string[], dx: number, dy: number): Board {
   const layout = layoutOf(board);
-  if ((dx === 0 && dy === 0) || !layout.boards.some((doc) => ids.includes(doc.id))) return board;
+  if ((dx === 0 && dy === 0) || !layout.boards.some((doc) => chosen.includes(doc.id))) return board;
+  const chassis = layout.boards.filter((doc) => doc.kind === 'chassis' && chosen.includes(doc.id));
+  const middle = (doc: Rect) => ({ x: doc.x + doc.width / 2, y: doc.y + doc.height / 2 });
+  const riding = layout.boards.filter((doc) => doc.kind !== 'chassis' && chassis.some((one) => isOver(one, middle(doc)))).map((doc) => doc.id);
+  const ids = [...new Set([...chosen, ...riding])];
+  const loose = new Map<string, string>();
+  for (const part of board.parts) {
+    if (part.onBoard !== undefined) continue;
+    const at = { x: part.x * MM_PER_UNIT, y: part.y * MM_PER_UNIT };
+    const under = chassis.find((one) => isOver({ x: one.x - RIDES_WITHIN, y: one.y - RIDES_WITHIN, width: one.width + 2 * RIDES_WITHIN, height: one.height + 2 * RIDES_WITHIN }, at));
+    if (under) loose.set(part.id, under.id);
+  }
   const moved = new Map<string, Point>();
   const boards = layout.boards.map((doc) => {
     if (!ids.includes(doc.id)) return doc;
@@ -150,7 +168,8 @@ export function moveCircuitBoards(board: Board, ids: readonly string[], dx: numb
     return doc.tracks ? { ...next, tracks: doc.tracks.map((track) => ({ ...track, points: track.points.map((at) => ({ x: at.x + by.x, y: at.y + by.y })) })) } : next;
   });
   const parts = board.parts.map((part) => {
-    const by = part.onBoard === undefined ? undefined : moved.get(part.onBoard);
+    const carrier = part.onBoard ?? loose.get(part.id);
+    const by = carrier === undefined ? undefined : moved.get(carrier);
     return by ? { ...part, x: part.x + by.x, y: part.y + by.y } : part;
   });
   return { ...board, parts, layout: { ...layout, boards } };

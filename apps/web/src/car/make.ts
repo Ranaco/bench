@@ -16,7 +16,7 @@ import { ADAFRUIT_3763, STARTER_AXLE } from '@bench/engine';
 import type { Board, PlacedPart } from '../builder/board';
 import { rotate } from '../builder/catalog';
 import type { Point } from '../geometry';
-import type { Placed } from '../layout/boards';
+import { CHASSIS_DECK, type Placed } from '../layout/boards';
 import { isOver, layoutOf, type CircuitBoardDoc } from '../layout/doc';
 import { MM_PER_UNIT } from '../three/board/scale';
 import { boardMass, hasWheel, massOf } from './masses';
@@ -196,7 +196,7 @@ export function carOf(board: Board): CarPlan | undefined {
   ];
 
   // Standing on its wheels: the motors' shafts (and the axle's, drawn to match) as high as the wheels' middles.
-  const deck = r * 1000 - TT_SHAFT.high;
+  const deck = CHASSIS_DECK;
   return {
     chassis,
     riders: riders.map((part) => part.id),

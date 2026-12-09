@@ -57,6 +57,12 @@ const BOUNCES_FROM = 0.05;
 /** Faster than this into something, m/s, counts as running into it (Bench's choice). */
 const HITS_FROM = 0.05;
 
+/**
+ * Sliding faster than this over the floor, m/s, counts as slipping (Bench's choice): a tyre at its grip for a moment
+ * (a step a hundred-millionth of a second long, just after a pin changes) isn't a wheel spinning.
+ */
+const SLIPPING_FROM = 0.005;
+
 /** What a car needs of a motor that turns a wheel. Bench's Motor has these, and so does one you write. */
 export interface WheelMotor {
   /** Its shaft's speed, rad/s: the car writes it back after each step. */
@@ -398,7 +404,7 @@ export class Vehicle {
       const sideways = v.x * across[i].x + v.y * across[i].y;
       if (!wheel.drive) this.wheelSpeeds[i] = forwards / wheel.radius;
       this.slips[i] = Math.hypot(forwards - this.wheelSpeeds[i] * wheel.radius, sideways);
-      this.slipping[i] = wanted[i];
+      this.slipping[i] = wanted[i] && this.slips[i] > SLIPPING_FROM;
       this.pushes[i] = pushed[i].along / dt;
       this.turned[i] += this.wheelSpeeds[i] * dt;
     }

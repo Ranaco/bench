@@ -94,6 +94,15 @@ describe('Claude’s commands', () => {
     expect(refused('unplug USB1')).toBe("USB1 isn't plugged in.");
   });
 
+  it('put one plug in a socket: a second is refused till the first is out', () => {
+    const built = script(LAMP);
+    const both = script(['add powerbank at -135,-100', 'plug BANK1 into USB1', 'plug BANK2 into USB1 flipped'], built.board);
+    expect(both.error).toBe('plug BANK2 into USB1 flipped: USB1 has BANK1 in it already, and a socket takes one plug. Unplug BANK1 first.');
+    const swapped = script(['add powerbank at -135,-100', 'plug BANK1 into USB1', 'unplug BANK1', 'plug BANK2 into USB1'], built.board);
+    expect(swapped.error).toBeUndefined();
+    expect(readBoard(swapped.board, undefined)).toContain('USB-C cables: BANK2 plugged into USB1.');
+  });
+
   it('keep to a lesson’s parts, and its having no circuit boards', () => {
     const lesson: ApplyContext = { parts: ['battery', 'resistor', 'led'], boards: [] };
     expect(script(['add servo'], EMPTY_BOARD, lesson).error).toMatch(/isn't among the parts here/);

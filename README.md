@@ -548,7 +548,7 @@ A servo's pulses aren't drawn as a waveform: a 1–2 ms pulse is shorter than Be
 | 8 | Direction: a motor driver runs it both ways, coasts or brakes it, and makes PWM give half speed at half on | the motor driver (its logic yours) |
 | 9 | Power: the ESP32 off USB on a battery pack through its regulator; a worn pack, a TT motor starting on it, a brownout, and the fix | the regulator (its regulate() yours), the board's power path and brownout reset, the TT gear motor, AA packs fresh and worn |
 | 10 | Steering: a servo turned from a program, centred on its own pulse range, steered by the knob, and held between two limits | the servo (its aim() yours); Arduino's map() and constrain() |
-| 11 | The car: TT motors drive it and a servo steers it, in a room in 3D (being built: the chassis, the steering axle and the Drive window are in) | the steering axle (its steer() yours), the chassis, the car's physics |
+| 11 | The car: built on a chassis, its wheels turned by its servo, driven a metre straight (one motor flipped in code, the servo trimmed), into the wall (its wheels spin; its motors don't stall), and round the cone and back on a program of timed moves | the steering axle (its steer() yours), the chassis, the car's physics, the Drive window |
 | 12 | The remote: a second ESP32 with a thumbstick, sending to the car over ESP-NOW, and stopping it when it's out of touch | the thumbstick, ESP-NOW |
 | 13 | Your body: a car body you design in a CAD app (Onshape, Tinkercad), imported as an STL, weighed and driven | bodies from STL |
 

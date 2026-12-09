@@ -42,7 +42,9 @@ export type SessionCommand =
   | { readonly op: 'select'; readonly what: readonly string[] }
   | { readonly op: 'show'; readonly what?: string }
   | { readonly op: 'say'; readonly text: string }
-  | { readonly op: 'wait'; readonly ms: number };
+  | { readonly op: 'wait'; readonly ms: number }
+  /** The car on the chassis back where it started, standing still (the Drive window's Put it back). */
+  | { readonly op: 'putback' };
 
 /** Commands about the app: its projects and lessons, and where it is. */
 export type AppCommand =
@@ -69,9 +71,9 @@ export const GRAMMAR: readonly string[] = [
   'add <kind> [setting=value…] [at X,Y | into BB1 e15 [pin anode]] [turn 90]',
   'move R1 to X,Y | move R1 into BB1 e15 [pin a] · turn R1 [to 90] · delete R1 W2 PCB1.T1 · set R1 ohms=470 · name R1 "Limiter" · flip SW1',
   'wire R1.a to BB1 e15 (pins: R1.a, USB1.vbus; holes: BB1 e15)',
-  'board breadboard|perfboard|stripboard|pcb at X,Y size WxH (mm)',
+  'board breadboard|perfboard|stripboard|pcb|chassis at X,Y size WxH (mm)',
   'solder PB1 all | solder PB1 e15 e16 | solder PCB1 USB1 · cut SB1 c12',
   'track PCB1 USB1.vbus to R1.a [via X,Y …] [width 0.5]',
   'plug BANK1 into USB1 [flipped] · unplug BANK1',
-  'read [R1] · checks · select R1 W2 · show [R1] · undo · redo · say "…" · wait 500ms',
+  'read [R1] · checks · select R1 W2 · show [R1] · undo · redo · say "…" · wait 500ms · put back (the car, to its start)',
 ];

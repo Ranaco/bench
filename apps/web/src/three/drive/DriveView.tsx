@@ -10,7 +10,7 @@ import { CameraControls } from '@react-three/drei';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as THREE from 'three';
-import { ADAFRUIT_3763, type WheelReading } from '@bench/engine';
+import type { WheelReading } from '@bench/engine';
 import type { Board, PlacedPart } from '../../builder/board';
 import { carOf, type CarPlan } from '../../car/make';
 import { boardThickness, boardTop, stackOnChassis } from '../../layout/boards';
@@ -23,11 +23,12 @@ import { KIND3D } from '../board/registry';
 import { MM_PER_UNIT, UNITS_PER_MM } from '../board/scale';
 import { slabFor } from '../board/slabs';
 import type { Model3d } from '../core/model';
+import { wheelMesh, WHEEL_RADIUS, WHEEL_WIDTH } from '../car/wheel';
 
 type Camera = 'chase' | 'top' | 'orbit';
 
-const WHEEL_R = ADAFRUIT_3763.radius * 1000;
-const WHEEL_W = ADAFRUIT_3763.width * 1000;
+const WHEEL_R = WHEEL_RADIUS;
+const WHEEL_W = WHEEL_WIDTH;
 /** The room's walls, drawn: 100 mm high, 20 mm thick. A cone: 90 mm high (drawn: no maker's). */
 const WALL = { high: 100, thick: 20 } as const;
 const CONE_HIGH = 90;
@@ -44,20 +45,6 @@ interface BuiltCar {
   readonly riders: readonly Rider[];
   /** Each wheel's two pivots: turned to steer about the upright, spun about its axle. */
   readonly wheels: readonly { readonly name: string; readonly steer: THREE.Group; readonly spin: THREE.Group }[];
-}
-
-/** A wheel: Adafruit's thin white one, drawn (65 × 18 mm, its rim and tread not published), its axle along z. */
-function wheelMesh(): THREE.Group {
-  const group = new THREE.Group();
-  const rim = new THREE.Mesh(new THREE.CylinderGeometry(WHEEL_R - 3, WHEEL_R - 3, WHEEL_W * 0.8, 40), new THREE.MeshStandardMaterial({ color: '#f2f2ee', roughness: 0.6 }));
-  const tread = new THREE.Mesh(new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, WHEEL_W, 48, 1, true), new THREE.MeshStandardMaterial({ color: '#2a2a2c', roughness: 0.9, side: THREE.DoubleSide }));
-  const spoke = new THREE.Mesh(new THREE.BoxGeometry(WHEEL_R * 1.6, WHEEL_W * 0.82, 6), new THREE.MeshStandardMaterial({ color: '#d9d9d4', roughness: 0.6 }));
-  for (const mesh of [rim, tread, spoke]) {
-    mesh.rotation.x = Math.PI / 2;
-    mesh.castShadow = true;
-    group.add(mesh);
-  }
-  return group;
 }
 
 /** Where a part stands, drawing units above the table under the car: on the board it's in, or on whatever's under it. */

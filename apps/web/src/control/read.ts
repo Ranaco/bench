@@ -12,6 +12,7 @@ import { boardChecks } from '../layout/checks';
 import { layoutOf, type CircuitBoardDoc } from '../layout/doc';
 import { holeUnderPoint } from '../layout/holes';
 import type { BoardSnapshot } from '../sim/readings';
+import type { VehicleReading } from '../sim/car';
 import { MM_PER_UNIT } from '../three/board/scale';
 import { namedParts, trackName } from './address';
 
@@ -83,6 +84,19 @@ function endName(board: Board, ref: { readonly part: string; readonly pin: strin
 }
 
 /** The whole board, or one thing on it (a part, a circuit board), as lines of text. */
+/** The car, in a line: whether it can drive, where it is in its room and how it's going. */
+function readCar(car: VehicleReading): string {
+  const degrees = (radians: number) => `${String(Math.round((radians * 180) / Math.PI))}°`;
+  const where = `at (${car.pose.x.toFixed(2)}, ${car.pose.y.toFixed(2)}) m in its room, facing ${degrees(car.pose.heading)}, going ${car.speed.toFixed(2)} m/s`;
+  const done = `driven ${car.distance.toFixed(2)} m since it was put down, ${String(car.hits)} bumps, ${degrees(car.course.round)} round the cone`;
+  const spinning = car.wheels.filter((wheel) => wheel.slipping).map((wheel) => wheel.name);
+  const slip = spinning.length > 0 ? `; slipping: ${spinning.join(', ')}` : '';
+  const weight = `${String(Math.round(car.mass * 1000))} g`;
+  return car.drives
+    ? `${weight}, ${where}; ${done}${slip}.${car.problems.length > 0 ? ` ${car.problems.join(' ')}` : ''}`
+    : `${weight}; it can't drive yet. ${car.problems.join(' ')}`;
+}
+
 export function readBoard(board: Board, snapshot: BoardSnapshot | undefined, what?: string): string {
   if (what !== undefined) {
     const part = namedParts(board).find((one) => one.label.toLowerCase() === what.toLowerCase());
@@ -103,6 +117,8 @@ export function readBoard(board: Board, snapshot: BoardSnapshot | undefined, wha
   lines.push(parts.length === 0 ? 'Parts: none.' : 'Parts:', ...parts.map((part) => `  ${readPart(board, part, snapshot).replace(/\n/g, '\n  ')}`));
   lines.push(wires.length === 0 ? 'Wires: none.' : `Wires: ${wires.map((wire) => `${wire.label} ${endName(board, wire.a)} – ${endName(board, wire.b)}`).join('; ')}.`);
   if (cables.length > 0) lines.push(`USB-C cables: ${cables.map((cable) => `${labelOf(cable.owner)} plugged into ${labelOf(cable.socket)}`).join('; ')}.`);
+  const car = snapshot?.vehicle;
+  if (car) lines.push(`Car: ${readCar(car)}`);
   const checks = boardChecks(board);
   lines.push(checks.length === 0 ? 'Checks: nothing to fix.' : `Checks: ${checks.map((check) => `${check.title}. ${check.detail}`).join(' | ')}`);
   if (snapshot?.error) lines.push(`Circuit: ${snapshot.error}`);

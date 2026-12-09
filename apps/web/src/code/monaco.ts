@@ -38,6 +38,7 @@ typescriptDefaults.setCompilerOptions({
     'bench/electrolytic': ['engine/parts/electrolytic.ts'],
     'bench/esp32': ['engine/parts/esp32.ts'],
     'bench/servo': ['engine/parts/servo.ts'],
+    'bench/axle': ['engine/parts/axle.ts'],
     'bench/*': ['engine/models/*/default.ts'],
   },
   lib: ['es2023'],

@@ -57,13 +57,15 @@ describe('Which code a part runs', () => {
     expect(choose('gpio', { lesson: 'power' }, NO_FILES, unfinished, order).origin).toBe('lesson');
   });
 
-  it('the servo: Bench’s own in Build and in Lessons 1 to 9, and the stub of yours only from Lesson 10, Steering', () => {
+  it('the servo: Bench’s own in Build and in Lessons 1 to 9, and the stub of yours from Lesson 10, Steering, on while it’s unfinished', () => {
     const order = (lesson: string) => LESSONS.find((one) => one.id === lesson)?.number ?? 0;
     expect(order('steering')).toBe(10);
     expect(choose('servo', project, NO_FILES, unfinished, order).origin).toBe('default');
-    for (const lesson of LESSONS.filter((one) => one.id !== 'steering')) {
+    for (const lesson of LESSONS.filter((one) => one.number < 10)) {
       expect(choose('servo', { lesson: lesson.id }, NO_FILES, unfinished, order), lesson.id).toEqual({ origin: 'default', source: undefined });
     }
+    // Lesson 11 and on, with Lesson 10 still unfinished: yours, as it is.
+    for (const lesson of LESSONS.filter((one) => one.number > 10)) expect(choose('servo', { lesson: lesson.id }, NO_FILES, unfinished, order).origin, lesson.id).toBe('lesson');
     const steering = choose('servo', { lesson: 'steering' }, NO_FILES, unfinished, order);
     expect(steering.origin).toBe('lesson');
     expect(steering.source?.file).toBe('lessons/servo.ts');

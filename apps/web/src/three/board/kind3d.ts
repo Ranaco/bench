@@ -16,6 +16,8 @@ type Props = PlacedPart['props'];
 export interface Stance {
   readonly euler: readonly [number, number, number];
   readonly at?: readonly [number, number, number];
+  /** The height in the model (mm, after `euler`) that rests on what it's on: its lowest point, unless given. */
+  readonly base?: number;
 }
 
 /**

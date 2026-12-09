@@ -192,6 +192,12 @@ export class Runner {
       case 'wait':
         await sleep(command.ms, signal);
         return `Waited ${String(command.ms)} ms.`;
+      case 'putback': {
+        const sim = seat.session.sim;
+        if (!sim.carPlan) throw new Refusal('There’s no car on the board: it needs a chassis.');
+        sim.resetCar();
+        return 'Put the car back where it started.';
+      }
     }
   }
 

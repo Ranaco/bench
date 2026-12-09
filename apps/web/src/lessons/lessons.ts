@@ -4,6 +4,8 @@ import { CATALOG } from '../builder/catalog';
 import { supplyFor } from '../kinds/battery/model';
 import { motorModelFor } from '../kinds/motor/model';
 import type { MeterState } from '../builder/meter';
+import { carOf } from '../car/make';
+import { START as CAR_START } from '../sim/car';
 import type { BoardKind } from '../layout/boards';
 import type { BoardSnapshot, ChipPin, PartReading } from '../sim';
 import { formatSI } from '../format';
@@ -1034,14 +1036,122 @@ export const STEERING: Lesson = {
     },
   ],
   outro:
-    'A servo is told where, not how hard: its pulse’s width is an angle, and its own circuit does the rest, at its own speed, ignoring changes too small to matter. Check what range a library sends before trusting write(90), and limit what you send in your program, where it’s cheap, not with the gears. Next, the car: your motor drives it and your servo steers it. Build mode has the servo too.',
+    'A servo is told where, not how hard: its pulse’s width is an angle, and its own circuit does the rest, at its own speed, ignoring changes too small to matter. Check what range a library sends before trusting write(90), and limit what you send in your program, where it’s cheap, not with the gears. Next, the car: your motors drive it and your servo steers it. Build mode has the servo too.',
 };
 
-export const LESSONS: readonly Lesson[] = [LIGHT_AN_LED, SWITCHES_AND_BUTTONS, A_KNOB, CAPACITORS, TRANSISTORS, MICROCONTROLLER, MOTORS, DIRECTION, POWER, STEERING];
+/** The car on the board: what rides on its chassis, and how it's going. Undefined with no chassis, or not yet simulated. */
+function theCar({ board, snapshot }: LessonState) {
+  const plan = carOf(board);
+  const vehicle = snapshot.vehicle;
+  if (!plan || !vehicle) return undefined;
+  const rides = (kind: PartKind) => board.parts.filter((part) => part.kind === kind && plan.riders.includes(part.id));
+  return { plan, vehicle, rides };
+}
+
+/** The steering axle on the car, its steer() written, with where its servo's arm is and each wheel's angle. */
+function carAxle(state: LessonState) {
+  const car = theCar(state);
+  const axle = car?.plan.axle;
+  const reading = axle === undefined ? undefined : state.snapshot.parts[axle];
+  return reading?.written && reading.axle ? reading.axle : undefined;
+}
+
+/** How far the servo's arm has to be from the middle to count as steering, degrees. */
+const CAR_STEERED = 10;
+/** How much more the inner wheel has to turn than the outer, degrees, to count as Ackermann (at 10°, it's about 1°). */
+const INNER_MORE = 0.4;
+/** A metre, driven since the car was put down. */
+const CAR_METRE = 1;
+/** Still facing along the room after it, within this, radians (15°). */
+const CAR_STRAIGHT = (15 * Math.PI) / 180;
+/** Gone round the cone at least this far, radians: half way round it is going round it. */
+const ROUND_THE_CONE = Math.PI;
+/** Back across the line it started from, m: its middle no further along the room than this past where it began. */
+const BACK_BY = 0.2;
+
+export const THE_CAR: Lesson = {
+  id: 'car',
+  number: 11,
+  title: 'The car',
+  goal: 'Build a car on a chassis, drive it from your program, and steer it round a cone: your motors, your driver and your servo, together, driving in a room in 3D.',
+  parts: ['esp32', 'motor', 'driver', 'servo', 'axle', 'battery', 'ground'],
+  boards: ['chassis', 'breadboard'],
+  steps: [
+    {
+      id: 'build',
+      title: 'Build the car',
+      detail:
+        'Draw a Car chassis (Parts → Circuit boards), about 220 × 140 mm: whatever you put on it rides on it. A Steering axle at its front. Two motors at its back, each set to the TT gear motor with a 65 mm wheel (in its Inspector), turned so their shafts point out to the sides: one turned 90°, the other 270°, mirror images, as a real car’s are. Down its middle, a breadboard, as a real robot car has: the ESP32 in it, turned to lie along it with a row of pins either side of the middle channel, and a Motor driver across the channel too. A servo by the axle and a 4 × AA pack, on the chassis. Then wire it. The pack’s + to the ESP32’s 5V pin, the driver’s VMOT and the servo’s V+, and its − to the GND of all three. The driver’s VCC to 3V3 and STBY to GPIO5; AIN1, AIN2 and PWMA to GPIO21, 19 and 18 (as in Lesson 8), and BIN1, BIN2 and PWMB to GPIO16, 17 and 4; the left motor across AO1 and AO2, the right one across BO1 and BO2; the servo’s signal to GPIO13. Unplug the ESP32’s USB cable: a car can’t trail one. Open the Drive window (Windows → Drive) to see it.',
+      passes: (state) => {
+        const car = theCar(state);
+        if (!car || !car.vehicle.drives || car.plan.problems.length > 0) return false;
+        if (car.rides('driver').length === 0 || car.rides('battery').length === 0 || car.rides('servo').length === 0) return false;
+        return car.rides('esp32').some((chip) => {
+          const power = state.snapshot.parts[chip.id]?.chip?.power;
+          return power !== undefined && !power.usb && power.state === 'running';
+        });
+      },
+    },
+    {
+      id: 'steer',
+      title: 'Turn its wheels',
+      detail:
+        'In your program, the servo as in Lesson 10: const steering = new Servo(); at the top, steering.attach(13, 1000, 2000); in setup(), and steering.write(120); in loop(). Select the steering axle. Its steer() is yours: the Your turn card has its jobs. Guess first: going round a bend, should both front wheels turn the same? With job 1, they do, and they fight each other: the inner one wants a tighter circle than the outer. Write job 2, so the inner wheel turns more and both roll round one point. The axle says by how much.',
+      passes: (state) => {
+        const axle = carAxle(state);
+        if (axle?.servoAngle === undefined || Math.abs(axle.servoAngle - SG90_MIDDLE) < CAR_STEERED) return false;
+        const [inner, outer] = Math.abs(axle.left) >= Math.abs(axle.right) ? [axle.left, axle.right] : [axle.right, axle.left];
+        return Math.abs(inner) - Math.abs(outer) >= INNER_MORE;
+      },
+    },
+    {
+      id: 'straight',
+      title: 'Drive a metre straight',
+      detail:
+        'Now the motors. In setup(), pinMode() each of the driver’s pins as an OUTPUT, and STBY HIGH. In loop(), both forwards, as in Lesson 8: AIN1 HIGH, AIN2 LOW, PWMA HIGH, and the same for B. Put the servo back to 90. In the Drive window, Put it back (that starts your program again from the top), and watch. Guess first: does it go straight? The right motor is turned the other way round, so the same signals turn its wheel backwards, and the car goes round in circles. Swap BIN1 and BIN2 in your program, not the wires: that’s how every robot car is fixed. Then trim the steering: write(90) puts the arm at 87°, not 90° (Lesson 10), and 3° is enough to curve. Find the write() that runs it straight for a metre.',
+      passes: (state) => {
+        const car = theCar(state);
+        if (!car) return false;
+        const { vehicle } = car;
+        return vehicle.distance >= CAR_METRE && Math.abs(vehicle.pose.heading) <= CAR_STRAIGHT && vehicle.hits === 0;
+      },
+    },
+    {
+      id: 'wall',
+      title: 'Into the wall',
+      detail:
+        'Let it run on into the far wall. Guess first: pushing against the wall, will its motors stall and draw their 1.6 A? Select a motor and see. About 280 mA, and the Drive window says its wheels are spinning: the tyres slip first. A tyre can only push as hard as the floor lets it, its grip times the weight on it, and that’s far less than a stalled TT motor would push. It’s why a robot that runs into something spins its wheels, and why its weight matters.',
+      passes: (state) => {
+        const car = theCar(state);
+        if (!car?.vehicle.touching) return false;
+        const driven = new Set(car.plan.wheels.filter((wheel) => wheel.role === 'driven').map((wheel) => wheel.name));
+        const spinning = car.vehicle.wheels.filter((wheel) => driven.has(wheel.name) && wheel.slipping);
+        return driven.size > 0 && spinning.length === driven.size;
+      },
+    },
+    {
+      id: 'cone',
+      title: 'Round the cone and back',
+      detail:
+        'Now a program that drives a route, as a car’s first program does: out along the room for about a metre, then hard left round the cone (the arm to one end: your axle’s stops hold the wheels at 30°), and straight back across the line it started from. Do each move, then await delay() while it happens: the car goes about 0.8 m a second. Put it back for each try: the car goes back to its start and your program starts again. Serial.println() each move to see where your program is.',
+      passes: (state) => {
+        const car = theCar(state);
+        if (!car) return false;
+        const { vehicle } = car;
+        return vehicle.course.round >= ROUND_THE_CONE && vehicle.pose.x <= CAR_START.x + BACK_BY;
+      },
+    },
+  ],
+  outro:
+    'A car is its parts working together, and you’ve written most of them: the motor, the driver’s logic, the servo and its steering. A real one curves because its servo isn’t quite centred, spins a motor backwards because it’s mounted the other way round, and spins its wheels against a wall because its tyres slip before its motors stall: all fixed in the program, not the wiring. Next, a remote: a second ESP32 with a thumbstick, talking to the car by radio.',
+};
+
+export const LESSONS: readonly Lesson[] = [LIGHT_AN_LED, SWITCHES_AND_BUTTONS, A_KNOB, CAPACITORS, TRANSISTORS, MICROCONTROLLER, MOTORS, DIRECTION, POWER, STEERING, THE_CAR];
 
 export const lessonById = (id: string) => LESSONS.find((lesson) => lesson.id === id);
 
 /** What's coming, from the roadmap: shown locked, so the path ahead is visible. */
 export const COMING: readonly { readonly number: number; readonly title: string; readonly blurb: string }[] = [
-  { number: 11, title: 'The car', blurb: 'Your motor drives it and your servo steers it: a car on the table in 3D.' },
+  { number: 12, title: 'The remote', blurb: 'A second ESP32 with a thumbstick, talking to your car by radio (ESP-NOW).' },
+  { number: 13, title: 'Your body', blurb: 'A body for your car, designed in a CAD app, weighed and driven.' },
 ];

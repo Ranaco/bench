@@ -101,6 +101,10 @@ export function parse(line: string): Parsed | undefined {
       return { command: { op, what: rest } };
     case 'say':
       return { command: { op, text: rest.join(' ') } };
+    case 'put':
+      return rest[0]?.toLowerCase() === 'back' ? { command: { op: 'putback' } } : fail(text, 'put back puts the car back where it started');
+    case 'putback':
+      return { command: { op: 'putback' } };
     case 'wait': {
       const match = /^(\d+(?:\.\d+)?)(ms|s)?$/i.exec(rest[0] ?? '');
       if (!match) return fail(text, 'wait takes a time: wait 500ms, wait 2s');

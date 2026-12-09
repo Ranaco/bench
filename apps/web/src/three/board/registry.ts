@@ -175,11 +175,12 @@ const slideSwitch: Kind3d<Switch3d> = {
 
 // Standing on its base along the symbol, its wires out to the left where the symbol's pins are, its output shaft
 // over the symbol's pivot. Its arm points where the symbol's does; straight across (90°) while nothing drives it.
-// A steering axle: facing the way its symbol does (+x), its left wheel up the board, standing on its wheels.
+// A steering axle: facing the way its symbol does (+x), its left wheel up the board, its beam on what it's on and its
+// wheels hanging below (a car's chassis stands as high as they reach: layout/boards.ts CHASSIS_DECK).
 const axle: Kind3d<Axle3d> = {
   key: () => 'starter',
   build: buildAxle,
-  stance: () => ({ euler: [0, 0, 0], at: [0, 0, 0] }),
+  stance: () => ({ euler: [0, 0, 0], at: [0, 0, 0], base: 0 }),
   pins: () => ({}),
   info: AXLE_INFO,
   update(model, _part, reading) {

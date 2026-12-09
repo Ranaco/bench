@@ -53,16 +53,26 @@ export function pluggedInto(board: Board, bank: string): Plugged | undefined {
   return { socket: cc.theirs.part, flipped: cc.theirs.pin === 'cc2' };
 }
 
+/** The plugs in a socket: one or none, as a socket takes one (more only if wired so by hand: layout/checks.ts says). */
+export const plugsIn = (board: Board, socket: string): string[] =>
+  board.parts.filter((part) => hasPlug(part.kind) && pluggedInto(board, part.id)?.socket === socket).map((part) => part.id);
+
+/** The plug in a socket other than `plug`, if any: while it's there, `plug` can't go in. */
+export const pluggedBy = (board: Board, socket: string, plug: string): string | undefined => plugsIn(board, socket).find((id) => id !== plug);
+
 /** Takes a power bank's plug out of whatever socket it's in. */
 export function unplug(board: Board, bank: string): Board {
   return cableOf(board, bank).reduce((next, { wire }) => removeWire(next, wire.id), board);
 }
 
-/** Plugs a power bank into a USB-C socket (or a breakout's), one way up or the other: out of any it was in first. */
+/**
+ * Plugs a power bank into a USB-C socket (or a breakout's), one way up or the other: out of any it was in first. A
+ * socket takes one plug, so with another's in it, nothing changes: that one comes out first.
+ */
 export function plugIn(board: Board, bank: string, socket: string, flipped: boolean): Board {
   const kind = board.parts.find((p) => p.id === socket)?.kind;
   const pins = kind && SOCKETS[kind];
-  if (!pins) return board;
+  if (!pins || pluggedBy(board, socket, bank) !== undefined) return board;
   const way = flipped ? pins.flipped : pins.upright;
   return BANK_PINS.reduce((next, pin) => addWire(next, { part: bank, pin }, { part: socket, pin: way[pin] }), unplug(board, bank));
 }

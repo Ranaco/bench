@@ -15,7 +15,7 @@ import {
 } from 'react';
 import { Burst, ReplaceButton } from './marks';
 import { netOfWire } from './net';
-import { boardTop, describe, fitBoard, hasHoles, holesOn, rectBetween, stackOnChassis, type BoardKind, type Placed, type Rect, type TableHole } from '../layout/boards';
+import { boardTop, describe, fitBoard, hasHoles, holesOn, rectBetween, stackOnChassis, standOnWheels, type BoardKind, type Placed, type Rect, type TableHole } from '../layout/boards';
 import { CircuitBoards, type PadShown, type SolderSpot } from '../layout/BoardViews';
 import { footprintOfPart } from '../layout/footprints';
 import { PAD_DIAMETER } from '../layout/islands';
@@ -728,7 +728,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
   const connected = new Set(shown.wires.flatMap((w) => [pinKey(w.a), pinKey(w.b)]));
   // The circuit boards, as they're drawn (those being moved, where they'd land); and one being drawn, as it would go down.
   // (A board lying on a car's chassis stands on it, as high as the chassis's top.)
-  const circuitBoards = useMemo(() => stackOnChassis(layoutOf(board).boards), [board]);
+  const circuitBoards = useMemo(() => (tilt ? standOnWheels(layoutOf(board).boards) : stackOnChassis(layoutOf(board).boards)), [board, tilt]);
   const toMm = (at: Point): Point => ({ x: at.x * MM_PER_UNIT, y: at.y * MM_PER_UNIT });
   const shownBoards = layoutOf(shown).boards;
   const boardDraft = (() => {
@@ -803,7 +803,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     .filter((doc) => takesSolder(doc) && doc.joints === undefined)
     .map((doc) => `${doc.id}=${takenHoles(shown, doc).join(',')}`)
     .join(' ');
-  const boards3d = useMemo(() => stackOnChassis(withSolderShown(shownBoards, oldSolder)), [shownBoards, oldSolder]);
+  const boards3d = useMemo(() => standOnWheels(withSolderShown(shownBoards, oldSolder)), [shownBoards, oldSolder]);
   /**
    * The circuit board under the pointer (the top one, of those `taking`), and the point on its top under it, mm. In
    * 3D a board's top is its thickness above the table, so the pointer is followed down to that height, not the table's.

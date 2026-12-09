@@ -184,11 +184,14 @@ describe('models on the board', () => {
           const box = outsideBox(placement.group);
           // (A model with no pins at all, a steering axle, stands on the table.)
           const intoBoard = model.pins.length > 0 && model.pins.every((pin) => pin.direction[1] === -1);
+          // A model that rests on a height of its own (a steering axle: its beam, its wheels hanging below it).
+          const base = kind3d.stance(part.props, model).base;
           if (intoBoard) {
             // Its pins where they go into the table, and its leads' ends below it.
             for (const [pin, at] of placement.pins) expect(at.y, pin).toBeCloseTo(0, 3);
             expect(box.min.y).toBeLessThan(0);
-          } else expect(box.min.y, 'its lowest point on the table').toBeCloseTo(0, 3);
+          } else if (base !== undefined) expect(box.min.y, 'hanging below what it rests on').toBeLessThan(0);
+          else expect(box.min.y, 'its lowest point on the table').toBeCloseTo(0, 3);
           // A model may reach past its symbol's box by one grid square at most (docs/3d.md §2).
           const symbol = boardBox(part);
           expect(box.min.x, 'left').toBeGreaterThanOrEqual(symbol.minX - GRID);

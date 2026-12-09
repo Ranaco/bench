@@ -8,6 +8,7 @@ import { trackLimit, trackOhms } from './copper';
 import { touchingOn } from './islands';
 import { CATALOG } from '../builder/catalog';
 import { trackLength, TRACK_WIDTHS, type CircuitBoardDoc, type Track } from './doc';
+import { useShowWindow } from '../workspace/show';
 
 interface Actions {
   /** Turns what's selected a quarter (R). */
@@ -23,6 +24,7 @@ interface Actions {
  */
 export function CircuitBoardInspector({ doc, board, onRotate, onDuplicate, onDelete }: Actions & { readonly doc: CircuitBoardDoc; readonly board: Board }) {
   const session = useSession();
+  const show = useShowWindow();
   const on = board.parts.filter((part) => part.onBoard === doc.id && part.kind !== 'hole');
   const wireEnds = board.parts.filter((part) => part.onBoard === doc.id && part.kind === 'hole').length;
   const what = [on.length > 0 ? on.map((part) => part.label).join(', ') : undefined, wireEnds > 0 ? `${String(wireEnds)} wire end${wireEnds === 1 ? '' : 's'}` : undefined].filter(Boolean);
@@ -101,11 +103,22 @@ export function CircuitBoardInspector({ doc, board, onRotate, onDuplicate, onDel
           : doc.kind === 'pcb'
             ? 'Draw tracks anywhere on it, before its parts or after: 1 oz copper (34.8 µm). Copper that touches is joined. Parts dropped on it have their pads on the 0.05 in grid; solder each leg to its pad with the iron. To take a track away, click it and press Delete (or right-click it).'
             : doc.kind === 'chassis'
-              ? 'A 3 mm plate, Bench’s starter car. Whatever you put on it rides on it: two TT motors with wheels at the back, a steering axle at the front with a servo to turn it, a battery, the ESP32 and the driver, or a breadboard with them on. Nothing on it is joined: wire it as you would on the table. Then open the Drive window.'
+              ? 'A 3 mm plate, Bench’s starter car. Whatever you put on it rides on it: two TT motors with wheels at the back, a steering axle at the front with a servo to turn it, a battery, the ESP32 and the driver, or a breadboard with them on. Nothing on it is joined: wire it as you would on the table. Then drive it, in the Drive window.'
               : `${kindInfo(doc.kind).blurb}.`}
       </p>
 
       <div className="actions">
+        {doc.kind === 'chassis' && (
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              show('drive');
+            }}
+          >
+            Drive it
+          </button>
+        )}
         <button type="button" className="ghost" aria-keyshortcuts="R" onClick={onRotate}>
           Rotate <kbd>R</kbd>
         </button>

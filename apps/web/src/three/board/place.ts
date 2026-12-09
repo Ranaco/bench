@@ -44,7 +44,7 @@ export function place(part: PlacedPart, kind: Kind3d, model: Model3d): Placement
       : how.at
         ? new THREE.Vector3(...how.at).applyEuler(stance.rotation)
         : box.getCenter(new THREE.Vector3());
-  stance.position.set(-at.x, -seatOf(model, stance, box), -at.z);
+  stance.position.set(-at.x, -(how.base ?? seatOf(model, stance, box)), -at.z);
   holder.remove(stance);
 
   const group = new THREE.Group();

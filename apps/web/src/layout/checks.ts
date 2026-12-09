@@ -15,6 +15,7 @@ import { layoutOf } from './doc';
 import { holeUnder, legsOutOfHoles } from './mount';
 import { danglingEnds, padsOf } from './islands';
 import { isSoldered, takesSolder } from './solder';
+import { plugsIn, takesPlug } from '../kinds/usb/plug';
 
 export interface BoardCheck {
   /** Stable, for a list. */
@@ -31,6 +32,22 @@ const pinName = (kind: Board['parts'][number]['kind'], pin: string) => CATALOG[k
 /** Every check that finds something on the board. */
 export function boardChecks(board: Board): BoardCheck[] {
   const checks: BoardCheck[] = [];
+
+  // A USB-C socket with two plugs in it: one plugs in from its Inspector only into a free socket, but cables wired so
+  // by hand (or a board saved before) can have two. A socket takes one.
+  for (const socket of board.parts) {
+    if (!takesPlug(socket.kind)) continue;
+    const plugs = plugsIn(board, socket.id);
+    if (plugs.length < 2) continue;
+    const labels = plugs.map((id) => board.parts.find((one) => one.id === id)?.label ?? id);
+    checks.push({
+      id: `plugs:${socket.id}`,
+      parts: [socket.id, ...plugs],
+      title: `${socket.label} has ${plugs.length === 2 ? 'two' : String(plugs.length)} plugs in it`,
+      detail: `A socket takes one plug (${labels.join(' and ')} are ${plugs.length === 2 ? 'both' : 'all'} in it). Click one and Unplug it in its Inspector.`,
+    });
+  }
+
   const boards = new Map(layoutOf(board).boards.map((doc) => [doc.id, doc]));
   if (boards.size === 0) return checks;
 

@@ -272,6 +272,20 @@ export function boardThickness(board: Placed): number {
 /** Bench's starter chassis plate's thickness, mm (see boardThickness). */
 export const CHASSIS_THICKNESS = 3;
 
+/**
+ * How high a car's chassis's top stands off the floor on its wheels, mm: a 65 mm wheel's middle (Adafruit 3763) less
+ * how high a TT motor's shaft is over what it lies on (11.2 mm, measured off Adafruit's model: car/make.ts), so the
+ * motors' shafts are level with their wheels' middles.
+ */
+export const CHASSIS_DECK = 65 / 2 - 11.2;
+
+/** The boards as they stand in 3D: a car's chassis up on its wheels (CHASSIS_DECK), whatever's on it with it. */
+export function standOnWheels<T extends Placed>(boards: readonly T[]): readonly T[] {
+  if (!boards.some((one) => one.kind === 'chassis')) return boards;
+  const lifted = boards.map((doc) => (doc.kind === 'chassis' ? { ...doc, raised: (doc.raised ?? 0) + CHASSIS_DECK - CHASSIS_THICKNESS } : doc));
+  return stackOnChassis(lifted);
+}
+
 /** How high a board's top is above the table, mm: as high as it's held, and as thick as it is. */
 export const boardTop = (board: Placed) => (board.raised ?? 0) + boardThickness(board);
 

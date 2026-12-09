@@ -8,7 +8,7 @@ import { CATALOG, pinAt, rotate, snap } from '../builder/catalog';
 import { placePart, placePartInto, removeAll, turnAll } from '../builder/edits';
 import { freeSpot } from '../builder/route';
 import type { Point } from '../geometry';
-import { hasPlug, plugIn, takesPlug, unplug } from '../kinds/usb/plug';
+import { hasPlug, pluggedBy, plugIn, takesPlug, unplug } from '../kinds/usb/plug';
 import type { Props } from '../kinds/kind';
 import type { BoardKind } from '../layout/boards';
 import { addCircuitBoard, addTrack, isOver, layoutOf, toggleCut, trackPath, type CircuitBoardDoc } from '../layout/doc';
@@ -254,6 +254,8 @@ function run(board: Board, command: BoardCommand, ctx: ApplyContext): Ran {
       const socket = findPart(board, command.into);
       if (!hasPlug(owner.kind)) throw new Refusal(`${owner.label} has no USB-C plug.`);
       if (!takesPlug(socket.kind)) throw new Refusal(`${socket.label} has no USB-C socket.`);
+      const other = board.parts.find((p) => p.id === pluggedBy(board, socket.id, owner.id));
+      if (other) throw new Refusal(`${socket.label} has ${other.label} in it already, and a socket takes one plug. Unplug ${other.label} first.`);
       return {
         board: plugIn(board, owner.id, socket.id, command.flipped),
         says: `Plugged ${owner.label} into ${socket.label}${command.flipped ? ', turned over (its CC on CC2)' : ' (its CC on CC1)'}.`,

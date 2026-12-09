@@ -12,7 +12,7 @@ import { addCircuitBoard, addTrack, layoutOf } from '../../layout/doc';
 import { placeWhere } from '../../layout/mount';
 import { solderAll, toggleJoint } from '../../layout/solder';
 import type { Point } from '../../geometry';
-import { plugIn, pluggedInto, unplug } from './plug';
+import { pluggedBy, plugIn, pluggedInto, plugsIn, unplug } from './plug';
 
 const over = (x: number, y: number) => ({ x: x * UNITS_PER_MM, y: y * UNITS_PER_MM });
 
@@ -110,6 +110,32 @@ describe('a USB-C socket on a PCB, and a power bank plugged into it', () => {
     expect(turned.wires.length - board.wires.length).toBe(3);
     expect(pluggedInto(unplug(turned, bank), bank)).toBeUndefined();
     expect(unplug(turned, bank).wires).toHaveLength(board.wires.length);
+  });
+
+  it('takes one plug: a second waits till the first is out, and two wired in by hand are a check', () => {
+    const { board, bank, socket } = usbBoard();
+    const second = place(board, 'powerbank', -300, -300);
+    const lead = place(second.board, 'usbcplug', -300, -500);
+    const first = plugIn(lead.board, bank, socket, false);
+    // The second power bank, and the plug lead, either way up: nothing changes.
+    for (const other of [second.id, lead.id]) {
+      for (const flipped of [false, true]) expect(plugIn(first, other, socket, flipped)).toBe(first);
+    }
+    expect(plugsIn(first, socket)).toEqual([bank]);
+    expect(pluggedBy(first, socket, second.id)).toBe(bank);
+    // The first can still be turned over in it; once it's out, the second goes in.
+    expect(pluggedInto(plugIn(first, bank, socket, true), bank)).toEqual({ socket, flipped: true });
+    expect(pluggedInto(plugIn(unplug(first, bank), second.id, socket, true), second.id)).toEqual({ socket, flipped: true });
+    // The second's cable wired into the socket by hand: the check says so, and names both.
+    const handWired = (['vbus2', 'gnd2', 'cc2'] as const).reduce(
+      (next, pin, i) => addWire(next, { part: second.id, pin: ['vbus', 'gnd', 'cc'][i] }, { part: socket, pin }),
+      first,
+    );
+    expect(plugsIn(handWired, socket)).toEqual([bank, second.id]);
+    const crowded = boardChecks(handWired).find((check) => check.id === `plugs:${socket}`);
+    expect(crowded?.title).toBe('USB1 has two plugs in it');
+    expect(crowded?.parts).toEqual([socket, bank, second.id]);
+    expect(boardChecks(first).some((check) => check.id.startsWith('plugs:'))).toBe(false);
   });
 
   it('gives 5 V once the board’s 5.1 kΩ pulls CC down: the LED lights', () => {

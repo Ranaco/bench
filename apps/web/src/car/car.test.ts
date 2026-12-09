@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { addWire, EMPTY_BOARD, type Board, type PartKind, type Rotation } from '../builder/board';
 import { place, run } from '../builder/fixtures';
-import { addCircuitBoard } from '../layout/doc';
+import { addCircuitBoard, layoutOf, moveCircuitBoards } from '../layout/doc';
 import { BoardSim } from '../sim';
 import { UNITS_PER_MM } from '../three/board/scale';
 import { WHEEL_ID } from './masses';
@@ -105,6 +105,23 @@ describe('A car on the board', () => {
     const car0 = sim.getSnapshot().vehicle;
     expect(Math.abs(car0?.spin ?? 0)).toBeGreaterThan(1);
     expect(car0?.distance ?? 0).toBeLessThan(0.3);
+  });
+
+  it('takes everything riding on it along when its chassis is moved', () => {
+    const { board, axle, left } = car();
+    const chassis = layoutOf(board).boards[0].id;
+    const moved = moveCircuitBoards(board, [chassis], 50, 30);
+    const before = carOf(board);
+    const after = carOf(moved);
+    expect(after?.riders).toEqual(before?.riders);
+    // As far as the chassis went: its corner snaps to the half-pitch grid.
+    const [from, to] = [layoutOf(board).boards[0], layoutOf(moved).boards[0]];
+    for (const id of [axle, left]) {
+      const was = board.parts.find((part) => part.id === id);
+      const now = moved.parts.find((part) => part.id === id);
+      expect((now?.x ?? 0) - (was?.x ?? 0)).toBeCloseTo((to.x - from.x) * UNITS_PER_MM, 6);
+      expect((now?.y ?? 0) - (was?.y ?? 0)).toBeCloseTo((to.y - from.y) * UNITS_PER_MM, 6);
+    }
   });
 
   it('stands still with nothing wired', () => {

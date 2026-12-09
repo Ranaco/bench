@@ -275,6 +275,8 @@ export class BoardScene {
    * of every frame.
    */
   private shadowsStale = true;
+  /** Drawn beside the parts: a car's wheels. */
+  private extras: THREE.Object3D | undefined;
   /** The circuit boards on the table, and each one's slab: what parts on them stand on, and wires lie over. */
   private circuitBoards: readonly CircuitBoardDoc[] = [];
   private readonly slabs = new Map<string, { readonly doc: CircuitBoardDoc; readonly mesh: THREE.Mesh }>();
@@ -466,6 +468,22 @@ export class BoardScene {
     this.handling = handling;
     this.applyHandling();
     if (wiresChanged) this.fitShadow();
+  }
+
+  /** Drawn on the table beside the parts (a car's wheels, three/board/carWheels.ts): replaces whatever was before. */
+  setExtras(extras: THREE.Object3D | undefined): void {
+    if (this.extras === extras) return;
+    if (this.extras) this.scene.remove(this.extras);
+    this.extras = extras;
+    if (extras) this.scene.add(extras);
+    this.shadowsStale = true;
+    this.redraw();
+  }
+
+  /** Something in `extras` moved (a wheel turned): draw again, its shadow with it. */
+  extrasMoved(): void {
+    this.shadowsStale = true;
+    this.redraw();
   }
 
   /**

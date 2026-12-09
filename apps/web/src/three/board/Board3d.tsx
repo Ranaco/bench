@@ -7,6 +7,9 @@ import type { Light } from '../../builder/light';
 import type { TableCamera } from '../../builder/tilt';
 import type { BoardSim } from '../../sim';
 import { BoardScene } from './BoardScene';
+import { carOf } from '../../car/make';
+import { disposeWheels } from '../car/wheel';
+import { carWheels } from './carWheels';
 import { FocusPieces, type FocusOn } from './FocusPieces';
 import { PieceTip } from './PieceTip';
 
@@ -187,6 +190,28 @@ export default function Board3d(props: Board3dProps) {
       draw.current();
     });
   }, [scene, parts, wires, selectedKey, selectedWiresKey, hovered, heldKey, lifter, trace, padsKey, draftKey]);
+
+  // A car's driven wheels, on the ends of its motors' shafts (carWheels.ts), turning as the car drives.
+  useEffect(() => {
+    if (!scene) return;
+    const plan = carOf({ version: 1, parts, wires, layout: { boards: circuitBoards }, nextId: 0 });
+    if (!plan) {
+      scene.setExtras(undefined);
+      return;
+    }
+    const wheels = carWheels(plan);
+    scene.setExtras(wheels.root);
+    const follow = () => {
+      if (wheels.turn(sim.getSnapshot().vehicle?.wheels ?? [])) scene.extrasMoved();
+    };
+    follow();
+    const stop = sim.subscribe(follow);
+    return () => {
+      stop();
+      scene.setExtras(undefined);
+      disposeWheels(wheels.root);
+    };
+  }, [scene, sim, parts, wires, circuitBoards]);
 
   // The circuit boards, as thick as they are; the ones selected glowing.
   const selectedBoardsKey = selectedBoards.join(' ');

@@ -27,16 +27,27 @@ import type { Board } from '../builder/board';
 import { carOf, type CarPlan } from '../car/make';
 import type { LivePart } from './live';
 
-/** The room the car drives in: 3 × 2 m, its floor wooden, a cone a metre and a bit in front of where it starts (all Bench's choice). */
+/**
+ * The room the car drives in: 3 × 2 m, its floor wooden, and a cone 1.1 m along from where the car starts and
+ * 0.35 m to its left, out of its way driving straight, with room to go round it (all Bench's choice).
+ */
 export const ARENA: ArenaSpec = {
   floor: WOODEN_FLOOR,
   walls: room(3, 2),
-  cones: [{ at: { x: 1.8, y: 1 }, radius: 0.04 }],
+  cones: [{ at: { x: 1.6, y: 1.35 }, radius: 0.04 }],
   bounce: BOUNCE,
 };
 
 /** Where the car starts, its chassis's middle on the floor, facing along the room. */
-export const START: Pose = { x: 0.6, y: 1, heading: 0 };
+export const START: Pose = { x: 0.5, y: 1, heading: 0 };
+
+/** What the car has done since it was last put down: what a lesson's checks look back on. */
+export interface Course {
+  /** The most it has gone round the cone, either way, radians: π is half way round it, 2π all the way. */
+  readonly round: number;
+  /** How far it is from where it started, m. */
+  readonly fromStart: number;
+}
 
 const RADIANS = Math.PI / 180;
 
@@ -58,11 +69,16 @@ export interface VehicleReading {
   readonly wheels: readonly WheelReading[];
   /** All it weighs, kg. */
   readonly mass: number;
+  readonly course: Course;
 }
 
 export class CarLink {
   private vehicle: Vehicle | undefined;
   private planned: CarPlan | undefined;
+  /** How far round the cone it has gone since it was put down (radians, + anticlockwise), and the most either way. */
+  private swept = 0;
+  private most = 0;
+  private lastBearing: number | undefined;
 
   constructor(private readonly circuit: Circuit) {}
 
@@ -104,16 +120,35 @@ export class CarLink {
   /** Puts the car back where it started, standing still. */
   reset(): void {
     this.vehicle?.reset(START);
+    this.swept = 0;
+    this.most = 0;
+    this.lastBearing = undefined;
+  }
+
+  /** Follows the car round the cone, from where it was last seen to where it is now (a frame apart: a few cm). */
+  private follow(pose: Pose): void {
+    const cone = ARENA.cones[0];
+    const bearing = Math.atan2(pose.y - cone.at.y, pose.x - cone.at.x);
+    if (this.lastBearing !== undefined) {
+      let turned = bearing - this.lastBearing;
+      if (turned > Math.PI) turned -= 2 * Math.PI;
+      if (turned < -Math.PI) turned += 2 * Math.PI;
+      this.swept += turned;
+      this.most = Math.max(this.most, Math.abs(this.swept));
+    }
+    this.lastBearing = bearing;
   }
 
   reading(): VehicleReading | undefined {
     const plan = this.planned;
     if (!plan) return undefined;
     const car = this.vehicle;
+    const pose = car?.pose ?? START;
+    this.follow(pose);
     return {
       drives: car !== undefined,
       problems: plan.problems,
-      pose: car?.pose ?? START,
+      pose,
       speed: car?.speed ?? 0,
       spin: car?.spin ?? 0,
       distance: car?.distance ?? 0,
@@ -121,6 +156,7 @@ export class CarLink {
       touching: car?.touching ?? false,
       wheels: car?.wheels ?? [],
       mass: plan.mass,
+      course: { round: this.most, fromStart: Math.hypot(pose.x - START.x, pose.y - START.y) },
     };
   }
 }

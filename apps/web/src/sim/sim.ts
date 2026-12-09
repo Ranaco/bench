@@ -134,9 +134,19 @@ export class BoardSim {
     return this.car.plan;
   }
 
-  /** Puts the car back where it started, standing still. Not an edit to the board: where it drives isn't saved. */
+  /**
+   * Puts the car back where it started, standing still, and starts the program on each ESP32 riding on it again from
+   * the top: a route is tried again from its start. Not an edit to the board: where it drives isn't saved.
+   */
   resetCar(): void {
     this.car.reset();
+    const riders = new Set(this.car.plan?.riders ?? []);
+    const chips = [...this.live.parts.values()].filter((live) => live.doc.kind === 'esp32' && riders.has(live.doc.id));
+    for (const chip of chips) this.programs.restart(chip.doc.id);
+    if (chips.length > 0) {
+      this.programs.sync(this.chips());
+      this.link();
+    }
     this.step(0);
   }
 
