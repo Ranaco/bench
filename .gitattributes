@@ -2,3 +2,5 @@
 # Reused 3D models: byte-for-byte, so their pinned hashes hold.
 *.step -text
 *.glb binary
+# Windows batch files (the hologram app's gradlew.bat): cmd reads them with CRLF, as Gradle's own setup has it.
+*.bat text eol=crlf
