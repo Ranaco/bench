@@ -914,7 +914,8 @@ input {
 }
 
 /* While a part is raised or lowered in 3D: its height, beside the pointer. */
-.raise-label {
+.raise-label,
+.size-label {
   position: absolute;
   z-index: 2;
   padding: 4px 8px;
@@ -1873,6 +1874,18 @@ kbd {
 .board.moving .wire-hit,
 .board.wiring .wire-hit {
   pointer-events: none;
+}
+
+/* W held: the wires step aside, so a press reaches the hole under one (in 3D, they're out of sight). */
+.board.wires-aside .wire-hit,
+.board.wires-aside [data-bend] {
+  pointer-events: none;
+}
+
+.board.wires-aside .wire-line:not(.made-aside),
+.board.wires-aside .flow,
+.board.wires-aside [data-bend] {
+  opacity: 0.15;
 }
 
 .board .wire-line.selected {
@@ -2892,19 +2905,29 @@ kbd {
   stroke-width: 0.3;
 }
 
-/* Over the board, top middle: which kind of circuit board a drag draws. */
+/*
+ * Over the board, along its top: which kind of circuit board a drag draws. In the middle of the room between the
+ * 2D/3D switch (12 + 104 px, left) and the zoom (12 + 207 px, right; 271 px in 3D), however wide the Board window is:
+ * how they fit is the canvas's data-room (BoardCanvas.tsx roomAlongTop).
+ */
 .board-tools {
   position: absolute;
   top: 12px;
-  left: 50%;
+  left: 124px;
+  right: 227px;
   z-index: 1;
   display: flex;
   gap: 2px;
+  width: fit-content;
+  margin-inline: auto;
   padding: 3px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
-  transform: translateX(-50%);
+}
+
+.canvas.tilted .board-tools {
+  right: 291px;
 }
 
 .board-tool {
@@ -2947,35 +2970,62 @@ kbd {
 }
 
 /* A narrow board: the kinds by their pictures alone (each still says its name when pointed at). */
-@media (max-width: 1100px) {
-  .board-tool {
-    padding: 3px 5px;
-  }
-
-  .board-tool-name {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
+.canvas:not([data-room='wide']) .board-tool {
+  padding: 3px 5px;
 }
 
+.canvas:not([data-room='wide']) .board-tool-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Narrower still: a row lower, at the right, clear of the Look switch (12 + 186 px) at the left. */
+.canvas[data-room='tight'] .board-tools {
+  top: 53px;
+  right: 12px;
+  left: auto;
+  margin: 0;
+}
+
+/*
+ * What to do with the tool in hand, under the board's top row: clear of the Look switch at the left and, on a wide
+ * board, of the zoom at the right too, so it sits under the kinds; it wraps to fit.
+ */
 .board-hint {
   position: absolute;
   top: 58px;
-  left: 50%;
+  left: 206px;
+  right: 12px;
   z-index: 1;
-  margin: 0;
+  width: fit-content;
+  max-width: 560px;
+  margin: 0 auto;
   padding: 6px 10px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
   color: var(--muted);
   font-size: 12.5px;
-  white-space: nowrap;
-  transform: translateX(-50%);
+  text-align: center;
+  text-wrap: balance;
   pointer-events: none;
+}
+
+.canvas[data-room='wide'] .board-hint {
+  right: 227px;
+}
+
+.canvas.tilted[data-room='wide'] .board-hint {
+  right: 291px;
+}
+
+/* With the kinds a row lower: a row lower again, clear of 3D's 2D-trace and light buttons (12 + 104 px) at the left. */
+.canvas[data-room='tight'] .board-hint {
+  top: 104px;
+  left: 124px;
 }
 
 /* A circuit board in the Inspector: what's on it. */

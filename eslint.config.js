@@ -6,7 +6,8 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  { ignores: ['**/dist/**', '**/node_modules/**'] },
+  // The phone app (apps/hologram) is Kotlin: its build folders hold only Bench's hologram page, built (dist-hologram too).
+  { ignores: ['**/dist/**', '**/node_modules/**', 'apps/hologram/**', 'apps/web/dist-hologram/**'] },
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,

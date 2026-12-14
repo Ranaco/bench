@@ -8,6 +8,7 @@ import { CATALOG, pinAt, rotate, snap } from '../builder/catalog';
 import { placePart, placePartInto, removeAll, turnAll } from '../builder/edits';
 import { freeSpot } from '../builder/route';
 import type { Point } from '../geometry';
+import { isFlipped, motorModelFor } from '../kinds/motor/model';
 import { hasPlug, pluggedBy, plugIn, takesPlug, unplug } from '../kinds/usb/plug';
 import type { Props } from '../kinds/kind';
 import type { BoardKind } from '../layout/boards';
@@ -198,7 +199,13 @@ function run(board: Board, command: BoardCommand, ctx: ApplyContext): Ran {
     }
     case 'flip': {
       const part = findPart(board, command.what);
-      if (part.kind !== 'switch') throw new Refusal(`${part.label} isn't a switch.`);
+      // A TT motor: upside down, or back upright.
+      if (part.kind === 'motor' && motorModelFor(part.props).id === 'tt') {
+        const mount = isFlipped(part.props) ? 'upright' : 'flipped';
+        return { board: setProp(board, part.id, 'mount', mount), says: mount === 'flipped' ? `Flipped ${part.label} upside down.` : `Turned ${part.label} back upright.`, touched: [part.id] };
+      }
+      if (part.kind === 'motor') throw new Refusal(`${part.label} is a ${motorModelFor(part.props).label}: only a TT gear motor is flipped, for a car.`);
+      if (part.kind !== 'switch') throw new Refusal(`${part.label} isn't a switch or a TT motor.`);
       const side = part.props.side === 'b' ? 'a' : 'b';
       return { board: setProp(board, part.id, 'side', side), says: `Slid ${part.label} to side ${side.toUpperCase()}.`, touched: [part.id] };
     }

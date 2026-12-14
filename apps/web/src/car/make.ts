@@ -17,6 +17,7 @@ import type { Board, PlacedPart } from '../builder/board';
 import { rotate } from '../builder/catalog';
 import type { Point } from '../geometry';
 import { CHASSIS_DECK, type Placed } from '../layout/boards';
+import { isFlipped } from '../kinds/motor/model';
 import { isOver, layoutOf, type CircuitBoardDoc } from '../layout/doc';
 import { MM_PER_UNIT } from '../three/board/scale';
 import { boardMass, hasWheel, massOf } from './masses';
@@ -135,7 +136,8 @@ export function carOf(board: Board): CarPlan | undefined {
     const shaft = rotate({ x: 0, y: TT_SHAFT.along }, motor.rotation);
     // The axis a forwards-turning motor turns about, by the right hand (three/board/registry.ts turns its drawn shaft
     // back the other way), and which way that rolls a wheel on it: up the screen, for a motor as its symbol stands.
-    const axis = rotate({ x: -1, y: 0 }, motor.rotation);
+    // Flipped upside down, its shaft is where it was, but faces the other way: it rolls its wheel down the screen.
+    const axis = rotate({ x: isFlipped(motor.props) ? 1 : -1, y: 0 }, motor.rotation);
     const rolls = { x: -axis.y, y: axis.x };
     const along = dot(rolls, forward);
     if (Math.abs(along) < 0.9) {
@@ -148,8 +150,10 @@ export function carOf(board: Board): CarPlan | undefined {
     wheels.push({ name: motor.label, part: motor.id, at, side: at.y >= 0 ? 'left' : 'right', role: 'driven', sign: along > 0 ? 1 : -1 });
   }
   const driven = wheels.filter((wheel) => wheel.role === 'driven');
-  if (driven.length === 0) problems.push('No motor on it has a wheel: put two TT motors at the back, each with a wheel (in its Inspector).');
-  else if (driven.length === 1) problems.push('Only one driven wheel: put a second TT motor with a wheel on the other side.');
+  // By the motors that have wheels, not the wheels that drive: one facing across the car has its own problem above.
+  const wheeled = riders.filter(hasWheel).length;
+  if (wheeled === 0) problems.push('No motor on it has a wheel: put two TT motors at the back, each with a wheel (in its Inspector).');
+  else if (wheeled === 1) problems.push('Only one driven wheel: put a second TT motor with a wheel on the other side.');
   const steered = wheels.filter((wheel) => wheel.role === 'steered');
   const rearX = driven.length > 0 ? driven.reduce((sum, wheel) => sum + wheel.at.x, 0) / driven.length : 0;
   const frontX = steered.length > 0 ? steered[0].at.x : 0;

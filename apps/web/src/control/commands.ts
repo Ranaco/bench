@@ -69,7 +69,7 @@ export const aboutApp = (command: Command): command is AppCommand => APP_OPS.has
 export const GRAMMAR: readonly string[] = [
   'projects · open <name> · new <name> · lessons · lesson <number or id> · home · where',
   'add <kind> [setting=value…] [at X,Y | into BB1 e15 [pin anode]] [turn 90]',
-  'move R1 to X,Y | move R1 into BB1 e15 [pin a] · turn R1 [to 90] · delete R1 W2 PCB1.T1 · set R1 ohms=470 · name R1 "Limiter" · flip SW1',
+  'move R1 to X,Y | move R1 into BB1 e15 [pin a] · turn R1 [to 90] · delete R1 W2 PCB1.T1 · set R1 ohms=470 · name R1 "Limiter" · flip SW1 | flip M2 (a TT motor, upside down)',
   'wire R1.a to BB1 e15 (pins: R1.a, USB1.vbus; holes: BB1 e15)',
   'board breadboard|perfboard|stripboard|pcb|chassis at X,Y size WxH (mm)',
   'solder PB1 all | solder PB1 e15 e16 | solder PCB1 USB1 · cut SB1 c12',

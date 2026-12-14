@@ -7,7 +7,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { ADAFRUIT_3777_TT as TT } from '@bench/engine';
 import { motor } from '../../kinds/motor/model';
 import type { PartReading } from '../../sim';
+import { place } from '../board/place';
 import { KIND3D } from '../board/registry';
+import { MM_PER_UNIT } from '../board/scale';
 import { centresApart, tipRadius } from '../core/gears';
 import { boxOf, isInside, outsideBox } from '../core/model';
 import { shellOf, withShellsServed } from '../shells/forTests';
@@ -184,6 +186,30 @@ describe('Adafruit’s TT gear motor', () => {
     expect(Math.abs(model.shaft.rotation.x)).toBeCloseTo(Math.PI / 2, 6);
     expect(TT.gearRatio).toBe(48);
     model.dispose();
+  });
+
+  it('stands flipped upside down with its output shaft where it was, as high, facing the other way', async () => {
+    const kind = KIND3D.motor;
+    if (!kind) throw new Error('no motor on the board');
+    await withShellsServed(async () => {
+      await kind.preload?.({ model: 'tt' });
+    });
+    const shaftOf = (mount: string) => {
+      const props = { model: 'tt', mount };
+      const model = kind.build(props) as TtModel;
+      place({ id: 'M1', kind: 'motor', label: 'M1', x: 0, y: 0, rotation: 0, props }, kind, model);
+      const at = boxOfPiece(model, 'outputShaft').getCenter(new THREE.Vector3()).multiplyScalar(MM_PER_UNIT);
+      const axis = new THREE.Vector3(1, 0, 0).transformDirection(model.shaft.matrixWorld);
+      model.dispose();
+      return { at, axis };
+    };
+    const upright = shaftOf('upright');
+    const flipped = shaftOf('flipped');
+    // As high off the table (it's in the middle of the gearbox's height) and as far along the motor, to a tenth of a mm.
+    expect(Math.abs(flipped.at.y - upright.at.y)).toBeLessThan(0.1);
+    expect(Math.abs(flipped.at.z - upright.at.z)).toBeLessThan(0.1);
+    expect(flipped.axis.dot(upright.axis)).toBeCloseTo(-1, 6);
+    expect(kind.key({ model: 'tt', mount: 'flipped' })).not.toBe(kind.key({ model: 'tt' }));
   });
 
   it('leaves Adafruit’s shapes as they were for the next motor built from them', () => {

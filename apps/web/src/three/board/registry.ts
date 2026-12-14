@@ -2,7 +2,7 @@ import type { PartKind, PlacedPart } from '../../builder/board';
 import { supplyFor } from '../../kinds/battery/model';
 import { capacitorSpec } from '../../kinds/capacitor/model';
 import { turnOf } from '../../kinds/knob/model';
-import { motorModelFor } from '../../kinds/motor/model';
+import { isFlipped, motorModelFor } from '../../kinds/motor/model';
 import { SERVO_PIVOT } from '../../kinds/servo/model';
 import { DRAWN_SLOWER } from '../../kinds/motor/shaft';
 import { ledGlow } from '../../flow';
@@ -111,15 +111,17 @@ const knob: Kind3d<KnobModel> = {
 // The Faulhaber: lying on its side, + terminal at the top of the symbol, the shaft out to the left. The TT gear
 // motor: lying along the symbol, the motor's end and its terminals at the top, its output shaft across. The
 // Faulhaber's shaft turns as the 2D symbol's does, slowed down to be seen; the TT's output shaft at its true speed.
+// A flipped TT is rolled half a turn about its length (the symbol's up, the model's z): its output shaft stays where
+// it was, level, and faces the other way. Its own key, so flipping one stands it again.
 const motor: Kind3d<FaulhaberModel | TtModel> = {
-  key: (props) => motorModelFor(props).id,
+  key: (props) => `${motorModelFor(props).id}${isFlipped(props) ? ' flipped' : ''}`,
   preload: (props) => (motorModelFor(props).id === 'tt' ? loadShell(ttUrl) : Promise.resolve()),
   build: (props) => {
     if (motorModelFor(props).id === 'faulhaber-1516') return buildFaulhaber();
     const shell = loadedShell(ttUrl);
     return shell && buildTt(shell);
   },
-  stance: (props) => yaw(motorModelFor(props).id === 'tt' ? 0 : -QUARTER),
+  stance: (props) => (motorModelFor(props).id === 'tt' ? { euler: [0, 0, isFlipped(props) ? Math.PI : 0] } : yaw(-QUARTER)),
   pins: () => same('plus', 'minus'),
   info: { ...FAULHABER_INFO, ...TT_INFO },
   actuators: SHAFT,

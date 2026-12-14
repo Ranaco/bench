@@ -144,6 +144,11 @@ export interface Shown {
   /** The wires, as drawn: each a jumper in 3D, from pin to pin. */
   readonly wires: readonly WireDoc[];
   readonly selectedWires: readonly string[];
+  /**
+   * W held over the board: the wires there when it went down, stepped aside (out of sight in 3D) so the holes under them
+   * can be pressed. A wire made while it's held isn't one of them.
+   */
+  readonly wiresAside: ReadonlySet<string> | undefined;
   /** Whether the 2D drawing is shown under the models (then every model pin gets a stem down to its pin on it). */
   readonly trace: boolean;
   /** The parts whose pins show as points to wire from: every part's, while a wire is being drawn. */
@@ -288,8 +293,11 @@ type Gesture =
   | { readonly type: 'track'; readonly pointer: number; readonly pcb: string; readonly start: Point; readonly to: Point; readonly on?: string; readonly add: boolean }
   /** Resizing a circuit board by a handle: the edges it moves, to where the pointer is, mm. */
   | { readonly type: 'resize'; readonly pointer: number; readonly board: string; readonly edges: readonly Edge[]; readonly at: Point }
-  /** Drawing a circuit board: from where the drag began to where it is, board points. */
-  | { readonly type: 'draw-board'; readonly pointer: number; readonly kind: BoardKind; readonly from: Point; readonly to: Point }
+  /**
+   * Drawing a circuit board: from where the drag began to where it is, board points; and where the pointer is in the
+   * canvas, pixels (the board's size is shown beside it).
+   */
+  | { readonly type: 'draw-board'; readonly pointer: number; readonly kind: BoardKind; readonly from: Point; readonly to: Point; readonly at: Point }
   | {
       readonly type: 'move';
       /** Everything moving: the whole selection when the pressed part (or circuit board) is in it. */
@@ -460,6 +468,19 @@ function parsePin(key: string | null): PinRef | undefined {
 
 /** How far a drag on a knob's dial goes, in screen pixels, to turn it from one end to the other. */
 const TURN_PIXELS = 200;
+/**
+ * How the buttons along the board's top fit its width (pixels): the 2D/3D switch at the left, the zoom at the right
+ * (wider in 3D, with its turn buttons), the kinds of circuit board between them (styles.css .board-tools). As Chrome
+ * draws them: the kinds 517 px with their names and 176 px without, the zoom 207 px (271 px in 3D), the switch 104 px.
+ * 'wide': the kinds with their names; 'narrow': by their pictures alone; 'tight': a row lower, at the right.
+ */
+function roomAlongTop(width: number, tilted: boolean): 'wide' | 'narrow' | 'tight' {
+  const turnButtons = tilted ? 64 : 0;
+  if (width >= 900 + turnButtons) return 'wide';
+  if (width >= 560 + turnButtons) return 'narrow';
+  return 'tight';
+}
+
 /** How far the turn ring sits outside a part's outline, drawing units. */
 const RING_GAP = 18;
 /** How far PgUp and PgDn raise and lower the selected parts in 3D, mm. */
@@ -628,6 +649,12 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     setPointedAt(undefined);
   }
   const [spaceHeld, setSpaceHeld] = useState(false);
+  const [aside, setAside] = useState<ReadonlySet<string> | undefined>(undefined);
+  const wiresAside = aside !== undefined;
+  const wiresNow = useRef(board.wires);
+  useEffect(() => {
+    wiresNow.current = board.wires;
+  });
   const hovering = useRef(false);
   /** The element the 3D pointer was last shown on, and as what (see `pointAs`). */
   const pointed = useRef<{ readonly element: HTMLElement | SVGElement; readonly cursor: string } | undefined>(undefined);
@@ -735,6 +762,12 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     if (gesture?.type !== 'draw-board') return undefined;
     const drawn = rectBetween(toMm(gesture.from), toMm(gesture.to));
     return { kind: gesture.kind, ...fitBoard(gesture.kind, { ...drawn, x: snapMm(drawn.x), y: snapMm(drawn.y) }) };
+  })();
+  // Its size, beside the pointer as it's dragged out: once it's big enough to be a board (a click draws none).
+  const draftSize = (() => {
+    if (gesture?.type !== 'draw-board' || !boardDraft) return undefined;
+    const drawn = rectBetween(toMm(gesture.from), toMm(gesture.to));
+    return drawn.width >= SMALLEST_DRAWN && drawn.height >= SMALLEST_DRAWN ? { text: describe(boardDraft), at: gesture.at } : undefined;
   })();
   /** The hole pointed at on a circuit board, and where the pointer is in the canvas (pixels): its card goes there. */
   const [holeHover, setHoleHover] = useState<{ readonly board: string; readonly hole: TableHole; readonly at: Point } | undefined>(undefined);
@@ -1067,6 +1100,40 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       window.removeEventListener('blur', away);
     };
   }, []);
+
+  // Hold W over the board and the wires step aside, as a finger pushes jumpers out of the way: a press goes through
+  // them to the hole (or part) beneath. Never through a part: the holes under a chip are under it on a real board too.
+  // The wires made while it's held stay in sight: they're the ones being worked on.
+  useEffect(() => {
+    const isW = (event: globalThis.KeyboardEvent) => event.key === 'w' || event.key === 'W';
+    const down = (event: globalThis.KeyboardEvent) => {
+      if (!isW(event) || event.ctrlKey || event.metaKey || event.altKey || !hovering.current || !boardMayTake(event)) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      setAside((was) => was ?? new Set(wiresNow.current.map((wire) => wire.id)));
+      // A wire was what's under the pointer: now nothing is, until it moves.
+      setHoverModel((model) => (model?.wire === undefined ? model : undefined));
+    };
+    const up = (event: globalThis.KeyboardEvent) => {
+      if (isW(event)) setAside(undefined);
+    };
+    const away = () => {
+      setAside(undefined);
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', away);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', away);
+    };
+  }, []);
+  /** What's under the pointer in 3D: never a wire while they're stepped aside. */
+  const pickAt = (clientX: number, clientY: number): Picked | undefined => {
+    const hit = tilt?.pick(clientX, clientY);
+    return wiresAside && hit?.wire !== undefined ? undefined : hit;
+  };
 
   /**
    * Where a wire end dropped at `point` would land: a pin within reach (pins win,
@@ -1406,13 +1473,13 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       event.currentTarget.setPointerCapture(event.pointerId);
       const at = toDrawing(event);
       setHoleHover(undefined);
-      setGesture({ type: 'draw-board', pointer: event.pointerId, kind: props.drawing, from: at, to: at });
+      setGesture({ type: 'draw-board', pointer: event.pointerId, kind: props.drawing, from: at, to: at, at: onCanvasOf(event) });
       return;
     }
 
     // Tilted, a 3D model under the pointer stands for its part, whatever of the board is drawn beneath it; a wire in 3D
     // for that wire.
-    const hit = tilt?.pick(event.clientX, event.clientY);
+    const hit = pickAt(event.clientX, event.clientY);
     // A pin on the table (of a part with no model) comes before a wire that ends on it: a new wire starts there.
     const pickedWire = element?.closest('[data-pin]') ? undefined : hit?.wire;
     const picked = hit?.wire === undefined ? hit : undefined;
@@ -1752,7 +1819,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       rightPress.current = { ...press, moved: true };
     }
     if (gesture?.type === 'draw-board' && gesture.pointer === event.pointerId) {
-      setGesture({ ...gesture, to: toDrawing(event) });
+      setGesture({ ...gesture, to: toDrawing(event), at: onCanvasOf(event) });
       return;
     }
     if (gesture?.type === 'track' && gesture.pointer === event.pointerId) {
@@ -1882,7 +1949,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     }
     // In 3D, with nothing held: what's under the pointer, so it can show what a press would take hold of.
     if (tilt && !gesture && event.pointerType !== 'touch') {
-      const under = tilt.pick(event.clientX, event.clientY);
+      const under = pickAt(event.clientX, event.clientY);
       // With a part in focus, nothing else is under the pointer as far as the board goes; and the part's own pins
       // aren't for wiring from.
       const picked = props.focus === undefined ? under : onlyFocused(under, props.focus);
@@ -2041,7 +2108,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     // A wire's bend handle is its wire's: whatever else is near it.
     const handled = bendHandle(element?.closest('[data-bend]')?.getAttribute('data-bend') ?? '')?.wire;
     // In 3D, a model stands for its part, and a wire for itself, over whatever is drawn beneath them.
-    const hit = handled === undefined ? tilt?.pick(event.clientX, event.clientY) : undefined;
+    const hit = handled === undefined ? pickAt(event.clientX, event.clientY) : undefined;
     const menuWire = handled ?? hit?.wire;
     if (menuWire !== undefined) {
       if (!includes(selection, 'wire', menuWire)) props.onSelect(only('wire', menuWire));
@@ -2148,6 +2215,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     props.lens === 'xray' && 'xray-on',
     props.focus !== undefined && 'focusing',
     spaceHeld && 'space',
+    wiresAside && 'wires-aside',
     gesture?.type === 'move' && gesture.moved && 'moving',
     props.drawing && 'drawing-board',
     props.cutting !== undefined && 'cutting-strips',
@@ -2166,8 +2234,9 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
 
   return (
     <div
-      className="canvas"
+      className={tilt ? 'canvas tilted' : 'canvas'}
       ref={canvas}
+      data-room={roomAlongTop(camera.size.width, tilt !== undefined)}
       data-hover={hoverWork}
       onPointerEnter={() => {
         hovering.current = true;
@@ -2246,13 +2315,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
             </g>
           )}
 
-          {routes.map(({ wire, d }) => (
-            <path
-              key={wire.id}
-              className={selection.wires.includes(wire.id) ? 'wire-line selected' : onNet?.wires.includes(wire.id) ? 'wire-line on-net' : 'wire-line'}
-              d={d}
-            />
-          ))}
+          {routes.map(({ wire, d }) => {
+            const look = selection.wires.includes(wire.id) ? 'wire-line selected' : onNet?.wires.includes(wire.id) ? 'wire-line on-net' : 'wire-line';
+            // Made while W is held: it stays in sight as the others step aside.
+            return <path key={wire.id} className={aside && !aside.has(wire.id) ? `${look} made-aside` : look} d={d} />;
+          })}
           {routes.map(({ wire, d }) => (
             <path key={wire.id} className="wire-hit" data-wire={wire.id} d={d} aria-label={`Wire ${wire.label}`} />
           ))}
@@ -2351,6 +2418,7 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
         circuitBoards: resizing ? circuitBoards : boards3d,
         wires: shown.wires,
         selectedWires: selection.wires,
+        wiresAside: aside,
         hovered: hoverModel?.wire === undefined ? hoverModel?.part : undefined,
         held: lifted,
         lifter: spinning ? undefined : ringFor?.id,
@@ -2379,6 +2447,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       )}
       {holeHover && holeBoard && <HoleTip board={board} doc={holeBoard} hole={holeHover.hole} sim={sim} at={holeHover.at} />}
 
+      {draftSize && (
+        <div className="size-label" style={{ left: draftSize.at.x + 18, top: draftSize.at.y + 14 }} role="status">
+          {draftSize.text}
+        </div>
+      )}
       {raising && (
         <div className="raise-label" style={{ left: raising.at.x + 18, top: raising.at.y - 12 }} role="status">
           {raising.raised === 0 ? 'On the table' : `${String(raising.raised)} mm above the table`}

@@ -172,7 +172,7 @@ export function parse(line: string): Parsed | undefined {
       return what !== undefined && rest.length > 0 ? { command: { op, what, name: rest.join(' ') } } : fail(text, 'name R1 "Limiter"');
     }
     case 'flip':
-      return rest[0] ? { command: { op, what: rest[0] } } : fail(text, 'flip needs a switch');
+      return rest[0] ? { command: { op, what: rest[0] } } : fail(text, 'flip SW1 (a switch) or flip M2 (a TT motor)');
     case 'wire': {
       const ends = split(rest, 'to');
       return ends ? { command: { op, from: ends[0], to: ends[1] } } : fail(text, 'wire R1.a to BB1 e15');

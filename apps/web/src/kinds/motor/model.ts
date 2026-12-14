@@ -12,6 +12,14 @@ export type MotorModelId = (typeof MOTOR_MODELS)[number]['id'];
 /** The motor a part's saved setting names: the Faulhaber when it names none (every motor before there was a choice). */
 export const motorModelFor = (props: Props) => MOTOR_MODELS.find((m) => m.id === props.model) ?? MOTOR_MODELS[0];
 
+/**
+ * A TT motor flipped upside down: rolled half a turn about its own length, as a robot car's second motor is mounted,
+ * the mirror image of its first. Its output shaft is where it was (it's in the middle of the gearbox's height, and the
+ * roll keeps its place along the motor) but faces the other way, so the same current turns its wheel the other way.
+ * Upright, unless its setting says so; only a TT motor has a way up that matters.
+ */
+export const isFlipped = (props: Props) => props.mount === 'flipped' && motorModelFor(props).id === 'tt';
+
 /** Radians a second in one rpm. */
 export const RPM = (2 * Math.PI) / 60;
 
@@ -42,8 +50,9 @@ export const motor = defineKind<MotorModel, MotorMemo>({
     { id: 'minus', x: 0, y: 60, name: 'minus (−)' },
   ],
   box: { x: -30, y: -60, width: 60, height: 120 }, // out to its circle
-  // A TT motor can have a wheel on its shaft (car/masses.ts WHEEL_ID): none, unless given.
-  defaults: { model: 'faulhaber-1516', wheel: 'none' },
+  // A TT motor can have a wheel on its shaft (car/masses.ts WHEEL_ID): none, unless given. And be mounted upside
+  // down (isFlipped): upright, unless given.
+  defaults: { model: 'faulhaber-1516', wheel: 'none', mount: 'upright' },
   modules: ['motor'],
   create: (label, nodes, props, code) => new code.motor(label, nodes.plus, nodes.minus, motorModelFor(props).spec),
   memo: () => ({ halves: [], spin: undefined }),

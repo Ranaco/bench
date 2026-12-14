@@ -26,6 +26,8 @@ interface Board3dProps {
   /** The circuit boards selected: their slabs glow, as a selected part's model does. */
   readonly selectedBoards: readonly string[];
   readonly selectedWires: readonly string[];
+  /** W held over the board: these wires are out of sight, so the holes under them show (one made since isn't). */
+  readonly wiresAside: ReadonlySet<string> | undefined;
   /** The part whose model is under the pointer. */
   readonly hovered: string | undefined;
   /** Parts being dragged or turned: their models lift off the table. */
@@ -71,7 +73,7 @@ const idsOf = (joined: string): Set<string> => new Set(joined === '' ? [] : join
  * comes with it. It draws only when the camera, the parts, the live circuit or the selection change, never in a loop.
  */
 export default function Board3d(props: Board3dProps) {
-  const { tilt, sim, parts, wires, circuitBoards, selected, selectedBoards, selectedWires, hovered, held, lifter, trace, light, lens, pads, draft, pointed, focus, onStanding } = props;
+  const { tilt, sim, parts, wires, circuitBoards, selected, selectedBoards, selectedWires, wiresAside, hovered, held, lifter, trace, light, lens, pads, draft, pointed, focus, onStanding } = props;
   const holder = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<BoardScene | undefined>(undefined);
   const draw = useRef<() => void>(() => undefined);
@@ -227,6 +229,11 @@ export default function Board3d(props: Board3dProps) {
     scene.setLight(light);
     draw.current();
   }, [scene, light]);
+
+  // W held: the wires step aside, and come back.
+  useEffect(() => {
+    if (scene?.setWiresAside(wiresAside)) draw.current();
+  }, [scene, wiresAside]);
 
   // The lens: for heat, the models and wires change finish, and change back.
   useEffect(() => {

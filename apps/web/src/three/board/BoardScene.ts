@@ -327,6 +327,13 @@ export class BoardScene {
   private readonly layout = new WireLayout();
   private colours = new Map<string, string>();
   private readonly wireLayer = new THREE.Group();
+  /**
+   * The wires' tubes, and the dots riding them: out of sight while the wires are stepped aside (setWiresAside). The
+   * wire being drawn and the pins' points stay, in the wire layer beside them; so do the wires made since.
+   */
+  private readonly tubes = new THREE.Group();
+  /** While the wires are stepped aside: the ones that are (those there when they were), each out of sight. */
+  private aside: ReadonlySet<string> | undefined;
   private readonly wire3d = new Map<string, Wire3d>();
   /** Each wire's route along the table, end to end: for its bend handles. */
   private readonly routes = new Map<string, readonly Point[]>();
@@ -404,7 +411,8 @@ export class BoardScene {
     this.settled.visible = false;
     // Wires are all over the board: there's no one place to judge them out of sight from (and no need to work one out).
     this.settled.frustumCulled = false;
-    this.wireLayer.add(this.settled, this.contacts, this.blobs, this.dots, this.padDots, this.draftLine);
+    this.tubes.add(this.settled, this.dots);
+    this.wireLayer.add(this.tubes, this.contacts, this.blobs, this.padDots, this.draftLine);
     this.scene.add(this.wireLayer, this.batchLayer, this.cableLayer);
 
     this.stems = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: STEM, transparent: true, opacity: 0.85 }));
@@ -615,6 +623,30 @@ export class BoardScene {
     this.light = light;
     this.sun.intensity = light.intensity;
     this.fitShadow();
+  }
+
+  /**
+   * Steps these wires aside (W held over the board), so the holes under them can be seen and pressed: their tubes go
+   * out of sight, and their shadows with them. A wire made while they're aside isn't one of them: it's drawn on its
+   * own, in sight. Undefined: they're all back. True if that changed anything.
+   */
+  setWiresAside(aside: ReadonlySet<string> | undefined): boolean {
+    if (aside === this.aside) return false;
+    this.aside = aside;
+    this.tubes.visible = aside === undefined;
+    for (const [id, drawn] of this.wire3d) if (drawn.own) this.layerOf(id).add(drawn.own);
+    this.shadowsStale = true;
+    return true;
+  }
+
+  /** Whether a wire was made while the others are stepped aside: it stays in sight, drawn on its own. */
+  private madeAside(id: string): boolean {
+    return this.aside !== undefined && !this.aside.has(id);
+  }
+
+  /** Where a wire drawn on its own goes: in with the other tubes, unless it was made while they're stepped aside. */
+  private layerOf(id: string): THREE.Group {
+    return this.madeAside(id) ? this.wireLayer : this.tubes;
   }
 
   /**
@@ -1055,12 +1087,12 @@ export class BoardScene {
     }
     const before = this.dots.count;
     if (points.length > this.dots.instanceMatrix.count) {
-      this.wireLayer.remove(this.dots);
+      this.tubes.remove(this.dots);
       this.dots.geometry.dispose();
       (this.dots.material as THREE.Material).dispose();
       this.dots = dotMesh(points.length * 2);
       (this.dots.material as THREE.MeshBasicMaterial).color.set(this.glowColour());
-      this.wireLayer.add(this.dots);
+      this.tubes.add(this.dots);
     }
     const matrix = new THREE.Matrix4();
     // A dot is a little wider than the wire it rides: through x-ray, than the copper (and nearly twice it, to be seen).
@@ -1840,14 +1872,16 @@ export class BoardScene {
         this.undraw(drawn);
         drawn.changed = false;
       }
-      if (loose && !drawn.own) {
+      // Made while the others are stepped aside, it's drawn on its own too: they're out of sight, it isn't.
+      const alone = loose || this.madeAside(wire.id);
+      if (alone && !drawn.own) {
         drawn.own = new THREE.Mesh(tubeGeometry(drawn.tube), this.wireFinish());
         drawn.own.castShadow = true;
         drawn.own.receiveShadow = true;
         drawn.own.frustumCulled = false;
         drawn.own.name = wire.id;
-        this.wireLayer.add(drawn.own);
-      } else if (!loose) {
+        this.layerOf(wire.id).add(drawn.own);
+      } else if (!alone) {
         // Joining the settled ones (again, or for the first time): their mesh is made anew.
         this.undraw(drawn);
         this.settledStale = true;
@@ -1960,9 +1994,9 @@ export class BoardScene {
         drawn.glow = new THREE.Mesh(tubeGeometry(drawn.tube), material);
         drawn.glow.frustumCulled = false;
         drawn.glow.name = `${id} selected`;
-        this.wireLayer.add(drawn.glow);
+        this.tubes.add(drawn.glow);
       } else if (!selected && drawn.glow) {
-        this.wireLayer.remove(drawn.glow);
+        this.tubes.remove(drawn.glow);
         drawn.glow.geometry.dispose();
         drawn.glow.material.dispose();
         drawn.glow = undefined;
@@ -1975,7 +2009,7 @@ export class BoardScene {
   private undraw(drawn: Wire3d): void {
     for (const mesh of [drawn.own, drawn.glow]) {
       if (!mesh) continue;
-      this.wireLayer.remove(mesh);
+      mesh.removeFromParent();
       mesh.geometry.dispose();
       mesh.material.dispose();
     }

@@ -3,7 +3,7 @@ import { formatSI } from '../../format';
 import { MotorSymbol } from '../simple-symbols';
 import { amps, volts, type KindView } from '../view';
 import { WHEEL_ID } from '../../car/masses';
-import { MOTOR_MODELS, motorModelFor } from './model';
+import { isFlipped, MOTOR_MODELS, motorModelFor } from './model';
 import { motorSheet } from './sheet';
 import { Shaft } from './shaft';
 
@@ -30,6 +30,19 @@ export const motorView: KindView = {
           value={part.props.wheel === WHEEL_ID ? WHEEL_ID : 'none'}
           onChange={(wheel) => {
             onProp(part.id, 'wheel', wheel);
+          }}
+        />
+      )}
+      {motorModelFor(part.props).id === 'tt' && (
+        <Segmented
+          label="Mounted"
+          options={[
+            { value: 'upright', label: 'Upright', detail: 'as it comes' },
+            { value: 'flipped', label: 'Flipped', detail: 'upside down' },
+          ]}
+          value={isFlipped(part.props) ? 'flipped' : 'upright'}
+          onChange={(mount) => {
+            onProp(part.id, 'mount', mount);
           }}
         />
       )}
@@ -90,6 +103,7 @@ export const motorView: KindView = {
   overWarning: (part) => `Turning faster than it’s built to (${rpm(motorModelFor(part.props).spec.maxRpm)} inside).`,
   sheet: (props) => motorSheet(props),
   Symbol: MotorSymbol,
-  label: (part) => [part.label, motorModelFor(part.props).board],
+  // Its symbol is the same either way up: a flipped one says so under it.
+  label: (part) => [part.label, isFlipped(part.props) ? `${motorModelFor(part.props).board} · flipped` : motorModelFor(part.props).board],
   Actuator: Shaft,
 };

@@ -1081,7 +1081,7 @@ export const THE_CAR: Lesson = {
       id: 'build',
       title: 'Build the car',
       detail:
-        'Draw a Car chassis (Parts → Circuit boards), about 220 × 140 mm: whatever you put on it rides on it. A Steering axle at its front. Two motors at its back, each set to the TT gear motor with a 65 mm wheel (in its Inspector), turned so their shafts point out to the sides: one turned 90°, the other 270°, mirror images, as a real car’s are. Down its middle, a breadboard, as a real robot car has: the ESP32 in it, turned to lie along it with a row of pins either side of the middle channel, and a Motor driver across the channel too. A servo by the axle and a 4 × AA pack, on the chassis. Then wire it. The pack’s + to the ESP32’s 5V pin, the driver’s VMOT and the servo’s V+, and its − to the GND of all three. The driver’s VCC to 3V3 and STBY to GPIO5; AIN1, AIN2 and PWMA to GPIO21, 19 and 18 (as in Lesson 8), and BIN1, BIN2 and PWMB to GPIO16, 17 and 4; the left motor across AO1 and AO2, the right one across BO1 and BO2; the servo’s signal to GPIO13. Unplug the ESP32’s USB cable: a car can’t trail one. Open the Drive window (Windows → Drive) to see it.',
+        'Draw a Car chassis (Parts → Circuit boards), about 220 × 140 mm: whatever you put on it rides on it. A Steering axle at its front. Two motors at its back, each set to the TT gear motor with a 65 mm wheel (in its Inspector), both turned the same way, so their shafts point out to the sides and the two wheels line up, and the right one Flipped upside down (Mounted, in its Inspector): mirror images, as a real car’s are. Down its middle, a breadboard, as a real robot car has: the ESP32 in it, turned to lie along it with a row of pins either side of the middle channel, and a Motor driver across the channel too. The ESP32 is wide: it covers every hole but one row, so only one side’s pins have a free hole beside them. Seat it with that row along its 3V3 side, the side the car’s wires go to; the holes by its other side’s pins are under the board, as on a real breadboard. A servo by the axle and a 4 × AA pack, on the chassis. Then wire it. The pack’s + to the ESP32’s 5V pin, the driver’s VMOT and the servo’s V+, and its − to the GND of all three. The driver’s VCC and STBY to 3V3 (STBY HIGH: always awake); AIN1, AIN2 and PWMA to GPIO32, 33 and 25, and BIN1, BIN2 and PWMB to GPIO26, 27 and 14, all on the 3V3 side (a wire in the way of a hole? hold W over the board and wires step aside); the left motor across AO1 and AO2, the right one across BO1 and BO2; the servo’s signal to GPIO13. Unplug the ESP32’s USB cable: a car can’t trail one. Open the Drive window (Windows → Drive) to see it.',
       passes: (state) => {
         const car = theCar(state);
         if (!car || !car.vehicle.drives || car.plan.problems.length > 0) return false;
@@ -1108,7 +1108,7 @@ export const THE_CAR: Lesson = {
       id: 'straight',
       title: 'Drive a metre straight',
       detail:
-        'Now the motors. In setup(), pinMode() each of the driver’s pins as an OUTPUT, and STBY HIGH. In loop(), both forwards, as in Lesson 8: AIN1 HIGH, AIN2 LOW, PWMA HIGH, and the same for B. Put the servo back to 90. In the Drive window, Put it back (that starts your program again from the top), and watch. Guess first: does it go straight? The right motor is turned the other way round, so the same signals turn its wheel backwards, and the car goes round in circles. Swap BIN1 and BIN2 in your program, not the wires: that’s how every robot car is fixed. Then trim the steering: write(90) puts the arm at 87°, not 90° (Lesson 10), and 3° is enough to curve. Find the write() that runs it straight for a metre.',
+        'Now the motors. In setup(), pinMode() each of the driver’s six pins as an OUTPUT (STBY is on 3V3, so nothing to do there). In loop(), both forwards, as in Lesson 8: AIN1 HIGH, AIN2 LOW, PWMA HIGH, and the same for B. Put the servo back to 90. In the Drive window, Put it back (that starts your program again from the top), and watch. Guess first: does it go straight? The right motor is upside down, so the same signals turn its wheel backwards, and the car goes round in circles. Swap BIN1 and BIN2 in your program, not the wires: that’s how every robot car is fixed. Then trim the steering: write(90) puts the arm at 87°, not 90° (Lesson 10), and 3° is enough to curve. The library makes its pulses in steps of 19.5 µs, about 3.5° of the arm, so no write() puts it at exactly 90°: find the one that runs it straight for a metre. (Or give it finer steps: steering.setTimerWidth(16); before attach(), and write(90) is 90°.)',
       passes: (state) => {
         const car = theCar(state);
         if (!car) return false;
@@ -1120,7 +1120,7 @@ export const THE_CAR: Lesson = {
       id: 'wall',
       title: 'Into the wall',
       detail:
-        'Let it run on into the far wall. Guess first: pushing against the wall, will its motors stall and draw their 1.6 A? Select a motor and see. About 280 mA, and the Drive window says its wheels are spinning: the tyres slip first. A tyre can only push as hard as the floor lets it, its grip times the weight on it, and that’s far less than a stalled TT motor would push. It’s why a robot that runs into something spins its wheels, and why its weight matters.',
+        'Let it run on into the far wall. Guess first: pushing against the wall, will its motors stall and draw their 1.6 A? Select a motor and see. About 300 mA, and the Drive window says its wheels are spinning: the tyres slip first. A tyre can only push as hard as the floor lets it, its grip times the weight on it, and that’s far less than a stalled TT motor would push. It’s why a robot that runs into something spins its wheels, and why its weight matters.',
       passes: (state) => {
         const car = theCar(state);
         if (!car?.vehicle.touching) return false;
@@ -1143,7 +1143,7 @@ export const THE_CAR: Lesson = {
     },
   ],
   outro:
-    'A car is its parts working together, and you’ve written most of them: the motor, the driver’s logic, the servo and its steering. A real one curves because its servo isn’t quite centred, spins a motor backwards because it’s mounted the other way round, and spins its wheels against a wall because its tyres slip before its motors stall: all fixed in the program, not the wiring. Next, a remote: a second ESP32 with a thumbstick, talking to the car by radio.',
+    'A car is its parts working together, and you’ve written most of them: the motor, the driver’s logic, the servo and its steering. A real one curves because its servo isn’t quite centred, spins a motor backwards because it’s mounted upside down, and spins its wheels against a wall because its tyres slip before its motors stall: all fixed in the program, not the wiring. Next, a remote: a second ESP32 with a thumbstick, talking to the car by radio.',
 };
 
 export const LESSONS: readonly Lesson[] = [LIGHT_AN_LED, SWITCHES_AND_BUTTONS, A_KNOB, CAPACITORS, TRANSISTORS, MICROCONTROLLER, MOTORS, DIRECTION, POWER, STEERING, THE_CAR];

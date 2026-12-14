@@ -11,3 +11,5 @@ bench.assistant.local.json
 .env*
 # Python keeps compiled copies of the probe scripts beside them.
 __pycache__/
+# Bench Hologram's page, built for the phone app (apps/web/vite.hologram.config.mjs).
+dist-hologram/

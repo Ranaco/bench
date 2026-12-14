@@ -90,7 +90,7 @@ export function choreograph(command: BoardCommand, before: Board, after: Board):
       const part = labelled(before, command.what);
       const doc = layoutOf(before).boards.find((one) => one.label.toLowerCase() === command.what.toLowerCase());
       const where = part ? at(part) : doc ? mm({ x: doc.x + doc.width / 2, y: doc.y + doc.height / 2 }) : undefined;
-      const verb = { turn: 'Turning', set: 'Setting', name: 'Naming', flip: 'Sliding', unplug: 'Unplugging' }[command.op];
+      const verb = { turn: 'Turning', set: 'Setting', name: 'Naming', flip: part?.kind === 'motor' ? 'Flipping' : 'Sliding', unplug: 'Unplugging' }[command.op];
       return { caption: `${verb} ${command.what}`, beats: where ? [{ kind: 'go', to: where }, { kind: 'tap' }] : [] };
     }
     case 'delete': {

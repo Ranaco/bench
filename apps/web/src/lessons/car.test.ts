@@ -1,6 +1,6 @@
 /**
  * Lesson 11, The car, played the way a learner would: a car built on a chassis (an ESP32 off USB on a 4 × AA pack, a
- * driver, two TT motors with wheels, the right one mirror-mounted, a servo and a steering axle), then programs that
+ * driver, two TT motors with wheels, the right one flipped upside down, a servo and a steering axle), then programs that
  * turn its wheels, drive it straight (once the right motor is flipped in code and the servo trimmed), into the wall,
  * and round the cone and back.
  */
@@ -36,7 +36,7 @@ function carBoard({ usb = 'unplugged' }: { usb?: string } = {}) {
   };
   add('axle', 'axle', 185, 70);
   add('left', 'motor', 45, 25, 90, { model: 'tt', wheel: WHEEL_ID });
-  add('right', 'motor', 45, 115, 270, { model: 'tt', wheel: WHEEL_ID });
+  add('right', 'motor', 45, 115, 90, { model: 'tt', wheel: WHEEL_ID, mount: 'flipped' });
   add('servo', 'servo', 150, 70);
   add('chip', 'esp32', 110, 70, 0, { usb });
   add('driver', 'driver', 80, 70);
@@ -52,13 +52,13 @@ function carBoard({ usb = 'unplugged' }: { usb?: string } = {}) {
   wire('pack', 'minus', 'servo', 'gnd');
   wire('chip', 'v3', 'driver', 'vcc');
   wire('chip', 'gnd2', 'driver', 'gnd');
-  wire('chip', 'gpio5', 'driver', 'stby');
-  wire('chip', 'gpio21', 'driver', 'ain1');
-  wire('chip', 'gpio19', 'driver', 'ain2');
-  wire('chip', 'gpio18', 'driver', 'pwma');
-  wire('chip', 'gpio16', 'driver', 'bin1');
-  wire('chip', 'gpio17', 'driver', 'bin2');
-  wire('chip', 'gpio4', 'driver', 'pwmb');
+  wire('chip', 'v3', 'driver', 'stby');
+  wire('chip', 'gpio32', 'driver', 'ain1');
+  wire('chip', 'gpio33', 'driver', 'ain2');
+  wire('chip', 'gpio25', 'driver', 'pwma');
+  wire('chip', 'gpio26', 'driver', 'bin1');
+  wire('chip', 'gpio27', 'driver', 'bin2');
+  wire('chip', 'gpio14', 'driver', 'pwmb');
   wire('left', 'plus', 'driver', 'ao1');
   wire('left', 'minus', 'driver', 'ao2');
   wire('right', 'plus', 'driver', 'bo1');
@@ -68,7 +68,8 @@ function carBoard({ usb = 'unplugged' }: { usb?: string } = {}) {
 }
 
 const { HIGH, LOW, OUTPUT } = arduino;
-const DRIVER_PINS = [5, 21, 19, 18, 16, 17, 4];
+/** AIN1, AIN2, PWMA, BIN1, BIN2, PWMB: on the ESP32's 3V3 side, the one with free holes beside it. */
+const DRIVER_PINS = [32, 33, 25, 26, 27, 14];
 
 /** The left motor's and the right one's way: 1 forwards, −1 backwards, 0 off; with the right one flipped in code, or not. */
 function motors(left: number, right: number, flipped: boolean) {
@@ -77,18 +78,17 @@ function motors(left: number, right: number, flipped: boolean) {
     arduino.digitalWrite(in2, way < 0 ? HIGH : LOW);
     arduino.digitalWrite(pwm, way === 0 ? LOW : HIGH);
   };
-  set(21, 19, 18, left);
-  set(16, 17, 4, flipped ? -right : right);
+  set(32, 33, 25, left);
+  set(26, 27, 14, flipped ? -right : right);
 }
 
-/** A program: the servo on GPIO13 over the SG90's own range, the driver's pins outputs and STBY on, then `each`. */
+/** A program: the servo on GPIO13 over the SG90's own range, the driver's pins outputs (its STBY is on 3V3), then `each`. */
 function program(each: (steering: arduino.Servo) => Promise<void> | void): Program {
   const steering = new arduino.Servo();
   return {
     setup() {
       steering.attach(13, 1000, 2000);
       for (const pin of DRIVER_PINS) arduino.pinMode(pin, OUTPUT);
-      arduino.digitalWrite(5, HIGH);
     },
     loop: () => each(steering),
   };

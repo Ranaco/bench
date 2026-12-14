@@ -352,6 +352,7 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
                   lifter={shown.lifter}
                   wires={shown.wires}
                   selectedWires={shown.selectedWires}
+                  wiresAside={shown.wiresAside}
                   trace={shown.trace}
                   light={view.light}
                   lens={view.lens}

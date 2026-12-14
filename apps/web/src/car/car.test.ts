@@ -21,15 +21,15 @@ function put(board: Board, kind: PartKind, x: number, y: number, rotation: Rotat
 /**
  * A 220 × 140 mm chassis facing right (+x): its axle at the front, the motors at its back, left (up the screen) and
  * right, both turned a quarter so their shafts point across the car, the right one mirror-mounted (turned the other
- * way) or not; a 4 × AA pack across both motors, so they run as soon as it's built.
+ * way, or flipped upside down) or not; a 4 × AA pack across both motors, so they run as soon as it's built.
  */
-function car({ mirrored = false, servo = true, wired = true } = {}) {
+function car({ mirrored = false, flipped = false, servo = true, wired = true } = {}) {
   let board = addCircuitBoard(EMPTY_BOARD, 'chassis', { x: 0, y: 0, width: 220, height: 140 }).board;
   const axle = put(board, 'axle', 185, 70);
   board = axle.board;
   const left = put(board, 'motor', 45, 25, 90, { model: 'tt', wheel: WHEEL_ID });
   board = left.board;
-  const right = put(board, 'motor', 45, 115, mirrored ? 270 : 90, { model: 'tt', wheel: WHEEL_ID });
+  const right = put(board, 'motor', 45, 115, mirrored ? 270 : 90, { model: 'tt', wheel: WHEEL_ID, mount: flipped ? 'flipped' : 'upright' });
   board = right.board;
   const battery = put(board, 'battery', 110, 70, 0, { supply: '4aa' });
   board = battery.board;
@@ -72,6 +72,39 @@ describe('A car on the board', () => {
     const plan = carOf(car({ mirrored: true }).board);
     const signs = plan?.wheels.filter((wheel) => wheel.role === 'driven').map((wheel) => wheel.sign);
     expect(signs).toEqual([1, -1]);
+  });
+
+  it('mounts a flipped motor as a real car does: its wheel in line with the other’s, driving the car backwards', () => {
+    const { board, left, right } = car({ flipped: true });
+    const plan = carOf(board);
+    if (!plan) throw new Error('no car');
+    expect(plan.problems).toEqual([]);
+    const wheels = new Map(plan.wheels.map((wheel) => [wheel.part, wheel]));
+    // Both shafts 19.3 mm behind their motors' middles: one line across the car, where turning it 270° puts it 38.6
+    // mm out of line.
+    expect(wheels.get(right)?.at.x).toBeCloseTo(wheels.get(left)?.at.x ?? Infinity, 9);
+    expect(wheels.get(right)?.at.y).toBeCloseTo(-0.045 - 0.0193, 6);
+    expect([wheels.get(left)?.sign, wheels.get(right)?.sign]).toEqual([1, -1]);
+    const turned = new Map(carOf(car({ mirrored: true }).board)?.wheels.map((wheel) => [wheel.part, wheel]));
+    expect((turned.get(right)?.at.x ?? 0) - (turned.get(left)?.at.x ?? 0)).toBeCloseTo(0.0386, 6);
+  });
+
+  it('only turns on the spot with one motor flipped, until its wires or its program turn it back', () => {
+    const sim = new BoardSim();
+    sim.sync(car({ flipped: true }).board);
+    run(sim, 1);
+    const car0 = sim.getSnapshot().vehicle;
+    expect(Math.abs(car0?.spin ?? 0)).toBeGreaterThan(1);
+    expect(car0?.distance ?? 0).toBeLessThan(0.3);
+  });
+
+  it('says a motor faces across the car without saying it has no wheel', () => {
+    let board = car({ servo: false, wired: false }).board;
+    const right = board.parts.filter((part) => part.kind === 'motor')[1];
+    board = { ...board, parts: board.parts.map((part) => (part.id === right.id ? { ...part, rotation: 0 } : part)) };
+    const problems = carOf(board)?.problems.join(' ') ?? '';
+    expect(problems).toMatch(/wheel faces across the car/);
+    expect(problems).not.toMatch(/No motor on it has a wheel|Only one driven wheel/);
   });
 
   it('says what it lacks to drive', () => {
