@@ -235,16 +235,43 @@ function poseCar(built: BuiltCar, sim: BoardSim): void {
   for (const rider of built.riders) rider.kind.update?.(rider.model, rider.part, snapshot.parts[rider.part.id]);
 }
 
-/** Where the camera is: behind and above the car, following it; straight down on the room; or wherever you turn it. */
+/**
+ * How low Look around goes, from straight down: about 14° above level at the lowest, so the camera stays above the
+ * floor and mostly sees over the room's walls (100 mm) to the car.
+ */
+const LOWEST_LOOK = Math.PI * 0.42;
+
+/**
+ * Where the camera is: behind and above the car, following it; straight down on the room; or wherever you turn it.
+ * Looking around, it's aimed at the car once, from where it was; after that it's carried along as far as the car
+ * moves, so how you've turned, zoomed and panned it stays yours while the car drives off.
+ */
 function CameraRig({ mode, sim }: { readonly mode: Camera; readonly sim: BoardSim }) {
-  const { camera } = useThree();
+  const { camera, invalidate } = useThree();
   const controls = useRef<CameraControls>(null);
   const smooth = useRef<THREE.Vector3 | undefined>(undefined);
+  // Where the car was when the view last moved with it; undefined until Look around has aimed at it.
+  const followed = useRef<THREE.Vector3 | undefined>(undefined);
+  useEffect(() => {
+    followed.current = undefined;
+  }, [mode]);
   useFrame((_, delta) => {
     const pose = sim.getSnapshot().vehicle?.pose;
     const car = new THREE.Vector3((pose?.x ?? 1.5) * 1000, 40, -(pose?.y ?? 1) * 1000);
     if (mode === 'orbit') {
-      void controls.current?.setTarget(car.x, car.y, car.z, true);
+      const look = controls.current;
+      if (!look) return;
+      if (followed.current === undefined) {
+        void look.setLookAt(camera.position.x, camera.position.y, camera.position.z, car.x, car.y, car.z, false);
+        followed.current = car;
+        invalidate();
+        return;
+      }
+      if (car.equals(followed.current)) return;
+      const target = look.getTarget(new THREE.Vector3(), true).add(car).sub(followed.current);
+      void look.moveTo(target.x, target.y, target.z, false);
+      followed.current = car;
+      invalidate();
       return;
     }
     if (mode === 'top') {
@@ -259,7 +286,7 @@ function CameraRig({ mode, sim }: { readonly mode: Camera; readonly sim: BoardSi
     camera.position.copy(smooth.current);
     camera.lookAt(car);
   });
-  return mode === 'orbit' ? <CameraControls ref={controls} makeDefault minDistance={150} maxDistance={4000} /> : null;
+  return mode === 'orbit' ? <CameraControls ref={controls} makeDefault minDistance={150} maxDistance={4000} maxPolarAngle={LOWEST_LOOK} /> : null;
 }
 
 /** Keeps drawing while the simulation moves on: a frame each time it says something changed. */

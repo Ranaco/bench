@@ -60,6 +60,7 @@ import { boardMayTake } from './keys';
 import { MM_PER_UNIT, UNITS_PER_MM } from '../three/board/scale';
 import { boxOf, CATALOG, GRID, mountedFootprint, pinAt, snap } from './catalog';
 import { boardRoutesWithin, draftRoute } from './detour';
+import { capTravel } from '../kinds/joystick/model';
 import { VIEWS } from '../kinds/views';
 import { turnOf } from '../kinds/knob/model';
 import { liveTarget, measure, type MeterState, type ProbeTarget, type Tool } from './meter';
@@ -397,10 +398,12 @@ type Gesture =
       readonly type: 'stick';
       readonly part: string;
       readonly pointer: number;
-      /** Where the press was, in screen pixels, so it pushes the same at any zoom. */
-      readonly startX: number;
-      readonly startY: number;
-      /** The part's turn on the board, degrees: a drag right on screen is the stick's own right only unturned. */
+      /** Where its cap was taken hold of, on the board: in 3D on the level it was held at, whichever way it's seen. */
+      readonly start: Point;
+      readonly height: number;
+      /** How far across the board the drag goes to push it all the way: as far as its cap, so it stays under the pointer. */
+      readonly travel: number;
+      /** The part's turn on the board, degrees: a drag along the board's x is the stick's own right only unturned. */
       readonly rotation: number;
     }
   | {
@@ -481,8 +484,12 @@ function parsePin(key: string | null): PinRef | undefined {
 
 /** How far a drag on a knob's dial goes, in screen pixels, to turn it from one end to the other. */
 const TURN_PIXELS = 200;
-/** How far a thumbstick's cap is dragged, in screen pixels, to push it all the way. */
-const STICK_PIXELS = 60;
+/**
+ * The least a thumbstick's cap is dragged on screen to push it all the way, pixels. Its cap goes only about 6 mm true
+ * size: zoomed far out, a drag that small is too fine to push it part way, so the drag gets this much room (and the
+ * cap falls behind the pointer). Any nearer, the cap stays under the pointer.
+ */
+const STICK_MIN_PIXELS = 12;
 /**
  * How the buttons along the board's top fit its width (pixels): the 2D/3D switch at the left, the zoom at the right
  * (wider in 3D, with its turn buttons), the kinds of circuit board between them (styles.css .board-tools). As Chrome
@@ -1683,7 +1690,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       if (!(includes(selection, 'part', actuator) && size(selection) === 1)) props.onSelect(only('part', actuator));
-      setGesture({ type: 'stick', part: actuator, pointer: event.pointerId, startX: event.clientX, startY: event.clientY, rotation: knob.rotation });
+      const height = picked?.height ?? 0;
+      const start = toLevel(event, height);
+      const trueSize = mountedFootprint(knob) !== undefined || (tilt !== undefined && drawnAs(actuator) !== 'plain');
+      const travel = Math.max(capTravel(trueSize), STICK_MIN_PIXELS / scaleAt(start));
+      setGesture({ type: 'stick', part: actuator, pointer: event.pointerId, start, height, travel, rotation: knob.rotation });
       return;
     }
     if (actuator && knob?.kind === 'knob' && !additive) {
@@ -1946,10 +1957,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       return;
     }
     if (gesture?.type === 'stick' && gesture.pointer === event.pointerId) {
-      // Into the stick's own frame: its right, and away from its header (up the screen, unturned).
+      // Into the stick's own frame: its right, and away from its header (up the board, unturned).
+      const at = toLevel(event, gesture.height);
       const angle = (-gesture.rotation * Math.PI) / 180;
-      const dx = (event.clientX - gesture.startX) / STICK_PIXELS;
-      const dy = -(event.clientY - gesture.startY) / STICK_PIXELS;
+      const dx = (at.x - gesture.start.x) / gesture.travel;
+      const dy = -(at.y - gesture.start.y) / gesture.travel;
       props.onStick(gesture.part, dx * Math.cos(angle) + dy * Math.sin(angle), -dx * Math.sin(angle) + dy * Math.cos(angle));
       return;
     }

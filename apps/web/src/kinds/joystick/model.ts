@@ -1,4 +1,6 @@
 import { Thumbstick } from '@bench/engine';
+import { UNITS_PER_MM } from '../../three/board/scale';
+import { ADAFRUIT512 } from '../../three/joystick/adafruit512';
 import { defineKind } from '../kind';
 
 /**
@@ -23,6 +25,18 @@ export const STICK_BODY = { left: -60, right: 60, top: -76, bottom: 40 } as cons
 
 /** Its cap, at rest: where you take hold of it, and how far it goes pushed all the way. */
 export const STICK_CAP = { x: 0, y: -22, r: 20, travel: 18 } as const;
+
+/** How far its cap moves across, mm, true size, pushed all the way: its stem tilting ADAFRUIT512.tilt from the dome's middle. */
+export const STICK_TRAVEL_MM =
+  (ADAFRUIT512.domeHigh.mm + ADAFRUIT512.stemHigh.mm) * Math.sin((ADAFRUIT512.tilt.mm * Math.PI) / 180);
+
+/**
+ * How far its cap moves across pushed all the way, in drawing units: on its symbol, or true size (its footprint on a
+ * circuit board, or its model in 3D). A drag on the cap goes as far, so the cap stays under the pointer.
+ */
+export function capTravel(trueSize: boolean): number {
+  return trueSize ? STICK_TRAVEL_MM * UNITS_PER_MM : STICK_CAP.travel;
+}
 
 export const joystick = defineKind<Thumbstick>({
   kind: 'joystick',
