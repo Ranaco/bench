@@ -24,6 +24,7 @@ import { MM_PER_UNIT, UNITS_PER_MM } from '../board/scale';
 import { slabFor } from '../board/slabs';
 import type { Model3d } from '../core/model';
 import { wheelMesh, WHEEL_RADIUS, WHEEL_WIDTH } from '../car/wheel';
+import { YouPanel } from './YouPanel';
 
 type Camera = 'chase' | 'top' | 'orbit';
 
@@ -276,6 +277,8 @@ export default function DriveView({ board, sim }: { readonly board: Board; reado
   const snapshot = useSyncExternalStore(sim.subscribe, sim.getSnapshot);
   const vehicle = snapshot.vehicle;
   const motors = plan?.wheels.filter((wheel) => wheel.role === 'driven') ?? [];
+  // Any ESP32 not riding the car is in your hand: a remote.
+  const remotes = plan ? Object.values(snapshot.programs).filter((program) => !plan.riders.includes(program.chip)) : [];
 
   return (
     <div className="drive">
@@ -343,6 +346,7 @@ export default function DriveView({ board, sim }: { readonly board: Board; reado
           </button>
         </div>
       </div>
+      {plan && remotes.length > 0 && <YouPanel sim={sim} snapshot={snapshot} remotes={remotes} />}
     </div>
   );
 }

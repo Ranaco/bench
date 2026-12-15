@@ -1,12 +1,16 @@
 import { TICK, type Circuit } from '../circuit';
+import type { Air } from './air';
 import type { Machine } from './machine';
 
 /**
  * Several microcontrollers on one circuit, each running its own program: one solve per tick for them all, then each
  * program that's due runs against what its own pins read. What any of them writes takes effect from the next tick,
- * for all of them alike, so none sees another's writes early.
+ * for all of them alike, so none sees another's writes early. The same goes for the air: what one sends in a tick
+ * arrives for the next.
  */
 export class Machines {
+  /** The air between the chips, if Bench has set one up: carries their ESP-NOW messages. */
+  air: Air | undefined;
   private pending = 0;
   private readonly chips = new Set<Machine>();
   /** Counts changes to the chips, so a step partway through can tell the board has changed under it. */
@@ -46,6 +50,9 @@ export class Machines {
       for (const chip of chips) {
         if (this.chips.has(chip)) await chip.afterTick(converged);
       }
+      const still = chips.filter((chip) => this.chips.has(chip));
+      if (this.air) this.air.deliver(still);
+      else for (const chip of still) chip.sendNowhere();
     }
   }
 }

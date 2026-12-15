@@ -44,7 +44,13 @@ export type SessionCommand =
   | { readonly op: 'say'; readonly text: string }
   | { readonly op: 'wait'; readonly ms: number }
   /** The car on the chassis back where it started, standing still (the Drive window's Put it back). */
-  | { readonly op: 'putback' };
+  | { readonly op: 'putback' }
+  /** Where you stand with the remote (the Drive window's You): metres from where the car starts, and walls between. */
+  | { readonly op: 'walk'; readonly metres: number; readonly walls: number }
+  /** A thumbstick pushed to (x, y), each −1 to 1: as a hand holds it, not an edit. */
+  | { readonly op: 'push'; readonly what: string; readonly x: number; readonly y: number }
+  /** A push button or a thumbstick pressed and held, or let go (a stick let go springs back to the middle too). */
+  | { readonly op: 'press'; readonly what: string; readonly down: boolean };
 
 /** Commands about the app: its projects and lessons, and where it is. */
 export type AppCommand =
@@ -76,4 +82,6 @@ export const GRAMMAR: readonly string[] = [
   'track PCB1 USB1.vbus to R1.a [via X,Y …] [width 0.5]',
   'plug BANK1 into USB1 [flipped] · unplug BANK1',
   'read [R1] · checks · select R1 W2 · show [R1] · undo · redo · say "…" · wait 500ms · put back (the car, to its start)',
+  'push JS1 0.5,-1 (a thumbstick: x right, y away, each −1 to 1) · press S1 | press JS1 (held) · let go S1 | let go JS1',
+  'walk 150m [2 walls] (you, with the remote, that far from the car: 0.5 to 400 m, 0 to 4 walls)',
 ];

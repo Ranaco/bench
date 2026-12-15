@@ -39,6 +39,7 @@ const TAB_NAMES: Readonly<Record<ModuleId, string>> = {
   regulator: 'Regulator',
   servo: 'Servo',
   axle: 'Axle',
+  radio: 'Radio',
 };
 
 /** What's open in the editor: its text, its file, and whether it can be changed. */

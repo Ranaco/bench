@@ -19,6 +19,8 @@ export const USB_CABLE_OHMS = 2 * conductorOhms(COPPER, 1, awgArea(28), 25);
 export interface ChipSpec {
   /** What it draws while it runs, A… */
   readonly runningAmps: number;
+  /** …and with its radio on, listening, A… */
+  readonly listeningAmps: number;
   /** …at this supply, V. */
   readonly atVolts: number;
   /** Its supply falling below this resets it: the brownout detector, V. */
@@ -31,11 +33,14 @@ export interface ChipSpec {
  * The ESP32 chip on a DevKitC. Its draw is from the ESP32 Series Datasheet v5.3, Table "Power Consumption by Power
  * Modes": 30 to 68 mA with both cores at 240 MHz and the radio off (Modem-sleep). An Arduino loop() keeps a core busy,
  * so Bench takes the top, 68 mA, and draws it as the resistance that takes 68 mA at 3.3 V: a simplification, so it
- * falls as its supply sags. The brownout level is the ESP32 Technical Reference Manual v5.9's level 0, 2.43 V, which
+ * falls as its supply sags. With Wi-Fi on, the same table's "Wi-Fi/BT Rx and listening" is 95 to 100 mA for the whole
+ * chip, and Bench takes the top again, 100 mA; sending is 240 mA, but only for the fraction of a millisecond a short
+ * ESP-NOW message takes, so Bench leaves it out. The brownout level is the ESP32 Technical Reference Manual v5.9's level 0, 2.43 V, which
  * ESP-IDF and Arduino set by default. The boot time is Bench's estimate: Espressif doesn't publish one.
  */
 export const ESP32_CHIP: ChipSpec = {
   runningAmps: 0.068,
+  listeningAmps: 0.1,
   atVolts: 3.3,
   brownoutVolts: 2.43,
   bootSeconds: 0.3,
@@ -75,6 +80,8 @@ export class Esp32 implements Part {
   power: ChipPower | undefined;
   /** How many times its supply has sagged below the brownout level while it ran. */
   brownouts = 0;
+  /** Its radio on, listening: it draws ESP32_CHIP.listeningAmps instead. Set by the program's Machine. */
+  radioOn = false;
   /** When it started running this time, s: when the board first ran, or last finished starting up. */
   bootedAt = 0;
   private startsAt = 0;
@@ -118,7 +125,7 @@ export class Esp32 implements Part {
       this.usbDiode ??= new Diode(this.name, vbus, this.v5, DIODES_BAT760);
       this.usbDiode.stamp(s);
     }
-    s.conductance(this.vdd, this.gnd, ESP32_CHIP.runningAmps / ESP32_CHIP.atVolts);
+    s.conductance(this.vdd, this.gnd, (this.radioOn ? ESP32_CHIP.listeningAmps : ESP32_CHIP.runningAmps) / ESP32_CHIP.atVolts);
     // The board's other GND pins: the same ground, joined by its copper.
     for (const ground of this.grounds) s.voltageSource(ground, this.gnd, 0);
     for (const gpio of this.pins.values()) gpio.stamp(s);

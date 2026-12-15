@@ -3,11 +3,13 @@
  * (the caller turns and places it, and scales it to the board's units). The colours stand in for the real parts' (the
  * 3D models have the measured ones); the sizes are the footprint's, from the datasheets.
  */
+import type { ReactNode } from 'react';
 import type { PartKind } from '../builder/board';
 import { bandsFor } from '../bands';
 import type { Props } from '../kinds/kind';
 import { UNITS_PER_MM } from '../three/board/scale';
 import { BOB15100, BOB_ROW } from '../three/usbcbreakout/bob15100';
+import { ADAFRUIT512, STICK_OUT, STICK_ROW } from '../three/joystick/adafruit512';
 import type { BodyShape, Footprint } from './footprints';
 
 interface FootprintViewProps {
@@ -18,12 +20,14 @@ interface FootprintViewProps {
   readonly loose?: readonly string[];
   /** How far it's turned, clockwise: what it prints is kept the right way up (KiCad's "keep upright"). */
   readonly rotation?: number;
+  /** Drawn over it, in the same millimetres: what you take hold of (a thumbstick's cap). */
+  readonly overlay?: ReactNode;
 }
 
 /** A leg's dot, mm: smaller on a part with small pads (a USB-C socket's, 1 mm apart), so the dots stay apart. */
 const legRadius = (footprint: Footprint, loose: boolean) => (footprint.pad === undefined ? (loose ? 0.8 : 0.45) : footprint.pad * (loose ? 0.6 : 0.3));
 
-export function FootprintView({ kind, props, footprint, loose = [], rotation = 0 }: FootprintViewProps) {
+export function FootprintView({ kind, props, footprint, loose = [], rotation = 0, overlay }: FootprintViewProps) {
   const legs = [...Object.entries(footprint.pins), ...(footprint.extraLegs ?? []).map((leg) => ['', leg] as const)];
   return (
     <g className={`footprint fp-${kind}`} transform={`scale(${String(UNITS_PER_MM)})`}>
@@ -33,6 +37,7 @@ export function FootprintView({ kind, props, footprint, loose = [], rotation = 0
       {legs.map(([pin, leg], i) => (
         <circle key={i} className={loose.includes(pin) ? 'fp-leg loose' : 'fp-leg'} cx={leg.x} cy={leg.y} r={legRadius(footprint, loose.includes(pin))} />
       ))}
+      {overlay}
     </g>
   );
 }
@@ -128,9 +133,60 @@ function Body({ kind, props, body, rotation }: { readonly kind: PartKind; readon
       ) : null;
     case 'usbcbreakout':
       return body.type === 'rect' ? <Breakout body={body} rotation={rotation} /> : null;
+    case 'joystick':
+      return <StickBoard rotation={rotation} />;
     default:
       return shapeOf(body, 'fp-body fp-dark');
   }
+}
+
+/**
+ * Adafruit's thumbstick breakout from above (three/joystick/adafruit512.ts): its board, corners cut, its four mounting
+ * holes, its labels, and the stick's dome. Its cap is drawn over it, wherever it's pushed (kinds/joystick).
+ */
+function StickBoard({ rotation }: { readonly rotation: number }) {
+  const a = ADAFRUIT512;
+  const half = a.side.mm / 2;
+  const cut = a.chamfer.mm;
+  const cy = -STICK_OUT;
+  const s = String;
+  const outline = [
+    [-half + cut, -half],
+    [half - cut, -half],
+    [half, -half + cut],
+    [half, half - cut],
+    [half - cut, half],
+    [-half + cut, half],
+    [-half, half - cut],
+    [-half, -half + cut],
+  ]
+    .map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${s(x)},${s(y + cy)}`)
+    .join(' ');
+  const holeAt = half - a.mountIn.mm;
+  const facing = (((rotation - 90) % 360) + 360) % 360;
+  const flipped = facing >= 90 && facing < 270;
+  return (
+    <g>
+      <path className="fp-body fp-adafruit" d={`${outline} Z`} />
+      {[-1, 1].flatMap((sx) =>
+        [-1, 1].map((sy) => <circle key={`${s(sx)}${s(sy)}`} className="fp-hole" cx={sx * holeAt} cy={cy + sy * holeAt} r={a.mountHole.mm / 2} />),
+      )}
+      {/* The pots' and the button's housings, peeping out from under the dome: Y's towards the header, X's to the left. */}
+      <rect className="fp-dark" x={-a.potWide.mm / 2} y={cy + a.potPins.mm - a.potDeep.mm} width={a.potWide.mm} height={a.potDeep.mm} />
+      <rect className="fp-dark" x={-a.potPins.mm} y={cy - a.potWide.mm / 2} width={a.potDeep.mm} height={a.potWide.mm} />
+      <rect className="fp-white" x={-a.potWide.mm / 2} y={cy - a.potPins.mm} width={a.potWide.mm} height={a.potDeep.mm} />
+      <circle className="fp-dark" cx={0} cy={cy} r={a.dome.mm / 2} />
+      {/* Each pin's name printed beside it, reading up from the pin, as the board has them. */}
+      {STICK_ROW.map((name, i) => {
+        const x = (i - (STICK_ROW.length - 1) / 2) * a.pitch.mm;
+        return (
+          <text key={name} className="fp-silk" dominantBaseline="central" textAnchor={flipped ? 'end' : 'start'} transform={`translate(${s(x)} -1.3) rotate(${flipped ? '90' : '-90'})`}>
+            {name}
+          </text>
+        );
+      })}
+    </g>
+  );
 }
 
 /**

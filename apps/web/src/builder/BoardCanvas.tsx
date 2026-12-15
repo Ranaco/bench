@@ -205,6 +205,8 @@ interface BoardCanvasProps {
   readonly onPress: (id: string, down: boolean) => void;
   /** Turns a knob to `turn`, 0 to 1. A whole drag is one undo step. */
   readonly onTurn: (id: string, turn: number) => void;
+  /** Pushes a thumbstick to (x, y), each −1 to 1, for as long as it's dragged; (0, 0) lets it go. Not an edit. */
+  readonly onStick: (id: string, x: number, y: number) => void;
   /** Turns a part to face a given way: the 3D view's turn ring, once it's let go. */
   readonly onRotate: (id: string, rotation: Rotation) => void;
   /** Raises parts off the table by some millimetres, or lowers them: the 3D view's raise handle, or PgUp and PgDn. */
@@ -391,6 +393,17 @@ type Gesture =
       readonly start: Point;
     }
   | {
+      /** A thumbstick's cap being pushed: it follows the pointer, and springs back when it's let go. */
+      readonly type: 'stick';
+      readonly part: string;
+      readonly pointer: number;
+      /** Where the press was, in screen pixels, so it pushes the same at any zoom. */
+      readonly startX: number;
+      readonly startY: number;
+      /** The part's turn on the board, degrees: a drag right on screen is the stick's own right only unturned. */
+      readonly rotation: number;
+    }
+  | {
       /** A knob's dial being turned: dragging up or right turns it clockwise, towards pin 3. */
       readonly type: 'turn';
       readonly part: string;
@@ -468,6 +481,8 @@ function parsePin(key: string | null): PinRef | undefined {
 
 /** How far a drag on a knob's dial goes, in screen pixels, to turn it from one end to the other. */
 const TURN_PIXELS = 200;
+/** How far a thumbstick's cap is dragged, in screen pixels, to push it all the way. */
+const STICK_PIXELS = 60;
 /**
  * How the buttons along the board's top fit its width (pixels): the 2D/3D switch at the left, the zoom at the right
  * (wider in 3D, with its turn buttons), the kinds of circuit board between them (styles.css .board-tools). As Chrome
@@ -1664,6 +1679,13 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
     const actuator = picked ? (picked.actuator ? picked.part : undefined) : element?.closest('[data-actuator]')?.getAttribute('data-actuator');
     // A knob's dial: dragged to turn it.
     const knob = actuator ? parts.get(actuator) : undefined;
+    if (actuator && knob?.kind === 'joystick' && !additive) {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      if (!(includes(selection, 'part', actuator) && size(selection) === 1)) props.onSelect(only('part', actuator));
+      setGesture({ type: 'stick', part: actuator, pointer: event.pointerId, startX: event.clientX, startY: event.clientY, rotation: knob.rotation });
+      return;
+    }
     if (actuator && knob?.kind === 'knob' && !additive) {
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -1923,6 +1945,14 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       setGesture({ type: 'wire', from, pointer: event.pointerId, start: gesture.start, at: point, target: landingAt(point, from, event), moved: true });
       return;
     }
+    if (gesture?.type === 'stick' && gesture.pointer === event.pointerId) {
+      // Into the stick's own frame: its right, and away from its header (up the screen, unturned).
+      const angle = (-gesture.rotation * Math.PI) / 180;
+      const dx = (event.clientX - gesture.startX) / STICK_PIXELS;
+      const dy = -(event.clientY - gesture.startY) / STICK_PIXELS;
+      props.onStick(gesture.part, dx * Math.cos(angle) + dy * Math.sin(angle), -dx * Math.sin(angle) + dy * Math.cos(angle));
+      return;
+    }
     if (gesture?.type === 'turn' && gesture.pointer === event.pointerId) {
       const travel = event.clientX - gesture.startX - (event.clientY - gesture.startY);
       const turn = Math.round(Math.min(1, Math.max(0, gesture.from + travel / TURN_PIXELS)) * 1000) / 1000;
@@ -2064,6 +2094,11 @@ export function BoardCanvas({ ref, ...props }: BoardCanvasProps) {
       return;
     }
     if (gesture?.type === 'turn' && gesture.pointer === event.pointerId) {
+      setGesture(undefined);
+      return;
+    }
+    if (gesture?.type === 'stick' && gesture.pointer === event.pointerId) {
+      props.onStick(gesture.part, 0, 0);
       setGesture(undefined);
       return;
     }
@@ -2626,7 +2661,7 @@ function PartView(props: {
   const outline = partBox(part);
   const { name } = CATALOG[part.kind];
   const box = boxOf(part);
-  const { Actuator } = VIEWS[part.kind];
+  const { Actuator, FootprintActuator } = VIEWS[part.kind];
   // On a circuit board, a part is drawn as itself, true size; off one, as its symbol. Its outline hugs it closer.
   const footprint = mountedFootprint(part);
   const pad = part.onBoard === undefined ? 8 : 3;
@@ -2659,7 +2694,14 @@ function PartView(props: {
       <g transform={placeAt(part)}>
         <rect className="part-hit" x={box.x} y={box.y} width={box.width} height={box.height} />
         {footprint ? (
-          <FootprintView kind={part.kind} props={part.props} footprint={footprint} loose={props.loose} rotation={part.rotation} />
+          <FootprintView
+            kind={part.kind}
+            props={part.props}
+            footprint={footprint}
+            loose={props.loose}
+            rotation={part.rotation}
+            overlay={FootprintActuator && <FootprintActuator part={part} sim={sim} />}
+          />
         ) : (
           <>
             <PartSymbol kind={part.kind} />

@@ -47,6 +47,7 @@ export const CLASS_NAMES: Readonly<Record<ModuleId, string>> = {
   regulator: 'Regulator',
   servo: 'ServoMotor',
   axle: 'SteeringAxle',
+  radio: 'RadioLink',
 };
 
 /** The modules a module's code builds parts of: built first, so it can use them. */
@@ -70,6 +71,8 @@ const LEGACY_MODULES: Readonly<Partial<Record<string, ModuleId>>> = {
   '../lesson-10-steering/servo': 'servo',
   '../lesson-11-car/axle': 'axle',
   '../parts/axle': 'axle',
+  '../lesson-12-remote/radio': 'radio',
+  '../parts/radio': 'radio',
   '../parts/battery': 'battery',
   '../parts/diode': 'diode',
   '../parts/resistor': 'resistor',

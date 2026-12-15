@@ -10,6 +10,7 @@ import { Dock } from './Dock';
 import { openWindow, type Mode, type WindowId } from './layout';
 import { ShowWindowContext } from './show';
 import { WindowsMenu } from './WindowsMenu';
+import { useStickKeys } from '../builder/stickKeys';
 
 /** A lesson with no circuit boards of its own. */
 const NO_BOARDS: readonly BoardKind[] = [];
@@ -71,6 +72,8 @@ export function Workspace({
   const boards = lesson ? (lesson.boards ?? NO_BOARDS) : ALL_BOARD_KINDS;
   const session = useSessionState(source, lesson?.parts ?? PALETTE, boards);
   const progress = useLessonProgress(lesson, session.sim, session.board, session.meter);
+  // The arrows push the board's thumbstick while nothing's picked (they nudge what is).
+  useStickKeys(session.board, session.selection.parts.length === 0 && session.selection.boards.length === 0, session.stick);
   const narrow = useMediaQuery(NARROW);
   const [api, setApi] = useState<DockviewApi | undefined>(undefined);
   // The stacked layout closes the dock: forget its controls, so going wide again waits for the new dock's.

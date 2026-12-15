@@ -173,6 +173,26 @@ export function parse(line: string): Parsed | undefined {
     }
     case 'flip':
       return rest[0] ? { command: { op, what: rest[0] } } : fail(text, 'flip SW1 (a switch) or flip M2 (a TT motor)');
+    case 'walk': {
+      const match = /^(\d+(?:\.\d+)?)\s*m$/i.exec(rest[0] ?? '');
+      const walls = rest.length > 1 ? /^(\d)$/.exec(rest[1] ?? '') : null;
+      if (!match || (rest.length > 1 && (!walls || !/^walls?$/i.test(rest[2] ?? '')))) return fail(text, 'walk 150m [2 walls]');
+      return { command: { op, metres: Number(match[1]), walls: walls ? Number(walls[1]) : 0 } };
+    }
+    case 'push': {
+      const what = rest.shift();
+      const [x, y] = (rest.join('') || '').split(',').map(Number);
+      return what !== undefined && Number.isFinite(x) && Number.isFinite(y) && Math.abs(x) <= 1 && Math.abs(y) <= 1
+        ? { command: { op, what, x, y } }
+        : fail(text, 'push JS1 X,Y, each from −1 to 1: x right, y away from its header');
+    }
+    case 'press':
+    case 'hold':
+      return rest[0] ? { command: { op: 'press', what: rest[0], down: true } } : fail(text, 'press S1 (a push button or a thumbstick)');
+    case 'release':
+      return rest[0] ? { command: { op: 'press', what: rest[0], down: false } } : fail(text, 'release S1');
+    case 'let':
+      return rest[0]?.toLowerCase() === 'go' && rest[1] ? { command: { op: 'press', what: rest[1], down: false } } : fail(text, 'let go S1');
     case 'wire': {
       const ends = split(rest, 'to');
       return ends ? { command: { op, from: ends[0], to: ends[1] } } : fail(text, 'wire R1.a to BB1 e15');

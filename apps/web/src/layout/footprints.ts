@@ -20,6 +20,7 @@ import { EG1218 } from '../three/switch/eg1218';
 import { TL1105 } from '../three/button/tl1105';
 import { CASE as TO92 } from '../three/transistor/to92';
 import { BOB15100, BOB_PINS } from '../three/usbcbreakout/bob15100';
+import { ADAFRUIT512, STICK_OUT, STICK_PIN_IDS } from '../three/joystick/adafruit512';
 import { PITCH } from './breadboard';
 
 /** What's drawn of a part's body from above. */
@@ -184,6 +185,13 @@ export function footprintOf(kind: PartKind, props: Props): Footprint | undefined
     // SparkFun's USB-C Breakout (BOB-15100), from its board file: six header pins in a row, CC2 first, 1.27 mm in from
     // the board's edge; the board 12.7 mm deep behind them, its socket's mouth at the far edge (FootprintView draws it
     // reaching 1.3 mm past). Its symbol has its pins along its bottom and its socket at the top, as here.
+    // Adafruit's thumbstick breakout (product 512), from its board file: five header pins in a row, Vcc first, 2.54 mm
+    // in from the board's edge; the board 38.1 mm square behind them, the stick in its middle.
+    case 'joystick':
+      return {
+        pins: row(STICK_PIN_IDS),
+        body: { type: 'rect', width: ADAFRUIT512.side.mm, height: ADAFRUIT512.side.mm, at: { x: 0, y: -STICK_OUT } },
+      };
     case 'usbcbreakout':
       return {
         pins: row(BOB_PINS),

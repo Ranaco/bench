@@ -59,6 +59,7 @@ export const FINISHES = {
   paper: { color: '#cdbf9f', metalness: 0, roughness: 0.85, standIn: true, source: 'an illustration: no paper is measured' },
   phenolic: { color: '#6e4b2c', metalness: 0, roughness: 0.75, standIn: true, source: 'an illustration: no board material is measured' },
   greenMask: { color: '#003700', metalness: 0, roughness: 0.45, standIn: true, source: 'Pololu’s 3D model of its TB6612FNG carrier, the board’s colour' },
+  blueMask: { color: '#1d5fc4', metalness: 0, roughness: 0.45, standIn: true, source: 'an illustration: Adafruit’s blue, by eye from its photo of the board; this blue isn’t measured' },
   redMask: { color: '#a4161e', metalness: 0, roughness: 0.45, standIn: true, source: 'an illustration: SparkFun’s boards are red; this red isn’t measured' },
   ceramic: { color: '#ff9d36', metalness: 0, roughness: 0.6, standIn: true, source: 'Pololu’s 3D model of its TB6612FNG carrier, its capacitors’ colour' },
   // An alkaline cell's anode is zinc powder in a gel, which nothing measures: a grey to tell it from the cathode.

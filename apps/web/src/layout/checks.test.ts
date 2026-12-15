@@ -33,6 +33,20 @@ describe('the checks on a circuit board', () => {
     expect(check.detail).toMatch(/Column 10, rows A–E/);
   });
 
+  it('find a wire into a hole under a part’s body, and nothing for one beside it', () => {
+    const stick = place(breadboard(), 'joystick');
+    // Its header in row J, its 38 mm board over the rows above.
+    const seated = placeWhere(stick.board, stick.id, holePoint(stick.board, 'j18'));
+    expect(seated.parts.find((p) => p.id === stick.id)?.onBoard).toBeDefined();
+    const resistor = place(seated, 'resistor', -300, 300);
+    const clear = intoHole(resistor.board, { part: resistor.id, pin: 'a' }, 'j40');
+    expect(boardChecks(clear)).toEqual([]);
+    const under = intoHole(clear, { part: resistor.id, pin: 'b' }, 'e18');
+    const [check] = boardChecks(under);
+    expect(check.title).toBe('A wire goes into e18, under JS1');
+    expect(check.parts[0]).toBe(stick.id);
+  });
+
   it('find a battery whose ends meet through a strip: shorted', () => {
     const battery = place(breadboard(), 'battery', -300, 300);
     let board = intoHole(battery.board, { part: battery.id, pin: 'plus' }, 'a20');

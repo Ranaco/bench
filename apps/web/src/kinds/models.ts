@@ -11,6 +11,7 @@ import { junction } from './junction/model';
 import { hole } from './hole/model';
 import type { KindModel } from './kind';
 import { knob } from './knob/model';
+import { joystick } from './joystick/model';
 import { led } from './led/model';
 import { motor } from './motor/model';
 import { powerbank } from './powerbank/model';
@@ -30,6 +31,7 @@ export const KINDS: Readonly<Record<PartKind, KindModel>> = {
   switch: slideSwitch,
   button,
   knob,
+  joystick,
   capacitor,
   transistor,
   diode,

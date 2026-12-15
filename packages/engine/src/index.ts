@@ -8,6 +8,7 @@ export { Led, RED_LED, type LedSpec } from './models/led/default';
 export { QUARTER_WATT, Resistor, type ResistorSpec } from './parts/resistor';
 export { Supply } from './parts/supply';
 export { USB_C, USB_VBUS, UsbCBreakout, UsbCPlugLead, UsbCReceptacle, UsbCSource } from './parts/usb-c';
+export { ADAFRUIT_512, Thumbstick, type ThumbstickPins, type ThumbstickSpec } from './parts/thumbstick';
 export { SLIDE_SWITCH, Switch, TACT_SWITCH, type SwitchSpec } from './models/switch/default';
 export { SlideSwitch, type Side } from './parts/slide-switch';
 export { KNOB_10K, Potentiometer, type PotSpec } from './models/potentiometer/default';
@@ -19,6 +20,7 @@ export { Esp32, ESP32_CHIP, USB_CABLE_OHMS, USB_VOLTS, type BoardPower, type Chi
 export { Diode, DIODES_BAT760, VISHAY_1N4007, type DiodeSpec } from './parts/diode';
 export { ServoMotor, TOWERPRO_SG90, type ServoMode, type ServoSpec } from './parts/servo';
 export { STARTER_AXLE, SteeringAxle, type AxleSpec, type Steered } from './parts/axle';
+export { ESP32_RADIO, RadioLink, type RadioPath, type RadioSpec } from './parts/radio';
 export {
   GRAVITY,
   Vehicle,
@@ -59,6 +61,7 @@ export {
   type RegulatorModel,
   type ServoModel,
   type AxleModel,
+  type RadioModel,
   type MotorModel,
   type ElectrolyticModel,
   type Esp32Model,
@@ -75,9 +78,11 @@ export {
 export { DEFAULTS } from './models/defaults';
 export { buildCode, CLASS_NAMES, CodeError, compile, loadModule, loadProgram, type ModuleSource } from './code/loader';
 export { adcMillivolts, adcReading, type AdcUnit } from './program/adc';
-export { BROWNOUT_MESSAGE, Machine, type Averages, type FloatingRead, type PinAverage, type ProgramTransport } from './program/machine';
+export { BROWNOUT_MESSAGE, Machine, type Averages, type FloatingRead, type PinAverage, type ProgramTransport, type RadioLog, RADIO_RECENT } from './program/machine';
+export { Air, FADING_DB, NEAREST, type Antenna, type Hearing, type Places } from './program/air';
+export { addressFor, BROADCAST } from './program/address';
 export { Machines } from './program/machines';
-export { FRESH, isDue, ProgramRunner, type Program, type RunnerState, type Snapshot, type Writes } from './program/runner';
+export { FRESH, isDue, ProgramRunner, type Delivery, type Program, type RadioWrites, type RunnerState, type Snapshot, type Writes } from './program/runner';
 export { ProgramMistake } from './program/arduino';
 export * as arduino from './program/arduino';
 export * as yourProgram from './lesson-6-microcontroller/program';

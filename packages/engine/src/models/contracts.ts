@@ -13,6 +13,7 @@ import type { PotSpec } from './potentiometer/default';
 import type { Inside, TransistorSpec } from './transistor/default';
 import type { MotorSpec } from './motor/default';
 import type { AxleSpec, Steered } from '../parts/axle';
+import type { RadioPath, RadioSpec } from '../parts/radio';
 import type { ChannelInputs, DriverPins, DriverSpec, Outputs } from './driver/default';
 import type { RegulatorMode, RegulatorSpec } from './regulator/default';
 import type { BoardPower, ChipPower } from '../parts/esp32';
@@ -174,6 +175,13 @@ export interface AxleModel extends Part {
   steer(servoAngle: number): Steered;
 }
 
+/** The radio link between two ESP32s (not a part in the circuit: Bench's air asks it about each message). */
+export interface RadioModel {
+  readonly spec: RadioSpec;
+  /** The signal's strength where it's heard, dBm, along `path`. */
+  strength(path: RadioPath): number;
+}
+
 export interface GpioModel extends Part {
   readonly pin: Node;
   readonly spec: GpioSpec;
@@ -195,6 +203,8 @@ export interface Esp32Model extends Part {
   readonly regulator: RegulatorModel;
   /** Running, reset or starting up; undefined until the board's first step. */
   readonly power: ChipPower | undefined;
+  /** Its radio on, listening, as it is once a program starts Wi-Fi: it draws more. Set by the program's Machine. */
+  radioOn: boolean;
   /** How many times its supply has sagged below the brownout level while it ran. */
   readonly brownouts: number;
   /** When it started running this time, s. */
@@ -242,6 +252,7 @@ export interface ModuleClasses {
   regulator: new (name: string, input: Node, output: Node, gnd: Node, spec?: RegulatorSpec) => RegulatorModel;
   servo: new (name: string, vplus: Node, gnd: Node, signal: Node, spec?: ServoSpec, start?: number) => ServoModel;
   axle: new (name: string, spec?: AxleSpec) => AxleModel;
+  radio: new (name: string, spec?: RadioSpec) => RadioModel;
   gpio: new (name: string, pin: Node, vdd: Node, gnd: Node, spec?: GpioSpec) => GpioModel;
   esp32: new (
     name: string,
@@ -282,6 +293,7 @@ export const MODULES: readonly ModuleId[] = [
   'regulator',
   'servo',
   'axle',
+  'radio',
 ];
 
 /** Cell specs, for code that builds a battery from one. */

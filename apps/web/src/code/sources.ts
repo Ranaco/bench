@@ -20,6 +20,7 @@ import driverText from '../../../../packages/engine/src/models/driver/default.ts
 import regulatorText from '../../../../packages/engine/src/models/regulator/default.ts?raw';
 import servoText from '../../../../packages/engine/src/parts/servo.ts?raw';
 import axleText from '../../../../packages/engine/src/parts/axle.ts?raw';
+import radioText from '../../../../packages/engine/src/parts/radio.ts?raw';
 import ledStub from '../../../../packages/engine/src/lesson-1-light-an-led/led.ts?raw';
 import switchStub from '../../../../packages/engine/src/lesson-2-switches/switch.ts?raw';
 import potentiometerStub from '../../../../packages/engine/src/lesson-3-knob/potentiometer.ts?raw';
@@ -31,6 +32,7 @@ import driverStub from '../../../../packages/engine/src/lesson-8-direction/drive
 import regulatorStub from '../../../../packages/engine/src/lesson-9-power/regulator.ts?raw';
 import servoStub from '../../../../packages/engine/src/lesson-10-steering/servo.ts?raw';
 import axleStub from '../../../../packages/engine/src/lesson-11-car/axle.ts?raw';
+import radioStub from '../../../../packages/engine/src/lesson-12-remote/radio.ts?raw';
 import programStub from '../../../../packages/engine/src/lesson-6-microcontroller/program.ts?raw';
 
 /**
@@ -55,6 +57,7 @@ export const DEFAULT_SOURCES: Readonly<Record<ModuleId, string>> = {
   regulator: regulatorText,
   servo: servoText,
   axle: axleText,
+  radio: radioText,
 };
 
 /** Where each of Bench's defaults is written, in Bench's own code: change one there and it changes everywhere. */
@@ -76,6 +79,7 @@ export const DEFAULT_FILES: Readonly<Record<ModuleId, string>> = {
   regulator: 'packages/engine/src/models/regulator/default.ts',
   servo: 'packages/engine/src/parts/servo.ts',
   axle: 'packages/engine/src/parts/axle.ts',
+  radio: 'packages/engine/src/parts/radio.ts',
 };
 
 /** The parts you write in lessons, and the lesson that introduces each. */
@@ -91,6 +95,7 @@ export const LESSON_MODULES = {
   regulator: 'power',
   servo: 'steering',
   axle: 'car',
+  radio: 'remote',
 } as const satisfies Partial<Record<ModuleId, string>>;
 
 export type LessonModule = keyof typeof LESSON_MODULES;
@@ -110,6 +115,7 @@ export const STUB_SOURCES: Readonly<Record<LessonModule, string>> = {
   regulator: regulatorStub,
   servo: servoStub,
   axle: axleStub,
+  radio: radioStub,
 };
 
 /** What Lesson 6's ESP32 starts with. */

@@ -2877,6 +2877,29 @@ kbd {
 }
 
 /* SparkFun's boards are red: a stand-in colour, as all of these are. */
+.fp-adafruit {
+  /* Adafruit's blue, by eye from its photo of the board: a stand-in. */
+  fill: #1d5fc4;
+}
+
+.fp-white {
+  fill: #e9e7dc;
+}
+
+.stick-cap.pressed {
+  fill: var(--faint);
+}
+
+.fp-stick-cap {
+  fill: #6b6d70;
+  stroke: #3a3b3d;
+  stroke-width: 0.4px;
+}
+
+.fp-stick-cap.pressed {
+  fill: #55575a;
+}
+
 .fp-sparkfun {
   fill: #a4161e;
 }
@@ -6169,6 +6192,61 @@ a.lesson-card:active {
 
 .drive-note {
   padding-left: 10px;
+}
+
+.drive-you {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  display: grid;
+  gap: 6px;
+  width: min(340px, calc(100% - 16px));
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgb(15 16 19 / 78%);
+  font-size: 12px;
+}
+
+.drive-you-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+.drive-you-row > span:first-child {
+  color: var(--muted, #9a9aa0);
+}
+
+.drive-you-row output {
+  font-family: var(--mono, monospace);
+}
+
+.drive-you-row input[type='range'] {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+.drive-you-walls {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 4px;
+}
+
+.drive-you-walls button {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+}
+
+.drive-you-reach {
+  margin: 0;
+  color: var(--muted, #9a9aa0);
+}
+
+.drive-you-says {
+  margin: 0;
+  font-family: var(--mono, monospace);
 }
 
 .drive-buttons {

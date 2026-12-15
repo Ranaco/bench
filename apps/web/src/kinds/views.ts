@@ -7,6 +7,7 @@ import { diodeView } from './diode/view';
 import { driverView } from './driver/view';
 import { esp32View } from './esp32/view';
 import { knobView } from './knob/view';
+import { joystickView } from './joystick/view';
 import { ledView } from './led/view';
 import { motorView } from './motor/view';
 import { powerbankView } from './powerbank/view';
@@ -31,6 +32,7 @@ export const VIEWS: Readonly<Record<PartKind, KindView>> = {
   switch: switchView,
   button: buttonView,
   knob: knobView,
+  joystick: joystickView,
   capacitor: capacitorView,
   transistor: transistorView,
   diode: diodeView,

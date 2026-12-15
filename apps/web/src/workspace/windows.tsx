@@ -297,6 +297,7 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
         onReplace={replace}
         onFlip={session.flip}
         onPress={session.press}
+        onStick={session.stick}
         onTurn={(id, turn) => {
           session.setProp(id, 'turn', turn);
         }}
@@ -1103,7 +1104,7 @@ function StatusCard({ sim }: { readonly sim: BoardSim }) {
       : missing
         ? {
             eyebrow: 'Your turn',
-            title: `${missing.part} needs its model`,
+            title: missing.method === 'strength' ? 'Your radio link needs writing' : `${missing.part} needs its model`,
             tone: 'turn' as const,
             body: (
               <YourTurn

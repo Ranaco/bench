@@ -44,6 +44,8 @@ export interface PartReading {
   readonly servo: ServoReading | undefined;
   /** For a steering axle: how far each front wheel is turned, and what turns them. */
   readonly axle: AxleReading | undefined;
+  /** For a thumbstick: where it's pushed, whether it's pressed in, and what its two outputs read. */
+  readonly stick: StickReading | undefined;
   /** For an LED: how many times it's come on since it was placed (or the board was loaded). */
   readonly flips: number | undefined;
   /** For an LED: seconds it's been glowing without a break (at least the faintest current its datasheet plots). */
@@ -115,6 +117,8 @@ export interface ChipReading {
   readonly readout: ChipReadout | undefined;
   /** Where its power comes from, and what the chip is doing with it. */
   readonly power: ChipPowerReading;
+  /** Its radio, while a program runs on it. */
+  readonly radio: RadioReading | undefined;
 }
 
 /** An ESP32 board's power: its 5V pin, its regulator, and whether the chip runs. */
@@ -162,9 +166,46 @@ export interface MeterReadout {
 }
 
 /** The program on the board's ESP32: what it's printed, and whether it's running. */
+/** What a chip's radio is doing, as its program has it. */
+export interface RadioReading {
+  /** Wi-Fi on (the radio listening, the chip drawing more), and ESP-NOW started. */
+  readonly wifi: boolean;
+  readonly espnow: boolean;
+  /** Its address. */
+  readonly mac: string;
+  /** Since the program last started: messages sent, how many of those its peers said they got, and messages heard. */
+  readonly sent: number;
+  readonly delivered: number;
+  readonly heard: number;
+  /** The last message it heard: who from, how strong (dBm), and when (s, the circuit's time). */
+  readonly last: { readonly from: string; readonly rssi: number; readonly at: number } | undefined;
+  /** Of the messages it sent in the last second, how many there are, and how many got there. */
+  readonly lastSecond: { readonly sent: number; readonly delivered: number };
+  /** ADC2 pins it read while Wi-Fi had them: each read gave 0. */
+  readonly blocked: readonly number[];
+}
+
+/** Where "you" are, for a chip that isn't on the car: how far from where the car starts, m, and how many walls between. */
+export interface You {
+  readonly metres: number;
+  readonly walls: number;
+}
+
+/** The air between the board's chips. */
+export interface AirReading {
+  readonly you: You;
+  /** Your radio link's strength() failed, or isn't written yet: nothing gets through. */
+  readonly failed: string | undefined;
+  readonly unwritten: boolean;
+  /** How far your radio link says a message from your hand reaches the car, m, in the open and through walls. */
+  readonly reach: { readonly open: number; readonly walls: number } | undefined;
+}
+
 export interface ProgramReading {
   /** The ESP32's part id. */
   readonly chip: string;
+  /** Its radio. */
+  readonly radio: RadioReading;
   readonly serial: string;
   /** Why it stopped, once it has: a mistake in it, or it got stuck. */
   readonly failure: string | undefined;
@@ -251,6 +292,16 @@ export interface ServoReading {
   readonly starved: boolean;
 }
 
+export interface StickReading {
+  /** Where it's pushed: x from −1 (left) to 1 (right), y from −1 (towards its header) to 1 (away); 0 at rest. */
+  readonly x: number;
+  readonly y: number;
+  readonly pressed: boolean;
+  /** Xout and Yout, from its GND pin, V. */
+  readonly xVolts: number;
+  readonly yVolts: number;
+}
+
 export interface AxleReading {
   /** Each front wheel's angle, degrees: + turns the car to its left. */
   readonly left: number;
@@ -318,6 +369,8 @@ export interface BoardSnapshot {
   readonly pace: number;
   /** The program on each of the board's ESP32s, by the chip's part id. */
   readonly programs: Readonly<Record<string, ProgramReading>>;
+  /** The air between the chips: where you are, and whether your radio link works. */
+  readonly air: AirReading;
   /** The first ESP32's program, if there is one: for anything that only needs one. */
   readonly program: ProgramReading | undefined;
   /** While a program is switching pins, what the Inspector shows: everything averaged as a meter would. */

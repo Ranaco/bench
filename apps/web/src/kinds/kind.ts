@@ -6,7 +6,7 @@
 import type { HeatWindow, KindHeat } from '../sim/heat';
 import type { Circuit, Code, ModuleId, Node, Part } from '@bench/engine';
 import type { PartKind, PlacedPart } from '../builder/board';
-import type { ChipReadout, ChipPin, PartReading, ServoSignal, Trace } from '../sim/readings';
+import type { ChipReadout, ChipPin, PartReading, RadioReading, ServoSignal, Trace } from '../sim/readings';
 import type { PartGroup } from './groups';
 
 /** A part's settings, as saved with the board. */
@@ -37,6 +37,8 @@ export interface ChipProgram {
   readonly servoPins: ReadonlyMap<number, number>;
   /** Its pins as a multimeter would show them, refreshed a few times a second; undefined until the first. */
   readout(pins: Readonly<Record<string, ChipPin>>, supplyAmps: number): ChipReadout | undefined;
+  /** What its radio is doing. */
+  readonly radio: RadioReading;
 }
 
 /** A part on the board, as its kind's code sees it. */
@@ -97,6 +99,8 @@ export interface KindModel<P extends Part = Part, M = unknown> {
   read?(ctx: ReadContext<P, M>): KindReading;
   /** A push button: hold it down or let it go. True if that changed anything. */
   press?(part: P, down: boolean): boolean;
+  /** A thumbstick: push it to (x, y), each −1 to 1, 0 at rest. True if that changed anything. */
+  tilt?(part: P, x: number, y: number): boolean;
   /** A record over time the Graph can draw, from a part's memo: a capacitor's voltage, or one ESP32 pin's (`key`). */
   trace?(memo: M, key: string | undefined): Trace | undefined;
   /** A power source: whether it's supplying current right now. */
@@ -134,6 +138,7 @@ export const PLAIN: Omit<PartReading, 'amps' | 'volts' | 'watts' | 'written'> = 
   chip: undefined,
   servo: undefined,
   axle: undefined,
+  stick: undefined,
   flips: undefined,
   glowing: undefined,
   peakAmps: undefined,

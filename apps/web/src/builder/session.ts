@@ -175,6 +175,8 @@ export interface Session {
   readonly flip: (id: string) => void;
   /** A finger (or the mouse) pressing a push button down, or letting it go. */
   readonly press: (id: string, down: boolean) => void;
+  /** A thumbstick pushed to (x, y), each −1 to 1; (0, 0) lets it go. */
+  readonly stick: (id: string, x: number, y: number) => void;
   /** Push buttons kept held down from the menu or the Inspector, so more than one can be down with a mouse. */
   readonly holds: ReadonlySet<string>;
   readonly setHold: (id: string, held: boolean) => void;
@@ -693,6 +695,9 @@ export function useSessionState(source: SessionSource, parts: readonly PartKind[
     },
     press: (id, down) => {
       sim.press(id, down || holds.has(id)); // letting go of one that's held from the menu leaves it held
+    },
+    stick: (id, x, y) => {
+      sim.stick(id, x, y);
     },
     holds,
     setHold: (id, held) => {

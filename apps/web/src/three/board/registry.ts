@@ -42,6 +42,8 @@ import { buildUsbC } from '../usbc/buildUsbC';
 import { USBC_INFO } from '../usbc/pieces';
 import { buildBreakout } from '../usbcbreakout/buildBreakout';
 import { BREAKOUT_INFO } from '../usbcbreakout/pieces';
+import { buildStick, type Stick3d } from '../joystick/buildStick';
+import { STICK_INFO } from '../joystick/pieces';
 import { buildLead } from '../usbcplug/buildLead';
 import { LEAD_INFO } from '../usbcplug/pieces';
 import { buildPowerBank } from '../powerbank/buildPowerBank';
@@ -328,6 +330,26 @@ export const KIND3D: Partial<Readonly<Record<PartKind, Kind3d>>> = {
     pins: () => same('vbus', 'vbus2', 'cc1', 'cc2', 'gnd', 'gnd2'),
     info: USBC_INFO,
   },
+  // Standing on its header, its row of pins along the symbol's bottom and the stick in the middle, as the symbol has
+  // them; tilted to where it's pushed, pressed in while it's pressed.
+  joystick: {
+    key: () => 'adafruit-512',
+    build: buildStick,
+    stance: () => yaw(0),
+    pins: () => same('vcc', 'xout', 'yout', 'sel', 'gnd'),
+    info: STICK_INFO,
+    actuators: new Set(['cap', 'dome']),
+    update(model: Stick3d, _part, reading) {
+      const stick = reading?.stick;
+      const x = stick?.x ?? 0;
+      const y = stick?.y ?? 0;
+      const pressed = stick?.pressed ?? false;
+      // One number for all three: a change in any is a change.
+      if (!changes(model, Math.round(x * 1000) * 10_000 + Math.round(y * 1000) * 2 + (pressed ? 1 : 0))) return false;
+      model.setStick(x, y, pressed);
+      return true;
+    },
+  } satisfies Kind3d<Stick3d>,
   // Lying flat on its header, its row of pins along the symbol's bottom and its socket's mouth at the top, as the
   // symbol has them.
   usbcbreakout: {

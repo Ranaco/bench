@@ -7,8 +7,11 @@
  * does nothing).
  */
 import { holeUnderPoint } from './holes';
-import { netsOf, type Board, type PinRef } from '../builder/board';
-import { CATALOG, pinAt } from '../builder/catalog';
+import { netsOf, type Board, type PinRef, type PlacedPart, type Rotation } from '../builder/board';
+import { CATALOG, pinAt, rotate } from '../builder/catalog';
+import { footprintOfPart, type Footprint } from './footprints';
+import { MM_PER_UNIT } from '../three/board/scale';
+import { PITCH } from './breadboard';
 import { holesOn, stripText } from './boards';
 import { electricalNets, occupantsOf, touchesOf } from './copper';
 import { layoutOf } from './doc';
@@ -30,6 +33,22 @@ export interface BoardCheck {
 const pinName = (kind: Board['parts'][number]['kind'], pin: string) => CATALOG[kind].pins.find((one) => one.id === pin)?.name ?? pin;
 
 /** Every check that finds something on the board. */
+/** How far inside a part's body a hole has to be to count as under it, mm. */
+const UNDER_BY = 1;
+
+/** Whether the hole a wire's end is in (`end`, its hole part) is well under `part`'s body. */
+function underBody(footprint: Footprint, part: PlacedPart, end: PlacedPart): boolean {
+  const offset = { x: (end.x - part.x) * MM_PER_UNIT, y: (end.y - part.y) * MM_PER_UNIT };
+  // Back into the part's own frame, as its footprint lies unturned.
+  const at = rotate(offset, ((360 - part.rotation) % 360) as Rotation);
+  const body = footprint.body;
+  const middle = body.at ?? { x: 0, y: 0 };
+  const dx = at.x - middle.x;
+  const dy = at.y - middle.y;
+  if (body.type === 'circle') return Math.hypot(dx, dy) <= body.diameter / 2 - UNDER_BY;
+  return Math.abs(dx) <= body.width / 2 - UNDER_BY && Math.abs(dy) <= body.height / 2 - UNDER_BY;
+}
+
 export function boardChecks(board: Board): BoardCheck[] {
   const checks: BoardCheck[] = [];
 
@@ -98,6 +117,31 @@ export function boardChecks(board: Board): BoardCheck[] {
         parts: parts.filter((id) => board.parts.find((one) => one.id === id)?.kind !== 'hole'),
         title: `${doc.label} ${hole.toUpperCase()} has two things in it`,
         detail: `A hole takes one leg or one wire's end${labels.length > 0 ? ` (${labels.join(', ')} ${labels.length === 1 ? 'is' : 'are'} in it)` : ''}. Move one to another hole in the same strip: they're joined anyway.`,
+      });
+    }
+  }
+
+  // A wire's end in a breadboard's hole under a part's body: the part is in the way, and a wire only goes in from the
+  // top. Only well inside the body counts, so a hole beside an LED's rim, or a resistor's, is still free, and one of the
+  // part's own legs isn't covered by it. (On perfboard and stripboard a wire can be soldered on underneath.)
+  for (const doc of boards.values()) {
+    if (doc.kind !== 'breadboard') continue;
+    const ends = board.parts.filter((one) => one.kind === 'hole' && one.onBoard === doc.id);
+    if (ends.length === 0) continue;
+    for (const part of board.parts) {
+      if (part.kind === 'hole' || part.onBoard !== doc.id) continue;
+      const footprint = footprintOfPart(part);
+      if (!footprint) continue;
+      const legs = CATALOG[part.kind].pins.map((pin) => pinAt(part, pin.id));
+      const onLeg = (end: PlacedPart) => legs.some((leg) => Math.hypot(leg.x - end.x, leg.y - end.y) * MM_PER_UNIT < PITCH / 2);
+      const covered = ends.filter((end) => underBody(footprint, part, end) && !onLeg(end));
+      if (covered.length === 0) continue;
+      const holes = covered.map((end) => String(end.props.hole));
+      checks.push({
+        id: `covered:${part.id}`,
+        parts: [part.id, ...covered.map((end) => end.id)],
+        title: `${holes.length === 1 ? 'A wire goes' : 'Wires go'} into ${holes.join(', ')}, under ${part.label}`,
+        detail: `${part.label} covers ${holes.length === 1 ? 'that hole' : 'those holes'}: on a real board the wire can’t go in. Move the wire’s end to a hole in the same strip that’s clear of ${part.label}, or move ${part.label}.`,
       });
     }
   }

@@ -3,7 +3,8 @@ import type { Esp32Model } from '../models/contracts';
 import type { ChipPower } from '../parts/esp32';
 import { NotWrittenYet, type Node, type Unwritten } from '../types';
 import { adcReading, type AdcUnit } from './adc';
-import type { Snapshot, Writes } from './runner';
+import { addressFor, BROADCAST } from './address';
+import type { Delivery, Snapshot, Writes } from './runner';
 
 /** Where the program runs: Bench's own thread, or a worker. Either way: is it due, and run it against a snapshot. */
 export interface ProgramTransport {
@@ -35,6 +36,22 @@ export interface Averages {
 /** What the ESP32's brownout handler prints before it resets the chip (ESP-IDF, as Arduino runs it). */
 export const BROWNOUT_MESSAGE = 'Brownout detector was triggered';
 
+/** What a chip's radio has done since the program last started: for the readouts. */
+export interface RadioLog {
+  /** Messages it sent, and how many of those its peers said they got. */
+  sent: number;
+  delivered: number;
+  /** Messages it heard. */
+  heard: number;
+  /** The last one it heard: who from, how strong (dBm), and when (s, the circuit's time). */
+  last: { readonly from: string; readonly rssi: number; readonly at: number } | undefined;
+  /** How each message it sent in the last second went, oldest first: when it was told (s), and whether it got there. */
+  recent: { readonly at: number; readonly ok: boolean }[];
+}
+
+/** How far back RadioLog.recent goes, s. */
+export const RADIO_RECENT = 1;
+
 /** A pin the program read while it could have read either way. */
 export interface FloatingRead {
   readonly millis: number;
@@ -58,6 +75,21 @@ export class Machine {
   readonly floating: FloatingRead[] = [];
   /** The pins the program has read with analogRead(). */
   readonly analogPins = new Set<number>();
+  /** ADC2 pins the program read with analogRead() while Wi-Fi had them (each read gave 0). */
+  readonly blockedPins = new Set<number>();
+  /** The pins on ADC2, which Wi-Fi takes while it's on. */
+  private readonly adc2: readonly number[];
+  /** The chip's own Wi-Fi address: from its part's id (see addressFor), so it keeps it, as a real one does. */
+  readonly mac: string;
+  /** Wi-Fi on, and ESP-NOW started: as the program last said, from the tick after. */
+  wifi = false;
+  espnow = false;
+  /** What its radio has done since the program last started. */
+  radioLog: RadioLog = { sent: 0, delivered: 0, heard: 0, last: undefined, recent: [] };
+  /** Messages sent this tick, for the air to carry once every chip has had its turn. */
+  private outbox: { readonly to: string; readonly bytes: readonly number[] }[] = [];
+  /** What's arrived over the air for the program's next turn. */
+  private inbox: Delivery[] = [];
   /** What stopped the program, once something has: a mistake, a crash. It doesn't run again, until the chip resets. */
   failure: unknown;
   private pending = 0;
@@ -100,9 +132,12 @@ export class Machine {
     /** A fresh run of the same program, for after a reset: without one, it carries on where it was. */
     private readonly restart?: () => ProgramTransport,
   ) {
-    // A program starts as one uploaded to a real board does, from a reset: every pin an input again, whatever a
-    // program before it left driving.
+    // A program starts as one uploaded to a real board does, from a reset: every pin an input again, and Wi-Fi off,
+    // whatever a program before it left on.
+    this.mac = addressFor(chip.name);
+    this.adc2 = Object.entries(adc).flatMap(([pin, unit]) => (unit === 2 ? [Number(pin)] : []));
     this.resetPins();
+    this.resetRadio();
     this.startedAt = circuit.time;
     this.seenPower = chip.power;
     this.seenBrownouts = chip.brownouts;
@@ -147,12 +182,14 @@ export class Machine {
       this.queued = { modes: [], levels: [], servos: [] };
       this.run++;
       this.resetPins();
+      this.resetRadio();
     }
     if (power !== 'running' || !this.resetPending) return;
     this.resetPending = false;
     if (this.started && this.restart) this.program = this.restart();
     this.started = false;
     this.failure = undefined;
+    this.radioLog = { sent: 0, delivered: 0, heard: 0, last: undefined, recent: [] };
     // This tick is the new run's first, as a fresh start's is: setup() sees millis() at 1, as it does then.
     this.startedAt = this.circuit.time - TICK;
   }
@@ -194,6 +231,8 @@ export class Machine {
       this.beforeTick();
       const { converged } = this.circuit.step(TICK);
       await this.afterTick(converged);
+      // On its own, with no air to carry them: nothing it sends gets anywhere.
+      this.sendNowhere();
     }
   }
 
@@ -210,11 +249,14 @@ export class Machine {
     this.sample();
     if (this.chip.power !== 'running') return;
     const millis = Math.round((this.circuit.time - this.startedAt) * 1000);
-    if (!this.program.due(millis)) return;
+    // Something over the air wakes it, for its callbacks, even mid-delay().
+    if (!this.program.due(millis) && this.inbox.length === 0) return;
     const run = this.run;
     this.started = true;
+    const inbox = this.inbox;
+    this.inbox = [];
     try {
-      const writes = await this.program.resume(this.snapshot(millis));
+      const writes = await this.program.resume({ ...this.snapshot(millis), inbox });
       if (run === this.run) this.apply(millis, writes);
     } catch (error) {
       if (run === this.run) this.failure = error;
@@ -235,7 +277,58 @@ export class Machine {
       const unit = this.adc[number];
       if (unit !== undefined) analog[number] = adcReading(volts, unit);
     }
-    return { millis, pins, analog, supplyVolts: this.chip.spec.supplyVolts };
+    return { millis, pins, analog, supplyVolts: this.chip.spec.supplyVolts, mac: this.mac, wifi: this.wifi, adc2: this.adc2 };
+  }
+
+  /** Listening for ESP-NOW messages: running, with Wi-Fi on and ESP-NOW started. */
+  get listening(): boolean {
+    return this.chip.power === 'running' && this.wifi && this.espnow && this.failure === undefined;
+  }
+
+  /** The messages sent since the air last took them; none are left. */
+  takeOutbox(): readonly { readonly to: string; readonly bytes: readonly number[] }[] {
+    const out = this.outbox;
+    this.outbox = [];
+    return out;
+  }
+
+  /**
+   * What it sent this tick, with no air to carry it: a message to one chip never arrives, so its send callback hears
+   * it failed; one to all counts as sent, as Bench always takes those (see Air).
+   */
+  sendNowhere(): void {
+    for (const { to, bytes } of this.takeOutbox()) this.receive({ kind: 'sent', to, bytes, ok: to === BROADCAST });
+  }
+
+  /** Something from the air, for the program's next turn: a message, or how one it sent went. */
+  receive(delivery: Delivery): void {
+    if (delivery.kind === 'received') {
+      this.radioLog.heard++;
+      this.radioLog.last = { from: delivery.from, rssi: delivery.rssi, at: this.circuit.time };
+    } else {
+      if (delivery.ok) this.radioLog.delivered++;
+      const now = this.circuit.time;
+      const recent = this.radioLog.recent;
+      recent.push({ at: now, ok: delivery.ok });
+      while (recent.length > 0 && now - recent[0].at > RADIO_RECENT) recent.shift();
+    }
+    this.inbox.push(delivery);
+  }
+
+  /** Wi-Fi off, ESP-NOW stopped, nothing on its way in or out: as a reset leaves it. */
+  private resetRadio(): void {
+    this.setWifi(false);
+    this.espnow = false;
+    this.outbox = [];
+    this.inbox = [];
+  }
+
+  /** Wi-Fi on or off: on, the chip's radio listens, and it draws more. */
+  private setWifi(on: boolean): void {
+    this.wifi = on;
+    if (this.chip.radioOn === on) return;
+    this.chip.radioOn = on;
+    this.circuit.changed();
   }
 
   /**
@@ -323,5 +416,12 @@ export class Machine {
     this.print(writes.printed);
     for (const pin of writes.floating) this.floating.push({ millis, pin });
     for (const pin of writes.analog) this.analogPins.add(pin);
+    for (const pin of writes.blocked) this.blockedPins.add(pin);
+    const { radio } = writes;
+    if (radio.wifi !== undefined) this.setWifi(radio.wifi);
+    if (radio.espnow !== undefined) this.espnow = radio.espnow;
+    if (!this.wifi) this.espnow = false;
+    this.outbox.push(...radio.sent);
+    this.radioLog.sent += radio.sent.length;
   }
 }

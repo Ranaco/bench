@@ -3,17 +3,18 @@
  * there is one), what happens over time recorded, and a fresh reading of everything for whoever's drawing it.
  */
 import { electricalNets } from '../layout/copper';
-import { Circuit, DEFAULTS, TICK, type Esp32Model, type Part, type ServoModel } from '@bench/engine';
+import { Circuit, DEFAULTS, TICK, type Air, type Esp32Model, type Part, type ServoModel } from '@bench/engine';
 import { type Board } from '../builder/board';
 import { ESP32_GPIOS } from '../kinds/esp32/board';
 import { flowSpeed } from '../flow';
 import { PLAIN, type ReadContext } from '../kinds/kind';
 import { LiveBoard, type CodeFor, type LivePart, type LiveWire } from './live';
 import { Programs, type ProgramFor, type ProgramHost } from './programs';
-import type { BoardSnapshot, MeterReadout, PartReading, ServoSignal, Trace, WireReading } from './readings';
+import type { BoardSnapshot, MeterReadout, PartReading, ServoSignal, Trace, WireReading, You } from './readings';
+import { makeAir, radioUnwritten, reachOf, YOU_AT_FIRST, YOU_LIMITS } from './air';
 import { boardHeat, type BoardHeat } from './heat';
 import { meterReadout, READOUT_SECONDS } from './readout';
-import { CarLink } from './car';
+import { CarLink, START } from './car';
 import type { CarPlan } from '../car/make';
 
 const EMPTY: BoardSnapshot = {
@@ -34,6 +35,7 @@ const EMPTY: BoardSnapshot = {
   readout: undefined,
   heat: undefined,
   vehicle: undefined,
+  air: { you: YOU_AT_FIRST, failed: undefined, unwritten: false, reach: undefined },
 };
 
 function message(error: unknown): string {
@@ -112,6 +114,10 @@ export class BoardSim {
   private readonly servoSignals = new Map<string, () => ServoSignal>();
   /** The car on the board, if there's a chassis on it: driven as the circuit moves on (sim/car.ts). */
   private readonly car: CarLink;
+  /** Where you are, with the remote: how far from the car's start, and the walls between. Not saved. */
+  private you: You = YOU_AT_FIRST;
+  /** The air between the chips (sim/air.ts). */
+  private readonly air: Air;
 
   /**
    * `programs` runs the ESP32's program; without it, an ESP32 sits on the board doing nothing. `code` says which code
@@ -121,6 +127,27 @@ export class BoardSim {
     this.live = new LiveBoard(this.circuit, code);
     this.programs = new Programs(this.circuit, programs, programFor);
     this.car = new CarLink(this.circuit);
+    this.air = makeAir({
+      idOf: (machine) => this.programs.idOf(machine),
+      part: (id) => this.live.parts.get(id)?.doc,
+      code: (id) => this.live.parts.get(id)?.code,
+      car: () => {
+        const plan = this.car.plan;
+        const pose = this.car.pose;
+        return plan && pose ? { plan, pose, start: START } : undefined;
+      },
+      you: () => this.you,
+    });
+    this.programs.setAir(this.air);
+  }
+
+  /** Where you stand with the remote: how far from where the car starts (m), and how many walls between. */
+  setYou(you: You): void {
+    const metres = Math.min(YOU_LIMITS.furthest, Math.max(YOU_LIMITS.nearest, Number.isFinite(you.metres) ? you.metres : YOU_AT_FIRST.metres));
+    const walls = Math.min(YOU_LIMITS.walls, Math.max(0, Math.round(Number.isFinite(you.walls) ? you.walls : 0)));
+    if (metres === this.you.metres && walls === this.you.walls) return;
+    this.you = { metres, walls };
+    this.step(0);
   }
 
   /** Everything that joins parts outside the circuit, done again whenever parts are rebuilt: servos' pulses, the car. */
@@ -294,6 +321,17 @@ export class BoardSim {
     this.step(0);
   }
 
+  /**
+   * Pushes a thumbstick to (x, y), each −1 to 1; (0, 0) lets it go. Not an edit to the board either: a stick springs
+   * back to the middle.
+   */
+  stick(id: string, x: number, y: number): void {
+    const live = this.live.parts.get(id);
+    if (!live?.kind.tilt?.(live.part, x, y)) return;
+    this.circuit.changed();
+    this.step(0);
+  }
+
   /** Swaps a burnt part for a fresh one of the same kind and value. */
   replace(id: string): void {
     this.live.rebuild(id);
@@ -443,6 +481,11 @@ export class BoardSim {
     // (the chip's own current is its supply's) but the program waits for.
     const listed = new Set(c.notWritten.map((m) => `${m.part}.${m.method}`));
     const notWritten = [...c.notWritten, ...programUnwritten.filter((m) => !listed.has(`${m.part}.${m.method}`))];
+    // The radio link isn't in the circuit: it's listed on the first ESP32, whose card is where you write it.
+    const chip = [...this.live.parts.values()].filter((live) => live.doc.kind === 'esp32').sort((a, b) => a.doc.label.localeCompare(b.doc.label, undefined, { numeric: true })).at(0);
+    const radio = chip && radioUnwritten(chip.code.radio);
+    if (chip && radio) notWritten.push({ part: chip.doc.label, method: 'strength', file: radio.file });
+    const reach = chip && !radio ? reachOf(chip.code.radio) : undefined;
     const written = this.writtenParts();
 
     const pins: Record<string, number> = {};
@@ -486,6 +529,7 @@ export class BoardSim {
       readout: this.readout,
       heat: this.heat,
       vehicle: this.car.reading(),
+      air: { you: this.you, failed: this.air.failed, unwritten: this.air.unwritten !== undefined, reach },
     };
   }
 

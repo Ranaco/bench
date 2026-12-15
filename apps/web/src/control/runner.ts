@@ -192,6 +192,26 @@ export class Runner {
       case 'wait':
         await sleep(command.ms, signal);
         return `Waited ${String(command.ms)} ms.`;
+      case 'walk': {
+        const sim = seat.session.sim;
+        if (!sim.carPlan) throw new Refusal('There’s no car on the board to walk away from: it needs a chassis.');
+        sim.setYou({ metres: command.metres, walls: command.walls });
+        const you = sim.getSnapshot().air.you;
+        return `You’re ${String(you.metres)} m from where the car starts, ${String(you.walls)} wall${you.walls === 1 ? '' : 's'} between.`;
+      }
+      case 'push': {
+        const part = findPart(history.present, command.what);
+        if (part.kind !== 'joystick') throw new Refusal(`${part.label} isn’t a thumbstick: only a stick is pushed.`);
+        seat.session.stick(part.id, command.x, command.y);
+        return command.x === 0 && command.y === 0 ? `Let ${part.label} back to the middle.` : `Pushed ${part.label} to ${String(command.x)}, ${String(command.y)}.`;
+      }
+      case 'press': {
+        const part = findPart(history.present, command.what);
+        if (part.kind !== 'button' && part.kind !== 'joystick') throw new Refusal(`${part.label} isn’t a push button or a thumbstick: nothing on it is pressed.`);
+        seat.session.setHold(part.id, command.down);
+        if (!command.down && part.kind === 'joystick') seat.session.stick(part.id, 0, 0);
+        return command.down ? `Pressed ${part.label}, and holding it.` : `Let go of ${part.label}.`;
+      }
       case 'putback': {
         const sim = seat.session.sim;
         if (!sim.carPlan) throw new Refusal('There’s no car on the board: it needs a chassis.');

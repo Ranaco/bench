@@ -37,6 +37,7 @@ const KIND_OF: Readonly<Record<ModuleId, PartKind>> = {
   regulator: 'esp32',
   servo: 'servo',
   axle: 'axle',
+  radio: 'esp32',
 };
 
 function trial({ module, source }: TrialRequest): void {
@@ -53,6 +54,11 @@ function trial({ module, source }: TrialRequest): void {
   });
   c.add(kind.create('T1', nodes, kind.defaults, code));
   for (let i = 0; i < 20; i++) c.step(0.001);
+  // The radio link isn't in the circuit: the air asks it about each message, so ask it here as the air would.
+  if (module === 'radio') {
+    const link = new code.radio('T1');
+    for (const metres of [0.5, 5, 50, 500]) link.strength({ metres, heights: [1, 0.05], walls: 1 });
+  }
 }
 
 self.onmessage = (event: MessageEvent<TrialRequest>) => {

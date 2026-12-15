@@ -83,7 +83,7 @@ export const esp32 = defineKind<Esp32Model, ChipMemo>({
   box: { x: -ESP32_BODY.halfX - 20, y: -ESP32_BODY.halfY, width: 2 * ESP32_BODY.halfX + 40, height: 2 * ESP32_BODY.halfY },
   labelAbove: true,
   defaults: { usb: 'plugged' },
-  modules: ['esp32', 'gpio', 'regulator'],
+  modules: ['esp32', 'gpio', 'regulator', 'radio'],
   create: (label, nodes, props, code) =>
     new code.esp32(
       label,
@@ -194,7 +194,7 @@ export const esp32 = defineKind<Esp32Model, ChipMemo>({
       brownouts: part.brownouts,
       sinceBrownout: memo.brownout.at === undefined ? undefined : c.time - memo.brownout.at,
     };
-    const chip = { pins, supplyAmps, readout: failed ? undefined : program?.readout(pins, supplyAmps), power };
+    const chip = { pins, supplyAmps, readout: failed ? undefined : program?.readout(pins, supplyAmps), power, radio: program?.radio };
     // Past its regulator's absolute maximum on the 5V pin, too.
     const overInput = live && volts5 > part.regulator.spec.maxInputVolts;
     return { volts: failed ? 0 : c.across(part.vdd, part.gnd), over: written && (over || overInput), chip };

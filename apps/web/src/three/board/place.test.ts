@@ -84,7 +84,7 @@ describe('a model moved with its part', () => {
 describe('models on the board', () => {
   it('covers every kind but ground and wire taps, by a model or by a "no model yet" marker', () => {
     expect(modelled.filter((kind) => NO_MODEL_NEEDED.has(kind))).toEqual([]);
-    expect(modelled.sort()).toEqual(['axle', 'battery', 'button', 'capacitor', 'diode', 'driver', 'esp32', 'knob', 'led', 'motor', 'powerbank', 'resistor', 'servo', 'switch', 'transistor', 'usbc', 'usbcbreakout', 'usbcplug']);
+    expect(modelled.sort()).toEqual(['axle', 'battery', 'button', 'capacitor', 'diode', 'driver', 'esp32', 'joystick', 'knob', 'led', 'motor', 'powerbank', 'resistor', 'servo', 'switch', 'transistor', 'usbc', 'usbcbreakout', 'usbcplug']);
   });
 
   // Every kind as it's first put down, and the settings that give a kind another model.

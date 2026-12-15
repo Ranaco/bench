@@ -13,6 +13,7 @@ import { ProjectSelect } from './home/ProjectSelect';
 import { Settings } from './home/Settings';
 import { NAME_LENGTH, readProject, renameProject, saveBoard, type ProjectMeta } from './projects/projects';
 import type { Lesson } from './lessons/lessons';
+import { seedLesson } from './lessons/seed';
 import { HREF, useScreen } from './routes';
 import { Workspace } from './workspace/Workspace';
 
@@ -55,8 +56,15 @@ export function App() {
 function LessonBoard({ lesson, nav }: { readonly lesson: Lesson; readonly nav: ReactNode }) {
   const [store, setStore] = useState<FileStore | undefined>(undefined);
   useEffect(() => {
-    void openStore().then(setStore);
-  }, []);
+    // A lesson that carries on from another starts from your board there (lessons/seed.ts).
+    void openStore().then(async (opened) => {
+      // A seed that fails leaves the lesson as it is: it opens anyway, empty or with what it had.
+      await seedLesson(opened, lesson.id).catch((error: unknown) => {
+        console.warn(`Couldn't start ${lesson.id} from the lesson before it:`, error);
+      });
+      setStore(opened);
+    });
+  }, [lesson.id]);
   const scope = useMemo(() => ({ lesson: lesson.id }), [lesson.id]);
   const code = useBoardCode(store, scope);
   const stored = useMemo(() => storedBoard(`bench.lesson.${lesson.id}.board`), [lesson.id]);

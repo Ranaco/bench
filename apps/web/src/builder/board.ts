@@ -19,6 +19,7 @@ export type PartKind =
   | 'switch'
   | 'button'
   | 'knob'
+  | 'joystick'
   | 'capacitor'
   | 'transistor'
   | 'diode'
@@ -137,6 +138,8 @@ const PREFIX: Readonly<Record<PartKind, string>> = {
   switch: 'SW',
   button: 'BTN',
   knob: 'RV',
+  // Not J: that's a junction's.
+  joystick: 'JS',
   capacitor: 'C',
   transistor: 'Q',
   diode: 'D',

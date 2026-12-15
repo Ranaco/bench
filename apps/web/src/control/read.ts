@@ -119,6 +119,12 @@ export function readBoard(board: Board, snapshot: BoardSnapshot | undefined, wha
   if (cables.length > 0) lines.push(`USB-C cables: ${cables.map((cable) => `${labelOf(cable.owner)} plugged into ${labelOf(cable.socket)}`).join('; ')}.`);
   const car = snapshot?.vehicle;
   if (car) lines.push(`Car: ${readCar(car)}`);
+  const air = snapshot?.air;
+  const radios = Object.values(snapshot?.programs ?? {}).some((program) => program.radio.wifi);
+  if (air && (radios || air.failed !== undefined)) {
+    const link = air.failed ?? (air.unwritten ? 'your radio link isn’t written yet: nothing gets through' : 'messages go by your radio link');
+    lines.push(`Air: ${car ? `you're ${String(air.you.metres)} m from where the car starts, ${String(air.you.walls)} walls between; ` : ''}${link}.`);
+  }
   const checks = boardChecks(board);
   lines.push(checks.length === 0 ? 'Checks: nothing to fix.' : `Checks: ${checks.map((check) => `${check.title}. ${check.detail}`).join(' | ')}`);
   if (snapshot?.error) lines.push(`Circuit: ${snapshot.error}`);

@@ -17,6 +17,7 @@ const STILL_NEEDED: Readonly<Record<Method, string>> = {
   current: 'current(), so the bench can read how much flows through it',
   settle: 'settle(), so it can heat up and burn out',
   read: 'read(), so a program can tell HIGH from LOW',
+  strength: 'strength(), which the air asks how strong each message arrives',
 };
 
 /** What each part file models, to name it in a sentence: "an LED", "a switch". */
@@ -32,6 +33,7 @@ const MODELS: Readonly<Record<string, readonly [withArticle: string, bare: strin
   regulator: ['a voltage regulator', 'regulator'],
   servo: ['a servo', 'servo'],
   axle: ['a steering axle', 'steering axle'],
+  radio: ['a radio link', 'radio link'],
 };
 
 
@@ -58,7 +60,9 @@ function modelOf(file: string): readonly [string, string] {
 /** What's left to write in a part, and where. Shown inside a FloatingCard. */
 export function YourTurn({ part, file, methods, onOpen, home }: YourTurnProps) {
   const [copied, setCopied] = useState(false);
-  const started = !methods.includes('stamp');
+  // The radio link is one job, strength(): not in the circuit, but between chips.
+  const radio = methods.includes('strength');
+  const started = !methods.includes('stamp') && !radio;
   const [aModel, model] = modelOf(file);
   // Your copy, in your home folder: the same file the Code window edits.
   const base = file.split('/').at(-1) ?? file;
@@ -107,7 +111,9 @@ export function YourTurn({ part, file, methods, onOpen, home }: YourTurnProps) {
   return (
     <>
       <p>
-        {`${part} is still a stub, so it isn’t in the circuit yet and nothing flows through it. Teach the engine how ${aModel} behaves and it comes alive here.`}
+        {radio
+          ? `Your radio link is still a stub, so nothing ${part} sends gets through. Teach the engine how strong a message is where it arrives, and the air carries it.`
+          : `${part} is still a stub, so it isn’t in the circuit yet and nothing flows through it. Teach the engine how ${aModel} behaves and it comes alive here.`}
       </p>
       <ol>
         <li>{open}{path && <> or, in your own editor, {path}</>}</li>

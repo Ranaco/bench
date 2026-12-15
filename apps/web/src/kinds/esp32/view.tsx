@@ -1,5 +1,6 @@
 import { Segmented } from '../../components/Segmented';
 import type { ChipPin, ChipPowerReading, ReadoutPin } from '../../sim';
+import type { RadioReading } from '../../sim/readings';
 import { Esp32Symbol } from './symbol';
 import { PinPane } from './graph';
 import { amps, nameOnly, volts, type KindView, type Row } from '../view';
@@ -39,6 +40,21 @@ const MODE_TEXT = { input: 'input', pullup: 'input, pull-up', pulldown: 'input, 
 const LEVEL_TEXT = { high: 'HIGH', low: 'LOW', unknown: '? (could be either)' } as const;
 
 /** A pin that went both ways within one readout: faster than anyone could read HIGH, then LOW. */
+/** Its radio's rows: nothing while Wi-Fi is off and it has never sent or heard anything. */
+function radioRows(radio: RadioReading | undefined): Row[] {
+  if (!radio) return [];
+  const rows: Row[] = [];
+  if (radio.wifi) rows.push(['Wi-Fi', `on, listening · ${radio.mac}${radio.espnow ? ' · ESP-NOW started' : ''}`]);
+  if (radio.sent > 0 || radio.heard > 0) {
+    rows.push(['ESP-NOW', `sent ${String(radio.sent)}, ${String(radio.delivered)} said they got it · heard ${String(radio.heard)}`]);
+  }
+  if (radio.last) rows.push(['Last heard', `${String(radio.last.rssi)} dBm from ${radio.last.from}`]);
+  if (radio.blocked.length > 0) {
+    rows.push(['ADC2 while Wi-Fi is on', `GPIO ${radio.blocked.join(', ')}: analogRead gave 0. Wi-Fi uses ADC2: read GPIO 32–39 (ADC1) instead.`]);
+  }
+  return rows;
+}
+
 const switching = (pin: ChipPin | ReadoutPin) => 'switches' in pin && pin.switches >= 2;
 
 /** What an output pin is doing: driving HIGH or LOW, or switching between them. */
@@ -96,6 +112,7 @@ export const esp32View: KindView = {
     }
     // All 30 of the board's GPIOs may be here: their numbers, once, in order.
     if (idle.length > 0) rows.push(['Floating inputs', `GPIO ${idle.sort((a, b) => Number(a) - Number(b)).join(', ')}`]);
+    rows.push(...radioRows(chip.radio));
     return rows;
   },
   overWarning: (_part, reading) =>

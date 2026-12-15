@@ -129,7 +129,8 @@ export interface Part {
 }
 
 /** The things a part does, by method name: every part stamps and has a current; some settle; a pin reads. */
-export type Method = 'stamp' | 'current' | 'settle' | 'read';
+/** A part's methods the circuit calls, and strength(), the radio link's, which the air between chips asks. */
+export type Method = 'stamp' | 'current' | 'settle' | 'read' | 'strength';
 
 /** A part method that hasn't been written yet. */
 export interface Unwritten {

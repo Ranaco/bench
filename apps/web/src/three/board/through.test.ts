@@ -141,7 +141,8 @@ describe('pointing at what is inside each part, with the board looked through', 
     }),
   );
 
-  it('reaches every piece inside every model, from the ways the board is looked at, but for those listed', () => {
+  // It grows with every model Bench has: past Vitest's 5 s when the whole check runs at once.
+  it('reaches every piece inside every model, from the ways the board is looked at, but for those listed', { timeout: 15_000 }, () => {
     const missed: Record<string, string[]> = {};
     let withInsides = 0;
     for (const { name, kind, props } of MODELS) {

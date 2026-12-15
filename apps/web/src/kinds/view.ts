@@ -71,6 +71,8 @@ export interface KindView {
   label(part: PlacedPart): readonly string[];
   /** Drawn over its symbol on the board: what you click, drag or hold. */
   readonly Actuator?: ComponentType<{ readonly part: PlacedPart; readonly sim: BoardSim }>;
+  /** The same, drawn over its footprint while it's on a circuit board: true size, in mm about the middle of its legs. */
+  readonly FootprintActuator?: ComponentType<{ readonly part: PlacedPart; readonly sim: BoardSim }>;
   /** What the Graph window draws for it. */
   readonly Graph?: ComponentType<{ readonly chosen: PlacedPart }>;
   /** With nothing selected, the Graph draws the part whose kind ranks highest. */

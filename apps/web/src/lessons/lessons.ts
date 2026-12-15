@@ -1146,12 +1146,158 @@ export const THE_CAR: Lesson = {
     'A car is its parts working together, and you’ve written most of them: the motor, the driver’s logic, the servo and its steering. A real one curves because its servo isn’t quite centred, spins a motor backwards because it’s mounted upside down, and spins its wheels against a wall because its tyres slip before its motors stall: all fixed in the program, not the wiring. Next, a remote: a second ESP32 with a thumbstick, talking to the car by radio.',
 };
 
-export const LESSONS: readonly Lesson[] = [LIGHT_AN_LED, SWITCHES_AND_BUTTONS, A_KNOB, CAPACITORS, TRANSISTORS, MICROCONTROLLER, MOTORS, DIRECTION, POWER, STEERING, THE_CAR];
+/** The car, its ESP32, and the remote's: an ESP32 off the car, running a program, with the thumbstick in your hand. */
+function theRemote(state: LessonState) {
+  const car = theCar(state);
+  if (!car) return undefined;
+  const programs = Object.values(state.snapshot.programs);
+  const onCar = programs.find((program) => car.plan.riders.includes(program.chip));
+  const remote = programs.find((program) => !car.plan.riders.includes(program.chip));
+  const stick = state.board.parts.find((part) => part.kind === 'joystick' && !car.plan.riders.includes(part.id));
+  return { car, onCar, remote, stick: stick && state.snapshot.parts[stick.id]?.stick };
+}
+
+/** A chip on its own power: off USB, its regulator up and its program running. */
+function runsOnItsOwn(state: LessonState, chip: string): boolean {
+  const power = state.snapshot.parts[chip]?.chip?.power;
+  return power !== undefined && !power.usb && power.state === 'running';
+}
+
+/** A stick that's powered: its wipers between the rails, as they are at rest on 3.3 V (about 1.6 V). */
+const STICK_POWERED = { low: 1, high: 2.3 } as const;
+/** How far a message has to reach in the open to be the two-ray model's, m (Bench's: about 194 m), and through walls. */
+const REACH_OPEN = { low: 150, high: 250 } as const;
+const WALLS_SHORTEN = 0.75;
+/** Messages a second, to count as sending: every 50 ms is 20. */
+const SENDING = 10;
+/** Pushed far enough to count, either way: half way. */
+const PUSHED = 0.5;
+/** Reversing, m/s. */
+const REVERSING = -0.1;
+/** Heard nothing for this long, s, to count as out of reach: longer than the 300 ms the car is told to wait. */
+const SILENT = 0.5;
+/** Standing still, m/s. */
+const STILL = 0.02;
+/** Its motors off: less than this through each, A (driving, a TT motor draws 100 mA or more). */
+const MOTOR_OFF = 0.02;
+/** Walked away: at least this far from where the car starts, m. */
+const WALKED = 20;
+
+export const THE_REMOTE: Lesson = {
+  id: 'remote',
+  number: 12,
+  title: 'The remote',
+  goal: 'Build a remote, a second ESP32 with a thumbstick, and drive your car with it by radio: work out how far a message carries, send the stick to the car with ESP-NOW, then walk away until it stops getting through.',
+  parts: ['esp32', 'joystick', 'switch', 'battery', 'motor', 'driver', 'servo', 'axle', 'ground'],
+  boards: ['chassis', 'breadboard'],
+  steps: [
+    {
+      id: 'build',
+      title: 'Build the remote',
+      detail:
+        'Your Lesson 11 car is here. Now the remote, off the car: anything not on the chassis is in your hand. A breadboard, and a second ESP32 seated in it as on the car, its free row along its 3V3 side: 3V3, GND, 5V and the pins below all have a hole beside them there. A Thumbstick (Parts → Controls) by its header in that same edge row, clear of the ESP32, its board hanging over the edge. Wire from the stick’s strips to the ESP32’s free holes: Vcc to 3V3, GND to GND, Xout to GPIO34, Yout to GPIO35, Sel to GPIO32. A 4 × AA pack powers it, as on the car: its + through a slide switch to the 5V pin, its − to GND, into the stick’s GND strip (each hole takes one wire, and the ESP32’s GND has one free). A remote has no cable either. Then the Drive window (Windows → Drive): with an ESP32 off the car, it has you in it, holding the remote.',
+      passes: (state) => {
+        const found = theRemote(state);
+        if (!found?.remote || !found.stick || !runsOnItsOwn(state, found.remote.chip)) return false;
+        const { xVolts, yVolts } = found.stick;
+        return [xVolts, yVolts].every((volts) => volts >= STICK_POWERED.low && volts <= STICK_POWERED.high);
+      },
+    },
+    {
+      id: 'stick',
+      title: 'Read the stick',
+      detail:
+        'In the remote’s program (select its ESP32, then its program in the Code window), read the stick: analogRead(34) for X and analogRead(35) for Y, and its button with pinMode(32, INPUT_PULLUP); in setup() and digitalRead(32): LOW while it’s pressed, as Sel joins GND and nothing on the board pulls it up. Serial.println() all three every 100 ms. Push the stick: drag its cap, or, with nothing picked on the board, hold the arrow keys. Guess first: let go, and does it read 2048, the middle of 0 to 4095? Not quite: no stick comes back to exactly the middle, so your program will need a dead zone, a band round where it rests that counts as the middle. Why 34 and 35, not 25 and 26? Wi-Fi uses the ESP32’s second ADC: once it’s on, analogRead on ADC2’s pins (0, 2, 4, 12–15, 25–27) gives 0.',
+      passes: (state) => {
+        const found = theRemote(state);
+        const remote = found?.remote;
+        if (!remote || remote.analogPins.size < 2) return false;
+        const pins = state.snapshot.parts[remote.chip]?.chip?.pins ?? {};
+        return Object.values(pins).some((pin) => pin.mode === 'pullup');
+      },
+    },
+    {
+      id: 'radio',
+      title: 'How far will it carry?',
+      detail:
+        'Before the remote says anything, how far will the car hear it? Select an ESP32: its radio link is your part, and the Your turn card has its three jobs. A message leaves at 19.5 dBm, and the car makes it out at −98 dBm or stronger. Guess first, after job 1: how far could two ESP32s hear each other with nothing in the way? Kilometres. Then job 2: the car’s antenna is 5 cm off the floor, and the floor reflects the wave back nearly out of step with itself. Then job 3, the walls. The Drive window says how far your link reaches.',
+      passes: (state) => {
+        const reach = state.snapshot.air.reach;
+        return reach !== undefined && reach.open >= REACH_OPEN.low && reach.open <= REACH_OPEN.high && reach.walls <= reach.open * WALLS_SHORTEN;
+      },
+    },
+    {
+      id: 'address',
+      title: 'The car’s address',
+      detail:
+        'A message goes to an address. In the car’s program, turn its radio on, WiFi.mode(WIFI_STA); in setup(), then Serial.println(WiFi.macAddress());. Those six bytes are its address, the first three Espressif’s (until Wi-Fi is on, it says 00:00:00:00:00:00). Select the car’s ESP32: it draws about 100 mA more now, its radio listening.',
+      passes: (state) => {
+        const car = theRemote(state)?.onCar;
+        return car !== undefined && car.radio.wifi && car.serial.includes(car.radio.mac);
+      },
+    },
+    {
+      id: 'send',
+      title: 'Send the stick',
+      detail:
+        'The remote talks. In its setup(): WiFi.mode(WIFI_STA); then esp_now_init(); and the car as its peer, esp_now_add_peer({ peer_addr: CAR }) with const CAR = [0x24, 0x0A, 0xC4, …] the car’s six bytes. Every 50 ms, send the stick: esp_now_send(CAR, [x >> 4, y >> 4, pressed ? 1 : 0], 3) (a byte holds 0 to 255, so X and Y keep their top 8 bits). The car listens: after its WiFi.mode(), esp_now_init(); and esp_now_register_recv_cb(received), with received(info, data, length) keeping the latest three bytes, and info.rx_ctrl.rssi, how strong it arrived. A callback is quick: no delay() in it; loop() does the work. On the remote, esp_now_register_send_cb(sent) says whether each arrived: its status is ESP_NOW_SEND_SUCCESS once the car says it got it.',
+      passes: (state) => {
+        const found = theRemote(state);
+        if (!found?.remote || !found.onCar) return false;
+        const { lastSecond } = found.remote.radio;
+        return lastSecond.sent >= SENDING && lastSecond.delivered >= SENDING && found.onCar.radio.heard > 0;
+      },
+    },
+    {
+      id: 'drive',
+      title: 'Drive it',
+      detail:
+        'In the car’s loop(), drive from the latest message: past the dead zone forwards, the motors forwards; past it backwards, backwards; and steer from X, the servo’s 90 ± how far it’s pushed. In the dead zone, stop. Drive it round the room: drag the cap, or hold the arrows with nothing picked. Then pull the stick back, and it reverses.',
+      passes: (state) => {
+        const found = theRemote(state);
+        if (!found?.stick || !found.remote) return false;
+        return found.stick.y <= -PUSHED && found.car.vehicle.speed <= REVERSING && found.remote.radio.lastSecond.delivered > 0;
+      },
+    },
+    {
+      id: 'walk',
+      title: 'Walk away',
+      detail:
+        'Drag yourself away from the car in the Drive window, and watch what gets through. Guess first: where does it start dropping messages? Not all at once: each message arrives a little stronger or weaker than your link says, as the room’s reflections add up differently each time. Near where your link reaches, some get through and some don’t. Put walls between, and it’s sooner.',
+      passes: (state) => {
+        const remote = theRemote(state)?.remote;
+        if (!remote || state.snapshot.air.you.metres < WALKED) return false;
+        const { lastSecond } = remote.radio;
+        return lastSecond.sent >= SENDING && lastSecond.delivered < lastSecond.sent;
+      },
+    },
+    {
+      id: 'failsafe',
+      title: 'Stop when it hears nothing',
+      detail:
+        'Hold the stick forwards (the ↑ key, with nothing picked) and walk out of reach. Guess first: what does the car do? It carries on with the last thing it heard, forwards, into the wall. Every remote-controlled thing needs a failsafe: in the car’s program, keep millis() when each message arrives, and in loop(), if nothing has for 300 ms, stop the motors. Then try again: out of reach with the stick still held, the car stops.',
+      passes: (state) => {
+        const found = theRemote(state);
+        if (!found?.stick || !found.remote || !found.onCar) return false;
+        const last = found.onCar.radio.last;
+        const pushed = Math.hypot(found.stick.x, found.stick.y) >= PUSHED;
+        const silent = last !== undefined && state.snapshot.time - last.at >= SILENT && found.remote.radio.lastSecond.sent >= SENDING;
+        const { vehicle, plan } = found.car;
+        // Its motors off, not just the car still: one pushing at a wall, or bouncing off it, is still for a moment too.
+        const motorsOff = plan.wheels.every((wheel) => wheel.role !== 'driven' || Math.abs(state.snapshot.parts[wheel.part]?.amps ?? 1) < MOTOR_OFF);
+        return pushed && silent && motorsOff && Math.abs(vehicle.speed) <= STILL && !vehicle.touching;
+      },
+    },
+  ],
+  outro:
+    'A radio link is a budget: what it sends minus what the way takes, against what it can make out. In open air an ESP32’s 117 dB carries kilometres; near the floor the ground’s reflection takes it down to a couple of hundred metres, and every wall takes more. Messages don’t stop all at once but thin out, so a remote-controlled thing has to decide what to do when it hears nothing: stop. Next, a body for your car.',
+};
+
+export const LESSONS: readonly Lesson[] = [LIGHT_AN_LED, SWITCHES_AND_BUTTONS, A_KNOB, CAPACITORS, TRANSISTORS, MICROCONTROLLER, MOTORS, DIRECTION, POWER, STEERING, THE_CAR, THE_REMOTE];
 
 export const lessonById = (id: string) => LESSONS.find((lesson) => lesson.id === id);
 
 /** What's coming, from the roadmap: shown locked, so the path ahead is visible. */
 export const COMING: readonly { readonly number: number; readonly title: string; readonly blurb: string }[] = [
-  { number: 12, title: 'The remote', blurb: 'A second ESP32 with a thumbstick, talking to your car by radio (ESP-NOW).' },
   { number: 13, title: 'Your body', blurb: 'A body for your car, designed in a CAD app, weighed and driven.' },
 ];

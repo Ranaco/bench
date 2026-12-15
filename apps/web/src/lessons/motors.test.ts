@@ -130,7 +130,8 @@ describe('Lesson 7: Motors', () => {
     expect(q?.highestVolts).toBeLessThan(PN2222A.maxCollectorVolts);
   });
 
-  it('barely slows at half on with nothing to turn, and slows once the on-time can hardly keep up with friction', async () => {
+  // Seconds of PWM at several duty cycles: about 2 s alone, past Vitest's 5 s when the whole check runs at once.
+  it('barely slows at half on with nothing to turn, and slows once the on-time can hardly keep up with friction', { timeout: 15_000 }, async () => {
     const before = new Set(['spin', 'hold', 'switch', 'kick', 'catch']);
     const half = switched(true);
     const halfSim = running(pulse(5, 5));

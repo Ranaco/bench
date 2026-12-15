@@ -1,4 +1,5 @@
-import { attach, HIGH, LOW, ProgramMistake, type Host, type PinLevel, type PinMode, type Waiting } from './arduino';
+import { attach, freshRadio, HIGH, LOW, ProgramMistake, type Host, type PinLevel, type PinMode, type Radio, type Waiting } from './arduino';
+import { bytesOf } from './address';
 import type { Level } from '../lesson-6-microcontroller/gpio';
 
 /**
@@ -23,6 +24,26 @@ export interface Snapshot {
   readonly analog: Readonly<Partial<Record<number, number>>>;
   /** The supply, V: a pin that could read either way reads whichever side of half of it it's on. */
   readonly supplyVolts: number;
+  /** The chip's own Wi-Fi address. */
+  readonly mac?: string;
+  /** What's come over the air since the program's last turn: messages, and how the ones it sent went. */
+  readonly inbox?: readonly Delivery[];
+  /** Wi-Fi on, as the program last left it. */
+  readonly wifi?: boolean;
+  /** The pins on ADC2: Wi-Fi's while it's on, so analogRead() can't read them. */
+  readonly adc2?: readonly number[];
+}
+
+/** A message that arrived (with its strength, dBm), or word of one this chip sent: whether its peer said it got it. */
+export type Delivery =
+  | { readonly kind: 'received'; readonly from: string; readonly bytes: readonly number[]; readonly rssi: number }
+  | { readonly kind: 'sent'; readonly to: string; readonly bytes: readonly number[]; readonly ok: boolean };
+
+/** What the program did with its radio in one go: Wi-Fi or ESP-NOW switched on or off (the last word), and sends. */
+export interface RadioWrites {
+  readonly wifi: boolean | undefined;
+  readonly espnow: boolean | undefined;
+  readonly sent: readonly { readonly to: string; readonly bytes: readonly number[] }[];
 }
 
 /** What the program did in one go: plain data again. */
@@ -39,6 +60,10 @@ export interface Writes {
   readonly analog: number[];
   /** Servo pulses it set, in order: a pin, and each pulse's width in µs (null: it stopped sending them). */
   readonly servos: (readonly [pin: number, microseconds: number | null])[];
+  /** Its radio. */
+  readonly radio: RadioWrites;
+  /** ADC2 pins it read with analogRead() while Wi-Fi had them: each read gave 0. */
+  readonly blocked: number[];
 }
 
 /** A Host that reads from a snapshot and writes down what the program does. */
@@ -50,7 +75,9 @@ class SnapshotHost implements Host {
     floating: number[];
     analog: number[];
     servos: [number, number | null][];
-  } = { modes: [], levels: [], printed: '', floating: [], analog: [], servos: [] };
+    radio: { wifi: boolean | undefined; espnow: boolean | undefined; sent: { to: string; bytes: readonly number[] }[] };
+    blocked: number[];
+  } = { modes: [], levels: [], printed: '', floating: [], analog: [], servos: [], radio: { wifi: undefined, espnow: undefined, sent: [] }, blocked: [] };
 
   constructor(private readonly snapshot: Snapshot) {}
 
@@ -92,6 +119,13 @@ class SnapshotHost implements Host {
 
   analogRead(pin: number): number {
     this.pin(pin);
+    // ADC2 is Wi-Fi's while it's on (Espressif's ADC docs). Arduino's analogRead() ignores the error and gives 0.
+    // Wi-Fi as the program has it now: switched on earlier in this same turn counts.
+    const wifi = this.writes.radio.wifi ?? this.snapshot.wifi ?? false;
+    if (wifi && this.snapshot.adc2?.includes(pin)) {
+      this.writes.blocked.push(pin);
+      return 0;
+    }
     const value = this.snapshot.analog[pin];
     if (value === undefined) throw new ProgramMistake(`GPIO${String(pin)} can’t be read with analogRead() on this board.`);
     this.writes.analog.push(pin);
@@ -108,7 +142,26 @@ class SnapshotHost implements Host {
   print(text: string): void {
     this.writes.printed += text;
   }
+
+  mac(): string {
+    return this.snapshot.mac ?? DEFAULT_ADDRESS;
+  }
+
+  wifi(on: boolean): void {
+    this.writes.radio.wifi = on;
+  }
+
+  espnow(on: boolean): void {
+    this.writes.radio.espnow = on;
+  }
+
+  send(to: string, bytes: readonly number[]): void {
+    this.writes.radio.sent.push({ to, bytes });
+  }
 }
+
+/** A chip's address when nothing gives it one: a lone chip's, as in the tests. */
+const DEFAULT_ADDRESS = '24:0A:C4:00:00:01';
 
 // Every place Bench runs (a page, a worker, Node for the tests) has setTimeout; the engine's types just don't say so.
 declare function setTimeout(run: () => void, ms: number): unknown;
@@ -151,7 +204,7 @@ const asError = (thrown: unknown) => (thrown instanceof Error ? thrown : new Err
  * worker: it only takes snapshots and gives back writes.
  */
 export class ProgramRunner {
-  private readonly session: { host: Host; park: (waiting: Waiting) => void; waiting: Waiting | undefined };
+  private readonly session: { host: Host; park: (waiting: Waiting) => void; waiting: Waiting | undefined; readonly radio: Radio };
   private stage: 'setup' | 'loop';
   /** The setup() or loop() call that hasn't finished yet. */
   private running = false;
@@ -167,6 +220,7 @@ export class ProgramRunner {
       host: new SnapshotHost({ millis: 0, pins: {}, analog: {}, supplyVolts: 0 }),
       park: () => this.settle?.('parked'),
       waiting: undefined,
+      radio: freshRadio(),
     };
   }
 
@@ -194,6 +248,9 @@ export class ProgramRunner {
   async resume(snapshot: Snapshot): Promise<Writes> {
     const host = new SnapshotHost(snapshot);
     const millis = snapshot.millis;
+    // What came over the air goes to its callbacks first, whatever the program itself is doing: they run in the Wi-Fi
+    // task, beside it.
+    if (snapshot.inbox && snapshot.inbox.length > 0 && this.failure === undefined) this.callBack(host, snapshot.inbox);
     if (!this.due(millis)) return host.writes;
     this.clock = millis;
     this.session.host = host;
@@ -225,6 +282,56 @@ export class ProgramRunner {
     } finally {
       this.settle = undefined;
       attach(undefined);
+    }
+  }
+
+  /**
+   * Runs the program's ESP-NOW callbacks for what's arrived, in a session of their own: the program itself may be
+   * waiting in a delay(), and a callback can't (it would hold up the Wi-Fi task). One that returns a promise, an async
+   * one, is a mistake for the same reason.
+   */
+  private callBack(host: SnapshotHost, inbox: readonly Delivery[]): void {
+    const radio = this.session.radio;
+    const own = bytesOf(host.mac());
+    attach({
+      host,
+      park: () => undefined,
+      waiting: undefined,
+      radio,
+      inCallback: true,
+    });
+    try {
+      for (const delivery of inbox) {
+        if (!radio.espnow) return;
+        const data = Uint8Array.from(delivery.bytes);
+        if (delivery.kind === 'received') {
+          const callback = radio.received;
+          if (callback) this.callOne('receive', () => callback({ src_addr: bytesOf(delivery.from), des_addr: own, rx_ctrl: { rssi: delivery.rssi, channel: 1 } }, data, data.length));
+        } else {
+          const callback = radio.sent;
+          if (callback) this.callOne('send', () => callback({ des_addr: bytesOf(delivery.to), src_addr: own, data, data_len: data.length }, delivery.ok ? 0 : 1));
+        }
+      }
+    } finally {
+      attach(undefined);
+    }
+  }
+
+  private callOne(which: 'receive' | 'send', call: () => unknown): void {
+    let result: unknown;
+    try {
+      result = call();
+    } catch (error) {
+      this.failure = asError(error);
+      throw this.failure;
+    }
+    if (result instanceof Promise) {
+      // Its rejection, if it has one, is this mistake's to report.
+      result.catch(() => undefined);
+      this.failure = new ProgramMistake(
+        `Your ESP-NOW ${which} callback is async: callbacks run in the Wi-Fi task, which can't wait for them. Make it a plain function that keeps what it needs in a variable, and act on that in loop().`,
+      );
+      throw this.failure;
     }
   }
 

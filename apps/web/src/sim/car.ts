@@ -117,6 +117,11 @@ export class CarLink {
     }
   }
 
+  /** Where the car is on the floor now: where it started until it's driven; undefined with no car. */
+  get pose(): Pose | undefined {
+    return this.planned ? (this.vehicle?.pose ?? START) : undefined;
+  }
+
   /** Puts the car back where it started, standing still. */
   reset(): void {
     this.vehicle?.reset(START);

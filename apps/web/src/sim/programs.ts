@@ -2,10 +2,10 @@
  * The programs running on the board's ESP32s, one per chip: starting one when a chip arrives, stopping it when the
  * chip goes, and the Inspector's multimeter-style readout of each chip's pins.
  */
-import { Machine, Machines, type Averages, type Circuit, type Esp32Model, type ModuleSource, type ProgramTransport, type Unwritten } from '@bench/engine';
+import { Machine, Machines, type Air, type Averages, type Circuit, type Esp32Model, type ModuleSource, type ProgramTransport, type Unwritten } from '@bench/engine';
 import { ESP32_ADC } from '../kinds/esp32/board';
 import type { ChipProgram } from '../kinds/kind';
-import type { ChipPin, ChipReadout, ProgramReading, ReadoutPin } from './readings';
+import type { ChipPin, ChipReadout, ProgramReading, RadioReading, ReadoutPin } from './readings';
 
 /**
  * How Bench runs a chip's program: given the chip, its part's id and its program's code, where the program runs (a
@@ -105,6 +105,17 @@ export class Programs {
     this.running.delete(id);
   }
 
+  /** The air the chips' messages go through. */
+  setAir(air: Air): void {
+    this.machines.air = air;
+  }
+
+  /** The part id of the chip `machine` runs on. */
+  idOf(machine: Machine): string | undefined {
+    for (const [id, run] of this.running) if (run.machine === machine) return id;
+    return undefined;
+  }
+
   /** Moves the circuit on `dt` seconds a tick at a time, running every program wherever it's due. */
   async step(dt: number): Promise<void> {
     await this.machines.step(dt);
@@ -137,7 +148,12 @@ export class Programs {
   on(id: string): ChipProgram | undefined {
     const run = this.running.get(id);
     if (!run) return undefined;
-    return { analogPins: run.machine.analogPins, servoPins: run.machine.servoPins, readout: (pins, supplyAmps) => readout(run, pins, supplyAmps) };
+    return {
+      analogPins: run.machine.analogPins,
+      servoPins: run.machine.servoPins,
+      readout: (pins, supplyAmps) => readout(run, pins, supplyAmps),
+      radio: radioOf(run.machine),
+    };
   }
 
   /** Each program as the board shows it, by its chip's part id. */
@@ -146,6 +162,7 @@ export class Programs {
     for (const [id, { machine }] of this.running) {
       all[id] = {
         chip: id,
+        radio: radioOf(machine),
         serial: machine.serial,
         failure: machine.failure === undefined ? undefined : message(machine.failure),
         floating: machine.floating,
@@ -155,6 +172,22 @@ export class Programs {
     }
     return all;
   }
+}
+
+/** What a chip's radio is doing, as its program has it. */
+function radioOf(machine: Machine): RadioReading {
+  const log = machine.radioLog;
+  return {
+    wifi: machine.wifi,
+    espnow: machine.espnow,
+    mac: machine.mac,
+    sent: log.sent,
+    delivered: log.delivered,
+    heard: log.heard,
+    last: log.last,
+    lastSecond: { sent: log.recent.length, delivered: log.recent.filter((one) => one.ok).length },
+    blocked: [...machine.blockedPins],
+  };
 }
 
 /**
