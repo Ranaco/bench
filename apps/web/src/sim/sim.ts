@@ -88,6 +88,7 @@ export interface Timeline {
 interface Makeup {
   readonly topology: number;
   readonly programs: number;
+  readonly car: string;
 }
 
 /** The most circuit time a slow program can leave owing, in ticks: past this, the board just runs behind real time. */
@@ -521,13 +522,13 @@ export class BoardSim {
 
   /** What the board's made of now, as far as going back in time goes. */
   private makeup(): Makeup {
-    return { topology: this.circuit.topology, programs: this.programs.version };
+    return { topology: this.circuit.topology, programs: this.programs.version, car: this.car.makeup };
   }
 
   /** Starts the tape again if the board's parts or programs have changed: nothing saved before fits it now. */
   private checkMakeup(): void {
     const now = this.makeup();
-    if (this.made?.topology === now.topology && this.made.programs === now.programs) return;
+    if (this.made?.topology === now.topology && this.made.programs === now.programs && this.made.car === now.car) return;
     this.made = now;
     this.cut();
   }
@@ -547,8 +548,10 @@ export class BoardSim {
    */
   seek(time: number): Promise<void> {
     const tick = Math.round(Math.min(Math.max(time / TICK, this.tape.start), this.tape.end));
+    this.previewing = undefined;
     if (this.seeking) {
       this.seeking.target = tick;
+      this.notify();
       return this.seeking.running;
     }
     const seeking = { target: tick, running: Promise.resolve() };
@@ -858,7 +861,8 @@ export class BoardSim {
     this.timeline = {
       start: this.tape.start * TICK,
       end: Math.max(this.tape.end, this.circuit.tick) * TICK,
-      now: (this.previewing ?? this.snapshot).time,
+      // While going to a moment, where it's going: a step back from there is a step back from that.
+      now: this.seeking ? this.seeking.target * TICK : (this.previewing ?? this.snapshot).time,
       playing: this.playing,
       rate: this.rate,
       seeking: this.seeking !== undefined,

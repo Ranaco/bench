@@ -157,7 +157,10 @@ function Scrubber({ sim, timeline }: { readonly sim: BoardSim; readonly timeline
         if (drag.current?.pointer === event.pointerId) show(timeAt(event.clientX));
       }}
       onPointerUp={(event: PointerEvent<HTMLDivElement>) => {
-        if (drag.current?.pointer === event.pointerId) letGo(true);
+        if (drag.current?.pointer !== event.pointerId) return;
+        letGo(true);
+        // Dragged with the mouse, it doesn't keep the keyboard: the arrows go back to whatever has them (a thumbstick).
+        event.currentTarget.blur();
       }}
       onPointerCancel={() => {
         letGo(false);

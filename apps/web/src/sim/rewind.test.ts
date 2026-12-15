@@ -6,7 +6,7 @@
 import { addressFor, DEFAULTS, ProgramRunner, sizeOf } from '@bench/engine';
 import { describe, expect, it } from 'vitest';
 import { bytesOf, car, labelOf, remote, remoteBoard } from '../lessons/remoteFixture';
-import { place } from '../builder/fixtures';
+import { ledLoop, place } from '../builder/fixtures';
 import { BoardSim, type Checkpoint } from './sim';
 
 /** The board, its programs fresh from the top each time one's started (as code loaded afresh is). */
@@ -151,5 +151,47 @@ describe('Going back with the time bar', { timeout: 15_000 }, () => {
     sim.preview(undefined);
     expect(sim.isBusy()).toBe(false);
     expect(sim.getSnapshot().time).toBe(now);
+  });
+
+  it('lets go of a moment shown once time’s asked to go anywhere, even while it’s on its way somewhere else', async () => {
+    const { sim } = lesson12();
+    await run(sim, 0.6, FRAME_S);
+    const first = sim.seek(0.2);
+    sim.preview(0.4);
+    const second = sim.seek(0.4);
+    expect(sim.isBusy()).toBe(true);
+    await Promise.all([first, second]);
+    expect(sim.isBusy()).toBe(false);
+    expect(sim.circuit.time).toBeCloseTo(0.4, 9);
+    // A step back while it's on its way is a step back from where it's going.
+    const going = sim.seek(0.3);
+    expect(sim.getTimeline().now).toBeCloseTo(0.3, 9);
+    await going;
+  });
+
+  it('starts again when the car’s wheels change, though no part in the circuit has', async () => {
+    const { sim } = lesson12();
+    const setup = remoteBoard();
+    await run(sim, 0.4, FRAME_S);
+    expect(sim.getTimeline().start).toBe(0);
+    // A wheeled motor taken off the chassis: the same parts, a different car.
+    const motor = setup.board.parts.find((part) => part.kind === 'motor');
+    sim.sync({ ...setup.board, parts: setup.board.parts.map((part) => (part === motor ? { ...part, x: part.x + 2000 } : part)) });
+    expect(sim.getTimeline().start).toBeCloseTo(sim.circuit.time, 9);
+  });
+
+  it('goes back on a board with no program on it, and lives the same time again', async () => {
+    const sim = new BoardSim();
+    sim.sync(ledLoop(68).board);
+    await run(sim, 0.5, FRAME_S);
+    await run(sim, 0.4, FRAME_S);
+    // A 68 Ω resistor: the LED heats up, the state that has to come back. (How bright it looks is an eye's average,
+    // kept only to be shown, and not taken back: it's left out.)
+    const state = () => JSON.stringify(sim.getSnapshot().parts, (key, value: unknown) => (key === 'glowAmps' ? undefined : value));
+    const first = state();
+    await sim.seek(0.5);
+    expect(sim.circuit.time).toBeCloseTo(0.5, 9);
+    await run(sim, 0.4, FRAME_S);
+    expect(state()).toBe(first);
   });
 });

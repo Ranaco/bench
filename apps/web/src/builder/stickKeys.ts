@@ -30,7 +30,7 @@ export function pushOf(held: ReadonlySet<string>): { readonly x: number; readonl
 }
 
 /** Whether focus is somewhere the arrows are its own: typing, or a menu. */
-function typingOrMenu(event: KeyboardEvent): boolean {
+export function typingOrMenu(event: KeyboardEvent): boolean {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return false;
   if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;

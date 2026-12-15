@@ -75,6 +75,8 @@ export interface VehicleReading {
 export class CarLink {
   private vehicle: Vehicle | undefined;
   private planned: CarPlan | undefined;
+  /** Counts each Vehicle made: a car taken apart and made again is a new one. */
+  private made = 0;
   /** How far round the cone it has gone since it was put down (radians, + anticlockwise), and the most either way. */
   private swept = 0;
   private most = 0;
@@ -113,8 +115,18 @@ export class CarLink {
     if (this.vehicle) this.vehicle.rebuild(spec);
     else {
       this.vehicle = new Vehicle(spec, new Arena(ARENA), START);
+      this.made++;
       this.circuit.addMechanism(this.vehicle);
     }
+  }
+
+  /**
+   * What the car is made of, as far as going back in time goes: which car, and its wheels (which parts drive or steer
+   * them). Moving a part on it, or adding one, doesn't change it; taking a wheel off, or the chassis, does.
+   */
+  get makeup(): string {
+    if (!this.vehicle || !this.planned) return 'none';
+    return `${String(this.made)}:${this.planned.wheels.map((wheel) => `${wheel.name}/${wheel.part}/${wheel.role}`).join(',')}`;
   }
 
   /** Where the car is on the floor now: where it started until it's driven; undefined with no car. */

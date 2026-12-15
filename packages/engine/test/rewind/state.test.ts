@@ -4,7 +4,7 @@
  * must do exactly what it did the first time, to the last digit.
  */
 import { describe, expect, it } from 'vitest';
-import { capture, Circuit, enginePolicy, GROUND, Resistor, restore, TICK } from '../../src/index';
+import { Battery, capture, Circuit, DEFAULTS, enginePolicy, GROUND, Resistor, restore, TICK } from '../../src/index';
 import { isWritten, Source } from '../fixtures';
 import { implementations } from '../implementations';
 
@@ -146,6 +146,38 @@ describe('Moving a circuit back in time', () => {
       c.add(new Resistor('R1', top, plus, 1000));
       const cap = c.add(new Capacitor('C1', plus, GROUND, 1e-3));
       expectSameAgain(c, () => [c.voltage(plus), cap.held]);
+    });
+  }
+
+  /** A servo on a battery, given pulses to turn its arm from one end to the other: what moves it. */
+  function servoRig(Servo: typeof DEFAULTS.servo) {
+    const c = new Circuit();
+    const vplus = c.node('V+');
+    c.add(new Battery('B1', vplus, GROUND, 5, 0.001));
+    const servo = c.add(new Servo('SV1', vplus, GROUND, c.node('SIG')));
+    servo.pulse = () => (c.time < 0.25 ? 1000 : 2000);
+    return { c, servo };
+  }
+
+  for (const { label, code: Servo } of implementations('servo')) {
+    const written = isWritten(() => {
+      servoRig(Servo).c.step(TICK);
+    });
+    it.runIf(written)(`a servo turning its arm (${label})`, () => {
+      const { c, servo } = servoRig(Servo);
+      expectSameAgain(c, () => [servo.angle, c.currentThrough(servo) ?? Number.NaN]);
+    });
+  }
+
+  for (const { label, code: Axle } of implementations('axle')) {
+    const written = isWritten(() => {
+      new Axle('A1').steer(90);
+    });
+    it.runIf(written)(`a steering axle following a servo (${label})`, () => {
+      const { c, servo } = servoRig(DEFAULTS.servo);
+      const axle = c.add(new Axle('A1'));
+      axle.servo = () => servo.angle;
+      expectSameAgain(c, () => [axle.left, axle.right]);
     });
   }
 
