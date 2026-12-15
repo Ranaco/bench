@@ -1,7 +1,7 @@
 /** Your program's worker, from the page's side: stopping it, and its watchdog. */
 import type { Snapshot } from '@bench/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WATCHDOG_MS, WorkerTransport } from './transport';
+import { REPLAY_MS_PER_TURN, WATCHDOG_MS, WorkerTransport } from './transport';
 
 /** A worker that never answers: a program partway through, or stuck. */
 class SilentWorker {
@@ -53,5 +53,21 @@ describe('Your program in a worker', () => {
     vi.advanceTimersByTime(WATCHDOG_MS);
     await caught;
     expect(SilentWorker.made[0]?.terminated).toBe(true);
+  });
+
+  it('runs a log through the program in one go, and gives a long one longer before calling it stuck', async () => {
+    const transport = new WorkerTransport(PROGRAM);
+    const turns = 100_000;
+    const replay = transport.replay([{ snapshot: SNAPSHOT, hash: 1, count: turns, every: 1 }]);
+    // Past the usual watchdog, still waiting: a long log takes longer.
+    vi.advanceTimersByTime(WATCHDOG_MS + 1);
+    const worker = SilentWorker.made[0];
+    expect(worker.terminated).toBe(false);
+    worker.onmessage?.({ data: { replayed: { state: { until: 5, stage: 'loop', lastLoop: 3, failed: false }, diverged: undefined }, state: { until: 5, stage: 'loop', lastLoop: 3, failed: false } } } as MessageEvent);
+    await expect(replay).resolves.toEqual({ state: { until: 5, stage: 'loop', lastLoop: 3, failed: false }, diverged: undefined });
+    // Where it got to is where it's due from.
+    expect(transport.due(4)).toBe(false);
+    expect(transport.due(5)).toBe(true);
+    expect(WATCHDOG_MS + turns * REPLAY_MS_PER_TURN).toBeGreaterThan(WATCHDOG_MS + 1);
   });
 });

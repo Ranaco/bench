@@ -1893,6 +1893,79 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
+.time-bar.seeking .time-now {
+  opacity: 0.5;
+}
+
+.time-now.behind {
+  color: var(--text);
+}
+
+/* Why the last move back couldn't bring everything back: a dot, its reason as the tooltip */
+.time-note {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #ff9f0a;
+  vertical-align: middle;
+}
+
+/* The tape of the board's time: dragged to go back */
+.time-scrubber {
+  position: relative;
+  width: clamp(120px, 18vw, 280px);
+  height: 34px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.time-scrubber:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.time-track,
+.time-fill {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+}
+
+.time-track {
+  right: 0;
+  background: var(--fill);
+}
+
+.time-fill {
+  background: var(--muted);
+}
+
+.time-tick {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 10px;
+  margin-top: -5px;
+  background: var(--line);
+}
+
+.time-head {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
+}
+
 /* Build mode: the board */
 .board.moving,
 .board.moving * {

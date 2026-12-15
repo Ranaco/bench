@@ -92,6 +92,9 @@ export function useLessonProgress(
   useEffect(() => {
     if (!lesson) return;
     return sim.subscribe(() => {
+      // A moment shown while the time bar's playhead is dragged, or passed on the way back to one, isn't now: steps
+      // are ticked by the board as time passes, not as it's looked back at.
+      if (sim.isBusy()) return;
       const { board: current, meter: leads, done: before } = latest.current;
       const after = advance(lesson, before, { board: current, snapshot: sim.getSnapshot(), meter: leads });
       if (after === before) return;

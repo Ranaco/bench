@@ -6,6 +6,7 @@
 import { addressFor, DEFAULTS, ProgramRunner, sizeOf } from '@bench/engine';
 import { describe, expect, it } from 'vitest';
 import { bytesOf, car, labelOf, remote, remoteBoard } from '../lessons/remoteFixture';
+import { place } from '../builder/fixtures';
 import { BoardSim, type Checkpoint } from './sim';
 
 /** The board, its programs fresh from the top each time one's started (as code loaded afresh is). */
@@ -83,5 +84,72 @@ describe('Moving time back', { timeout: 15_000 }, () => {
     const second = (await run(sim, 0.8, 1 / 25)).at(-1);
     expect(second?.pose).toEqual(first?.pose);
     expect(second?.programs).toEqual(first?.programs);
+  });
+});
+
+/** Frames of whole ticks, as the time bar's own: time lands on the same ticks however it's got to. */
+const FRAME_S = 0.02;
+
+describe('Going back with the time bar', { timeout: 15_000 }, () => {
+  it('goes back to a moment and lives the same time again, what your hand did and all', async () => {
+    const { sim, ids } = lesson12();
+    await run(sim, 0.5, FRAME_S);
+    sim.stick(ids.stick, 0, 1);
+    await run(sim, 0.34, FRAME_S);
+    const from = sim.circuit.time;
+    // Your hand moves the stick partway through: the tape has it, at its tick.
+    const first = await run(sim, 0.3, FRAME_S);
+    sim.stick(ids.stick, 0.6, 1);
+    first.push(...(await run(sim, 0.3, FRAME_S)));
+    expect(sim.getTimeline().end).toBeCloseTo(sim.circuit.time, 9);
+
+    await sim.seek(from);
+    expect(sim.circuit.time).toBe(from);
+    // No hand this time: the tape does what it did, when it did.
+    const second = await run(sim, 0.6, FRAME_S);
+    expect(second).toEqual(first);
+  });
+
+  it('takes a new future once your hand does something different, and the old one is gone', async () => {
+    const { sim, ids } = lesson12();
+    await run(sim, 0.5, FRAME_S);
+    sim.stick(ids.stick, 0, 1);
+    await run(sim, 0.7, FRAME_S);
+    const went = sim.getSnapshot().vehicle?.pose.x ?? 0;
+    const end = sim.getTimeline().end;
+    await sim.seek(0.7);
+    // Gone back, the future it had is still there to go forward into…
+    expect(sim.getTimeline().end).toBeCloseTo(end, 9);
+    // …until your hand does something else: let go of the stick, and it's gone.
+    sim.stick(ids.stick, 0, 0);
+    expect(sim.getTimeline().end).toBeCloseTo(sim.circuit.time, 9);
+    await run(sim, 0.5, FRAME_S);
+    // A future of its own: the car stopped short of where it went the first time.
+    expect(sim.getSnapshot().vehicle?.speed ?? 1).toBeLessThan(0.05);
+    expect(sim.getSnapshot().vehicle?.pose.x ?? Infinity).toBeLessThan(went - 0.1);
+  });
+
+  it('starts again after the board changes: nothing saved before fits it', async () => {
+    const { sim } = lesson12();
+    const setup = remoteBoard();
+    await run(sim, 0.5, FRAME_S);
+    expect(sim.getTimeline().start).toBe(0);
+    sim.sync(place(setup.board, 'resistor', 400, 400).board);
+    expect(sim.getTimeline().start).toBeCloseTo(sim.circuit.time, 9);
+  });
+
+  it('shows a moment while the playhead is dragged, without moving anything', async () => {
+    const { sim } = lesson12();
+    await run(sim, 0.75, FRAME_S);
+    const now = sim.circuit.time;
+    sim.setPlaying(false);
+    sim.preview(0.35);
+    expect(sim.isBusy()).toBe(true);
+    expect(sim.getSnapshot().time).toBeCloseTo(0.3, 9);
+    expect(sim.getTimeline().now).toBeCloseTo(0.3, 9);
+    expect(sim.circuit.time).toBe(now);
+    sim.preview(undefined);
+    expect(sim.isBusy()).toBe(false);
+    expect(sim.getSnapshot().time).toBe(now);
   });
 });

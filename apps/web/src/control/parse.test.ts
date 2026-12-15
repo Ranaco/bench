@@ -9,12 +9,16 @@ describe('Reading the time commands', () => {
     expect(parse('play at 4X')).toEqual({ command: { op: 'play', rate: 4 } });
     expect(parse('step')).toEqual({ command: { op: 'step', frames: 1 } });
     expect(parse('step 5')).toEqual({ command: { op: 'step', frames: 5 } });
+    expect(parse('step back')).toEqual({ command: { op: 'step', frames: -1 } });
+    expect(parse('step back 3')).toEqual({ command: { op: 'step', frames: -3 } });
+    expect(parse('rewind 5s')).toEqual({ command: { op: 'rewind', seconds: 5 } });
+    expect(parse('forward 500ms')).toEqual({ command: { op: 'rewind', seconds: -0.5 } });
   });
 
   it('says what it wanted when it can’t read them', () => {
     expect(parse('play fast')).toHaveProperty('error');
     expect(parse('play at half')).toHaveProperty('error');
     expect(parse('step 0')).toHaveProperty('error');
-    expect(parse('step back')).toHaveProperty('error');
+    expect(parse('rewind far')).toHaveProperty('error');
   });
 });

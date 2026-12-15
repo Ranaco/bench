@@ -45,6 +45,8 @@ interface Running {
 export class Programs {
   /** By the chip's part id. */
   private readonly running = new Map<string, Running>();
+  /** Counts each program started or stopped: a rewind starts again whenever this moves on (see BoardSim). */
+  private changes = 0;
   private readonly machines: Machines;
 
   constructor(
@@ -88,6 +90,7 @@ export class Programs {
       const run: Running = { id, chip, machine: new Machine(this.circuit, chip, transport, ESP32_ADC, restart), transport, text: program.text, last: undefined };
       this.machines.add(run.machine);
       this.running.set(id, run);
+      this.changes++;
     }
   }
 
@@ -107,6 +110,25 @@ export class Programs {
     run.transport.stop();
     this.machines.delete(run.machine);
     this.running.delete(id);
+    this.changes++;
+  }
+
+  /** Counts each program started or stopped. */
+  get version(): number {
+    return this.changes;
+  }
+
+  /**
+   * Whether a program did something different from what it did before, in time lived again after a rewind (its log
+   * says so, recorded.ts): it isn't the same future, so the one saved can't be gone forward into. Asking clears it.
+   */
+  takeDiverged(): boolean {
+    let diverged = false;
+    for (const run of this.running.values()) {
+      if (run.transport.log.diverged) diverged = true;
+      run.transport.log.diverged = false;
+    }
+    return diverged;
   }
 
   /** What a rewind saves of the programs besides their machines (see save()): the machines themselves, to walk. */
@@ -180,9 +202,10 @@ export class Programs {
   on(id: string): ChipProgram | undefined {
     const run = this.running.get(id);
     if (!run) return undefined;
+    // Copies: what the board reads is kept as it was then (a moment the time bar shows again), not the machine's own.
     return {
-      analogPins: run.machine.analogPins,
-      servoPins: run.machine.servoPins,
+      analogPins: new Set(run.machine.analogPins),
+      servoPins: new Map(run.machine.servoPins),
       readout: (pins, supplyAmps) => readout(run, pins, supplyAmps),
       radio: radioOf(run.machine),
     };
@@ -197,9 +220,9 @@ export class Programs {
         radio: radioOf(machine),
         serial: machine.serial,
         failure: machine.failure === undefined ? undefined : message(machine.failure),
-        floating: machine.floating,
+        floating: [...machine.floating],
         runs: machine.unwritten().length === 0,
-        analogPins: machine.analogPins,
+        analogPins: new Set(machine.analogPins),
       };
     }
     return all;

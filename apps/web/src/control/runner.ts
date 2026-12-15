@@ -209,8 +209,19 @@ export class Runner {
       case 'step': {
         const sim = seat.session.sim;
         sim.setPlaying(false);
-        for (let i = 0; i < command.frames; i++) await sim.stepFrame();
-        return `Moved on ${String(command.frames)} frame${command.frames === 1 ? '' : 's'} (${String(Math.round(command.frames * FRAME * 1000))} ms), to ${clockText(sim.getSnapshot().time)}; time is paused there.`;
+        const frames = Math.abs(command.frames);
+        if (command.frames < 0) await sim.seek(sim.getTimeline().now - frames * FRAME);
+        else for (let i = 0; i < frames; i++) await sim.stepFrame();
+        return `Moved ${command.frames < 0 ? 'back' : 'on'} ${String(frames)} frame${frames === 1 ? '' : 's'} (${String(Math.round(frames * FRAME * 1000))} ms), to ${clockText(sim.getSnapshot().time)}; time is paused there.`;
+      }
+      case 'rewind': {
+        const sim = seat.session.sim;
+        sim.setPlaying(false);
+        const { start, end, now } = sim.getTimeline();
+        await sim.seek(now - command.seconds);
+        const at = sim.getTimeline();
+        const limit = at.now <= start + 1e-6 && command.seconds > 0 ? ' (as far back as it goes: a minute, or the last change to the board)' : at.now >= end - 1e-6 && command.seconds < 0 ? ' (as far as it’s been)' : '';
+        return `Time is at ${clockText(at.now)}${limit}, paused.${at.note ? ` ${at.note}` : ''}`;
       }
       case 'walk': {
         const sim = seat.session.sim;

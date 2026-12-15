@@ -174,6 +174,19 @@ export class Circuit {
   readonly ground = GROUND;
   /** Seconds simulated so far. Always a whole number of ticks. */
   time = 0;
+
+  /** Ticks simulated so far: `time` counted in whole ticks, exactly. */
+  get tick(): number {
+    return this.ticks;
+  }
+
+  /**
+   * Counts every change to what's in the circuit (a part added, taken out or swapped): a rewind (rewind/state.ts) can
+   * only put back a circuit made of the same parts, so it starts again whenever this moves on.
+   */
+  get topology(): number {
+    return this.changes;
+  }
   /** Temperature of the air around the circuit, °C. */
   ambient = AMBIENT_CELSIUS;
   /** How the last step went. */
@@ -217,6 +230,8 @@ export class Circuit {
   firstStep = FIRST_STEP;
   /** Nodes given back by `release`, reused before new ones are made. */
   private readonly spare: Node[] = [];
+  /** See topology. */
+  private changes = 0;
   /** Solves each guess's equations; it learns the circuit's shape, and starts again when a part is added or taken out. */
   private readonly solver = new SparseSolver();
 
@@ -278,6 +293,7 @@ export class Circuit {
 
   /** Adds a part and returns it. */
   add<P extends Part>(part: P): P {
+    this.changes++;
     this.parts.push(part);
     this.measured.delete(part);
     this.sudden = true;
@@ -293,6 +309,7 @@ export class Circuit {
   remove(part: Part): void {
     const index = this.parts.indexOf(part);
     if (index === -1) return;
+    this.changes++;
     this.parts.splice(index, 1);
     this.sudden = true;
     this.solver.forget();
@@ -313,6 +330,7 @@ export class Circuit {
   replace(old: Part, next: Part): void {
     const index = this.parts.indexOf(old);
     if (index === -1) throw new Error(`${old.name} isn't in this circuit`);
+    this.changes++;
     this.parts[index] = next;
     this.sudden = true;
     // The solver keeps what it's learnt: a part swapped in where another was (a knob turned, a burnt LED replaced)

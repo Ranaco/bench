@@ -15,6 +15,7 @@ import { makeAir, radioUnwritten, reachOf, YOU_AT_FIRST, YOU_LIMITS } from './ai
 import { boardHeat, type BoardHeat } from './heat';
 import { meterReadout, READOUT_SECONDS } from './readout';
 import { CarLink, START } from './car';
+import { CHECKPOINT_TICKS, Tape, type Input } from './tape';
 import type { CarPlan } from '../car/make';
 
 const EMPTY: BoardSnapshot = {
@@ -43,12 +44,13 @@ function message(error: unknown): string {
 }
 
 /** How the board's objects are saved for a rewind: the engine's way, and the car's plan, which is the board's, kept. */
-const boardPolicy: Policy = (owner, key) => (owner instanceof CarLink && key === 'planned' ? 'reference' : enginePolicy(owner, key));
+const boardPolicy: Policy = (owner, key) => (owner instanceof CarLink && key === 'planned' ? 'as-is' : enginePolicy(owner, key));
 
 /** Everything on the board at one moment, as save() took it: give it to restore() to go back there. */
 export interface Checkpoint {
-  /** The circuit's time then, s. */
+  /** The circuit's time then, s, and in ticks. */
   readonly time: number;
+  readonly tick: number;
   readonly saved: Saved;
   /** The memos that go back their own way (KindModel.rewind), and what each kept. */
   readonly memos: readonly { readonly memo: unknown; readonly restore: (memo: unknown, saved: unknown, time: number) => void; readonly saved: unknown }[];
@@ -62,11 +64,34 @@ export interface Checkpoint {
     readonly averages: Map<Part, number>;
     readonly snapshot: BoardSnapshot;
     readonly stepError: string | undefined;
+    readonly you: You;
   };
 }
 
-/** The most circuit time a slow program can leave owing: past this, the board just runs behind real time. */
-const MAX_BACKLOG = 0.25;
+/** The time bar's view of the board's time (BoardSim.getTimeline), s of circuit time. */
+export interface Timeline {
+  /** The earliest it can go back to, and the furthest it's been. */
+  readonly start: number;
+  readonly end: number;
+  /** Where it is: the moment shown while the playhead is dragged, else now. */
+  readonly now: number;
+  readonly playing: boolean;
+  readonly rate: number;
+  /** Going back to a moment (programs being brought back), or a moment shown while the playhead's dragged. */
+  readonly seeking: boolean;
+  readonly previewing: boolean;
+  /** Why the last move back couldn't bring everything back as it was. */
+  readonly note: string | undefined;
+}
+
+/** What a rewind can only go back within: the circuit's parts, and the programs running (see BoardSim.cut). */
+interface Makeup {
+  readonly topology: number;
+  readonly programs: number;
+}
+
+/** The most circuit time a slow program can leave owing, in ticks: past this, the board just runs behind real time. */
+const MAX_BACKLOG = 250;
 /** How much asked-for time the pace is worked out over, s. */
 const PACE_SECONDS = 0.5;
 /** The slowest the board can be asked to run, of full speed: slow motion, never a standstill. */
@@ -101,7 +126,10 @@ export class BoardSim {
   readonly circuit = new Circuit();
   private readonly live: LiveBoard;
   private readonly programs: Programs;
-  private backlog = 0;
+  /** Ticks of time owed to a board with a program on it, worked off by drain(). */
+  private owed = 0;
+  /** Time asked for that's less than a tick: carried on to the next ask, so time moves in whole ticks. */
+  private fraction = 0;
   private draining: Promise<void> | undefined;
   /**
    * The longest the circuit is moved on for at a stretch before the page gets a turn, ms. On a board too big to work
@@ -150,6 +178,24 @@ export class BoardSim {
   private you: You = YOU_AT_FIRST;
   /** The air between the chips (sim/air.ts). */
   private readonly air: Air;
+  /** The record of time that lets it go back (tape.ts): moments saved, and what your hand did between them. */
+  private readonly tape = new Tape<Checkpoint>();
+  /** The tick the board was last saved at (or put back to): saved once a tick, however often it's passed. */
+  private savedAt = -1;
+  /** What the board is made of, as the tape began with it: when that changes, the tape starts again (see cut()). */
+  private made: Makeup | undefined;
+  /** Going back to a moment (see seek()): where to, and the run there under way. Nothing else moves meanwhile. */
+  private seeking: { target: number; running: Promise<void> } | undefined;
+  /** What was asked of the board while it was going back: done once it's there. */
+  private readonly waiting: (() => void)[] = [];
+  /** What your hand did while a tick was under way, done at the start of the next one (see input()). */
+  private hand: Input[] = [];
+  /** The moment shown while the time bar's playhead is dragged: the board as saved then (see preview()). */
+  private previewing: BoardSnapshot | undefined;
+  /** Why the last move back couldn't bring everything back as it was, for the time bar. */
+  private note: string | undefined;
+  /** The time bar's view, made afresh whenever anything's said to have changed. */
+  private timeline: Timeline = { start: 0, end: 0, now: 0, playing: true, rate: 1, seeking: false, previewing: false, note: undefined };
 
   /**
    * `programs` runs the ESP32's program; without it, an ESP32 sits on the board doing nothing. `code` says which code
@@ -178,8 +224,7 @@ export class BoardSim {
     const metres = Math.min(YOU_LIMITS.furthest, Math.max(YOU_LIMITS.nearest, Number.isFinite(you.metres) ? you.metres : YOU_AT_FIRST.metres));
     const walls = Math.min(YOU_LIMITS.walls, Math.max(0, Math.round(Number.isFinite(you.walls) ? you.walls : 0)));
     if (metres === this.you.metres && walls === this.you.walls) return;
-    this.you = { metres, walls };
-    this.step(0);
+    this.input({ kind: 'you', you: { metres, walls } });
   }
 
   /** Everything that joins parts outside the circuit, done again whenever parts are rebuilt: servos' pulses, the car. */
@@ -198,6 +243,12 @@ export class BoardSim {
    * the top: a route is tried again from its start. Not an edit to the board: where it drives isn't saved.
    */
   resetCar(): void {
+    if (this.wait(() => {
+      this.resetCar();
+    }))
+      return;
+    // Not something time can go back across: the tape starts again from here.
+    this.cut();
     this.car.reset();
     const riders = new Set(this.car.plan?.riders ?? []);
     const chips = [...this.live.parts.values()].filter((live) => live.doc.kind === 'esp32' && riders.has(live.doc.id));
@@ -211,19 +262,30 @@ export class BoardSim {
 
   /** Each chip's program from now on: a chip whose program has changed starts it again, from the top. */
   setPrograms(programFor: ProgramFor): void {
+    if (this.wait(() => {
+      this.setPrograms(programFor);
+    }))
+      return;
     this.programs.setPrograms(programFor);
     this.programs.sync(this.chips());
     this.link();
+    this.checkMakeup();
     this.step(0);
   }
 
   /** Brings the circuit in line with `board`, keeping every part that's still there. */
   sync(board: Board): void {
+    if (this.wait(() => {
+      this.sync(board);
+    }))
+      return;
     this.board = board;
+    this.previewing = undefined;
     const { goneWires } = this.live.sync(board);
     for (const id of goneWires) this.flows.delete(id);
     this.programs.sync(this.chips());
     this.link();
+    this.checkMakeup();
     this.step(0);
   }
 
@@ -282,17 +344,27 @@ export class BoardSim {
    * rebuilt starts its program again.
    */
   setCode(code: CodeFor): void {
+    if (this.wait(() => {
+      this.setCode(code);
+    }))
+      return;
     this.live.recode(code);
     this.programs.sync(this.chips());
     this.link();
+    this.checkMakeup();
     this.step(0);
   }
 
   /** Starts chip `id`'s program again from the top: after its program has changed, say. */
   restartProgram(id: string): void {
+    if (this.wait(() => {
+      this.restartProgram(id);
+    }))
+      return;
     this.programs.restart(id);
     this.programs.sync(this.chips());
     this.link();
+    this.checkMakeup();
     this.step(0);
   }
 
@@ -302,56 +374,263 @@ export class BoardSim {
    * straight on; with one, time moves a tick at a time, waiting for the program wherever it's due.
    */
   advance(dt: number): Promise<void> {
+    if (this.seeking) return this.seeking.running;
     if (!this.programs.active || dt <= 0) {
       this.move(dt);
       return Promise.resolve();
     }
-    this.asked += dt;
-    this.backlog = Math.min(this.backlog + dt, MAX_BACKLOG);
+    const ticks = this.ticksOf(dt);
+    this.asked += ticks * TICK;
+    this.owed = Math.min(this.owed + ticks, MAX_BACKLOG);
+    return this.drained();
+  }
+
+  /** The drain under way, or a new one: resolves once the ticks owed are worked off. */
+  private drained(): Promise<void> {
     this.draining ??= this.drain().finally(() => {
       this.draining = undefined;
     });
     return this.draining;
   }
 
+  /** `dt` seconds of circuit time in whole ticks; what's left over, less than a tick, is carried to the next. */
+  private ticksOf(dt: number): number {
+    const total = this.fraction + Math.max(0, dt);
+    const ticks = Math.floor(total / TICK + 1e-9);
+    this.fraction = Math.max(0, total - ticks * TICK);
+    return ticks;
+  }
+
+  /**
+   * How many ticks time can move on before something has to happen between two of them: the board saved (every
+   * CHECKPOINT_TICKS), or something your hand did being done again. Always at least one.
+   */
+  private ticksToNext(): number {
+    const tick = this.circuit.tick;
+    const save = CHECKPOINT_TICKS - (tick % CHECKPOINT_TICKS);
+    const hand = this.tape.nextInput;
+    return Math.max(1, Math.min(save, hand === undefined || hand <= tick ? Infinity : hand - tick));
+  }
+
+  /**
+   * What happens between two ticks, the same whether time is passing for the first time or being lived again: the
+   * board saved, if it's time; what your hand did at this tick before, done again; what it's just done, done now.
+   */
+  private between(): void {
+    const tick = this.circuit.tick;
+    this.tape.reach(tick);
+    if (tick % CHECKPOINT_TICKS === 0 && this.savedAt !== tick) this.checkpoint();
+    for (const input of this.tape.due(tick)) this.perform(input);
+    for (const input of this.hand.splice(0)) this.done(input);
+    // A program did something different from before in time lived again: what was saved after now can't come.
+    if (this.programs.takeDiverged()) this.tape.cutAfter(tick);
+  }
+
+  /** Saves the board onto the tape, sharing what hasn't changed with the moment saved before. */
+  private checkpoint(): void {
+    this.checkMakeup();
+    const tick = this.circuit.tick;
+    // What the board reads at this very moment, kept with it: what the time bar shows when it's dragged back here.
+    this.snapshot = this.read();
+    this.tape.record(this.save(this.tape.nearest(tick - 1)));
+    this.savedAt = tick;
+  }
+
   private async drain(): Promise<void> {
     let moved = 0;
     let shown = performance.now();
-    while (this.backlog > 0 && this.programs.active) {
+    while (this.owed > 0 && this.programs.active) {
       const until = this.circuit.worked + this.frameBudget;
       try {
-        // A tick at a time, for a stretch (always one: time has to pass).
+        // Ticks at a time, for a stretch (always one: time has to pass), stopping wherever something happens between.
         do {
-          const dt = this.frameBudget === Infinity ? this.backlog : Math.min(this.backlog, TICK);
-          this.backlog = this.backlog - dt < 1e-12 ? 0 : this.backlog - dt;
-          await this.programs.step(dt);
-          moved += dt;
-        } while (this.backlog > 0 && this.circuit.worked < until);
+          this.between();
+          const ticks = Math.min(this.owed, this.frameBudget === Infinity ? this.ticksToNext() : 1);
+          this.owed -= ticks;
+          await this.programs.step(ticks * TICK);
+          moved += ticks * TICK;
+        } while (this.owed > 0 && this.circuit.worked < until);
+        this.between();
         this.stepError = undefined;
       } catch (error) {
         this.stepError = message(error);
       }
       // Caught up, or a frame's worth of clock since the listeners last heard: tell them. Then, with time still
       // owed, the page gets its turn before the next stretch.
-      if (this.backlog === 0 || performance.now() - shown >= SHOWN_EVERY_MS) {
+      if (this.owed === 0 || performance.now() - shown >= SHOWN_EVERY_MS) {
         this.afterStep(moved);
         moved = 0;
         shown = performance.now();
       }
-      if (this.backlog > 0) await letThePageIn();
+      if (this.owed > 0) await letThePageIn();
     }
     if (moved > 0) this.afterStep(moved);
   }
+
+  /**
+   * Something your hand does to the board: done now, at this tick, and written on the tape, so it's done again if
+   * time goes back past it; while a tick is under way (a program's turn), at the start of the next one. While the
+   * board's going back to a moment, once it's there.
+   */
+  private input(input: Input): void {
+    if (this.wait(() => {
+      this.input(input);
+    }))
+      return;
+    if (this.draining) this.hand.push(input);
+    else this.done(input);
+  }
+
+  /** Something your hand does, done: on the tape, if it changed anything (anything that was to come after is gone). */
+  private done(input: Input): void {
+    this.previewing = undefined;
+    if (!this.perform(input)) return;
+    this.tape.log(this.circuit.tick, input);
+    this.notify();
+  }
+
+  /** Does what your hand did, and works the board out as it stands then. Whether it changed anything. */
+  private perform(input: Input): boolean {
+    switch (input.kind) {
+      case 'press': {
+        const live = this.live.parts.get(input.id);
+        if (!live?.kind.press?.(live.part, input.down)) return false;
+        this.circuit.changed(); // sudden: a coil on the board is followed through it in small steps
+        break;
+      }
+      case 'stick': {
+        const live = this.live.parts.get(input.id);
+        if (!live?.kind.tilt?.(live.part, input.x, input.y)) return false;
+        this.circuit.changed();
+        break;
+      }
+      case 'you':
+        this.you = input.you;
+        break;
+    }
+    this.move(0);
+    return true;
+  }
+
+  /** While the board's going back to a moment, `run` waits till it's there. Whether it's waiting. */
+  private wait(run: () => void): boolean {
+    if (!this.seeking) return false;
+    this.waiting.push(run);
+    return true;
+  }
+
+  /** What the board's made of now, as far as going back in time goes. */
+  private makeup(): Makeup {
+    return { topology: this.circuit.topology, programs: this.programs.version };
+  }
+
+  /** Starts the tape again if the board's parts or programs have changed: nothing saved before fits it now. */
+  private checkMakeup(): void {
+    const now = this.makeup();
+    if (this.made?.topology === now.topology && this.made.programs === now.programs) return;
+    this.made = now;
+    this.cut();
+  }
+
+  /** Starts the tape again from now: time can't go back past here. */
+  private cut(): void {
+    this.tape.clear(this.circuit.tick);
+    this.savedAt = -1;
+    this.hand = [];
+    this.note = undefined;
+  }
+
+  /**
+   * Goes back to `time` (or forward, as far as time has been): the moment saved before it is put back, each
+   * program brought back to where it was then, and time run on from there to `time`, doing again what your hand did
+   * on the way. Resolves once it's there. Asked again while it's going, it goes on to the latest time asked.
+   */
+  seek(time: number): Promise<void> {
+    const tick = Math.round(Math.min(Math.max(time / TICK, this.tape.start), this.tape.end));
+    if (this.seeking) {
+      this.seeking.target = tick;
+      return this.seeking.running;
+    }
+    const seeking = { target: tick, running: Promise.resolve() };
+    this.seeking = seeking;
+    this.previewing = undefined;
+    this.notify();
+    seeking.running = this.goTo(seeking).finally(() => {
+      this.seeking = undefined;
+      for (const run of this.waiting.splice(0)) run();
+      this.notify();
+    });
+    return seeking.running;
+  }
+
+  private async goTo(seeking: { target: number }): Promise<void> {
+    this.owed = 0;
+    await this.draining;
+    for (;;) {
+      const target = seeking.target;
+      const checkpoint = this.tape.nearest(target);
+      if (!checkpoint) return;
+      const diverged = await this.restore(checkpoint);
+      if (diverged.length > 0) {
+        // Not the same program run again (it does something different each time): started fresh from here instead.
+        const labels = diverged.map((id) => this.live.parts.get(id)?.doc.label ?? id);
+        for (const id of diverged) this.programs.restart(id);
+        this.programs.sync(this.chips());
+        this.link();
+        this.checkMakeup();
+        this.note = `${labels.join(' and ')}’s program doesn’t do the same thing each time it runs (Math.random, Date?), so it couldn’t be brought back: it started again from the top here.`;
+        return;
+      }
+      this.tape.rewound(checkpoint.tick);
+      await this.runTicks(target - checkpoint.tick);
+      if (seeking.target === target) return;
+    }
+  }
+
+  /** Runs time on `ticks` ticks, all of them, whatever the frame budget: to a moment being gone to. */
+  private async runTicks(ticks: number): Promise<void> {
+    if (ticks <= 0) {
+      this.between();
+      return;
+    }
+    if (this.programs.active) {
+      this.owed += ticks;
+      await this.drained();
+      return;
+    }
+    let moved = 0;
+    for (let left = ticks; left > 0; ) {
+      this.between();
+      const step = Math.min(left, this.ticksToNext());
+      this.circuit.step(step * TICK);
+      left -= step;
+      moved += step * TICK;
+    }
+    this.between();
+    this.afterStep(moved);
+  }
+
+  /**
+   * Shows the board as it was at `time` (the moment saved nearest before it), without moving anything: what the time
+   * bar's playhead shows as it's dragged. Undefined: back to now.
+   */
+  preview(time: number | undefined): void {
+    this.previewing = time === undefined ? undefined : this.tape.nearest(Math.round(time / TICK))?.records.snapshot;
+    this.notify();
+  }
+
+  /** Whether the board shown isn't now's (a moment shown while dragging), or is on its way to another. */
+  readonly isBusy = (): boolean => this.seeking !== undefined || this.previewing !== undefined;
+
+  /** The time bar's view of the board's time. */
+  readonly getTimeline = (): Timeline => this.timeline;
 
   /**
    * Holds a push button down, or lets it go. Not an edit to the board: a
    * button springs back up, so it isn't saved or undone.
    */
   press(id: string, down: boolean): void {
-    const live = this.live.parts.get(id);
-    if (!live?.kind.press?.(live.part, down)) return;
-    this.circuit.changed(); // sudden: a coil on the board is followed through it in small steps
-    this.step(0);
+    this.input({ kind: 'press', id, down });
   }
 
   /**
@@ -359,10 +638,7 @@ export class BoardSim {
    * back to the middle.
    */
   stick(id: string, x: number, y: number): void {
-    const live = this.live.parts.get(id);
-    if (!live?.kind.tilt?.(live.part, x, y)) return;
-    this.circuit.changed();
-    this.step(0);
+    this.input({ kind: 'stick', id, x, y });
   }
 
   /**
@@ -393,6 +669,7 @@ export class BoardSim {
     }
     return {
       time: this.circuit.time,
+      tick: this.circuit.tick,
       saved: capture([this.circuit, ...this.programs.rewindRoots, this.car, this.air, this.flows, ...whole], boardPolicy, previous?.saved),
       memos,
       programs: this.programs.save(),
@@ -404,6 +681,7 @@ export class BoardSim {
         averages: this.averages,
         snapshot: this.snapshot,
         stepError: this.stepError,
+        you: this.you,
       },
     };
   }
@@ -415,8 +693,10 @@ export class BoardSim {
    * Only for the board as it was saved: the same parts and wires (a rewind starts again after any change to them).
    */
   async restore(checkpoint: Checkpoint): Promise<string[]> {
+    this.owed = 0;
     await this.draining;
-    this.backlog = 0;
+    this.fraction = 0;
+    this.hand = [];
     restore(checkpoint.saved);
     for (const { memo, restore: back, saved } of checkpoint.memos) back(memo, saved, checkpoint.time);
     this.circuit.forgetSolver();
@@ -427,6 +707,8 @@ export class BoardSim {
     this.heat = records.heat;
     this.averages = records.averages;
     this.stepError = records.stepError;
+    this.you = records.you;
+    this.savedAt = checkpoint.tick;
     const diverged = await this.programs.restore(checkpoint.programs);
     this.snapshot = records.snapshot;
     this.notify();
@@ -435,9 +717,14 @@ export class BoardSim {
 
   /** Swaps a burnt part for a fresh one of the same kind and value. */
   replace(id: string): void {
+    if (this.wait(() => {
+      this.replace(id);
+    }))
+      return;
     this.live.rebuild(id);
     this.programs.sync(this.chips());
     this.link();
+    this.checkMakeup();
     this.step(0);
   }
 
@@ -480,6 +767,8 @@ export class BoardSim {
 
   /** Moves time on by one FRAME, paused or not: a frame at a time, to watch something happen. */
   stepFrame(): Promise<void> {
+    if (this.seeking) return this.seeking.running;
+    this.previewing = undefined;
     return this.advance(FRAME);
   }
 
@@ -490,7 +779,7 @@ export class BoardSim {
    * a step that doesn't move time (an edit, a button pressed) re-solves right away, without running it, paused or not.
    */
   step(seconds: number): void {
-    if (seconds > 0 && !this.playing) return;
+    if (this.seeking || (seconds > 0 && !this.playing)) return;
     this.move(seconds > 0 ? seconds * this.speed * this.rate : seconds);
   }
 
@@ -500,21 +789,26 @@ export class BoardSim {
       void this.advance(dt);
       return;
     }
-    this.asked += dt;
     let moved = 0;
     try {
-      if (dt <= 0 || this.frameBudget === Infinity) {
-        this.circuit.step(dt);
-        moved = dt;
-      } else {
-        // A tick at a time, for as long as the frame allows (always one: time has to pass). What's left of the time
-        // asked for is let go: the circuit runs slow, it doesn't fall behind and then race to catch up.
-        const until = performance.now() + this.frameBudget;
+      if (dt <= 0) this.circuit.step(0);
+      else {
+        let ticks = this.ticksOf(dt);
+        // Less than a tick asked for: carried on to the next ask, nothing moved yet.
+        if (ticks === 0) return;
+        this.asked += ticks * TICK;
+        // Ticks at a time, stopping wherever something happens between (always one: time has to pass); with a frame
+        // budget, a tick at a time for as long as it allows. What's left of the time asked for is let go: the circuit
+        // runs slow, it doesn't fall behind and then race to catch up.
+        const until = this.frameBudget === Infinity ? Infinity : performance.now() + this.frameBudget;
         do {
-          const slice = Math.min(TICK, dt - moved);
-          this.circuit.step(slice);
-          moved += slice;
-        } while (dt - moved > 1e-12 && performance.now() < until);
+          this.between();
+          const step = Math.min(ticks, this.frameBudget === Infinity ? this.ticksToNext() : 1);
+          this.circuit.step(step * TICK);
+          ticks -= step;
+          moved += step * TICK;
+        } while (ticks > 0 && performance.now() < until);
+        this.between();
       }
       this.stepError = undefined;
     } catch (error) {
@@ -561,6 +855,16 @@ export class BoardSim {
   }
 
   private notify(): void {
+    this.timeline = {
+      start: this.tape.start * TICK,
+      end: Math.max(this.tape.end, this.circuit.tick) * TICK,
+      now: (this.previewing ?? this.snapshot).time,
+      playing: this.playing,
+      rate: this.rate,
+      seeking: this.seeking !== undefined,
+      previewing: this.previewing !== undefined,
+      note: this.note,
+    };
     for (const listener of this.listeners) listener();
   }
 
@@ -572,7 +876,8 @@ export class BoardSim {
     };
   };
 
-  readonly getSnapshot = (): BoardSnapshot => this.snapshot;
+  /** What the board reads: now, or while the time bar's playhead is dragged, the moment shown. */
+  readonly getSnapshot = (): BoardSnapshot => this.previewing ?? this.snapshot;
 
   /** A capacitor's voltage over the last TRACE_SECONDS of circuit time, or undefined for anything else. */
   trace(id: string): Trace | undefined {

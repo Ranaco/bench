@@ -113,9 +113,18 @@ export function parse(line: string): Parsed | undefined {
       return match ? { command: { op, rate: Number(match[1]) } } : fail(text, 'play, or play at 0.5x (¼× to 4×)');
     }
     case 'step': {
-      if (rest.length === 0) return { command: { op, frames: 1 } };
-      const match = /^(\d+)$/.exec(rest[0] ?? '');
-      return match && Number(match[1]) >= 1 ? { command: { op, frames: Number(match[1]) } } : fail(text, 'step, or step 5 (frames of 20 ms)');
+      const back = rest[0]?.toLowerCase() === 'back';
+      const count = back ? rest.slice(1) : rest;
+      if (count.length === 0) return { command: { op, frames: back ? -1 : 1 } };
+      const match = /^(\d+)$/.exec(count[0] ?? '');
+      return match && Number(match[1]) >= 1 ? { command: { op, frames: (back ? -1 : 1) * Number(match[1]) } } : fail(text, 'step, step 5, or step back 5 (frames of 20 ms)');
+    }
+    case 'rewind':
+    case 'forward': {
+      const match = /^(\d+(?:\.\d+)?)(ms|s)?$/i.exec(rest[0] ?? '');
+      if (!match) return fail(text, `${op} takes a time: ${op} 5s, ${op} 500ms`);
+      const seconds = Number(match[1]) / ((match[2] as string | undefined)?.toLowerCase() === 'ms' ? 1000 : 1);
+      return { command: { op: 'rewind', seconds: op === 'rewind' ? seconds : -seconds } };
     }
     case 'wait': {
       const match = /^(\d+(?:\.\d+)?)(ms|s)?$/i.exec(rest[0] ?? '');
