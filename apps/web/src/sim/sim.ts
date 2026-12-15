@@ -49,6 +49,11 @@ const PACE_SECONDS = 0.5;
 /** The slowest the board can be asked to run, of full speed: slow motion, never a standstill. */
 const SLOWEST = 0.02;
 
+/** How fast you can ask time to pass, against the clock's: from a quarter of real time to four times it. */
+export const RATES = [0.25, 0.5, 1, 2, 4] as const;
+/** One frame of the time bar's step, s of circuit time: 20 ticks, a whole number of them, so it lands on a tick. */
+export const FRAME = 0.02;
+
 /** How often, at most, a board that's catching up tells its listeners where it's got to, ms: about once a frame. */
 const SHOWN_EVERY_MS = 12;
 
@@ -91,8 +96,12 @@ export class BoardSim {
   private asked = 0;
   private moved = 0;
   private pace = 1;
-  /** How fast the circuit's time passes against the clock's (see `setSpeed`). */
+  /** How fast the circuit's time passes against the clock's while a part is looked at close up (see `setSpeed`). */
   private speed = 1;
+  /** Whether time is passing at all: the time bar's play and pause. */
+  private playing = true;
+  /** How fast you've asked time to pass (one of RATES): the time bar's. Focus's slow motion slows it further. */
+  private rate = 1;
   /** How far each wire's flow dots have travelled, by wire id. */
   private readonly flows = new Map<string, number>();
   /** Each part's average current over the last frame's ticks: what the flow dots show. */
@@ -265,12 +274,13 @@ export class BoardSim {
   }
 
   /**
-   * Advances `dt` seconds, program and all, resolving once it's caught up. With no program on the board this is
-   * step(); with one, time moves a tick at a time, waiting for the program wherever it's due.
+   * Advances `dt` seconds of circuit time, program and all, resolving once it's caught up: whatever the rate, and
+   * paused or not (it's how a step of the time bar moves on). With no program on the board this moves the circuit
+   * straight on; with one, time moves a tick at a time, waiting for the program wherever it's due.
    */
   advance(dt: number): Promise<void> {
     if (!this.programs.active || dt <= 0) {
-      this.step(dt);
+      this.move(dt);
       return Promise.resolve();
     }
     this.asked += dt;
@@ -356,14 +366,45 @@ export class BoardSim {
     return this.speed;
   }
 
+  /** Whether time is passing: false while it's paused. */
+  readonly isPlaying = (): boolean => this.playing;
+
+  /** How fast you've asked time to pass, against the clock's (one of RATES). */
+  readonly getRate = (): number => this.rate;
+
+  /** Stops time, or lets it pass again. Paused, nothing moves on, but the board still answers an edit or a press. */
+  setPlaying(playing: boolean): void {
+    if (playing === this.playing) return;
+    this.playing = playing;
+    this.notify();
+  }
+
+  /** How fast time passes from now on, against the clock's: the nearest of RATES. */
+  setRate(rate: number): void {
+    const nearest = RATES.reduce((best, one) => (Math.abs(Math.log(one / rate)) < Math.abs(Math.log(best / rate)) ? one : best), 1);
+    if (nearest === this.rate) return;
+    this.rate = nearest;
+    this.notify();
+  }
+
+  /** Moves time on by one FRAME, paused or not: a frame at a time, to watch something happen. */
+  stepFrame(): Promise<void> {
+    return this.advance(FRAME);
+  }
+
   /**
    * A frame of the clock's time, `seconds` long: the circuit moves on by that much at full speed, by less in slow
-   * motion (`setSpeed`), and every listener is told. With a program on the board, time that moves goes through
-   * advance(), so the program keeps up; a step that doesn't move time (an edit, a button pressed) re-solves right
-   * away, without running it.
+   * motion (`setSpeed`) or at a slower rate (`setRate`), more at a faster one, and not at all while paused; every
+   * listener is told. With a program on the board, time that moves goes through advance(), so the program keeps up;
+   * a step that doesn't move time (an edit, a button pressed) re-solves right away, without running it, paused or not.
    */
   step(seconds: number): void {
-    const dt = seconds > 0 ? seconds * this.speed : seconds;
+    if (seconds > 0 && !this.playing) return;
+    this.move(seconds > 0 ? seconds * this.speed * this.rate : seconds);
+  }
+
+  /** Moves the circuit on by `dt` of its own time (0: just re-solves), then tells the listeners. */
+  private move(dt: number): void {
     if (this.programs.active && dt > 0) {
       void this.advance(dt);
       return;
@@ -407,7 +448,7 @@ export class BoardSim {
     this.track();
     this.takeReadout();
     this.snapshot = this.read();
-    for (const listener of this.listeners) listener();
+    this.notify();
   }
 
   /**
@@ -426,6 +467,10 @@ export class BoardSim {
     // Where the power went in that time: always, since a part's heat is an average whether anything switches or not.
     const written = this.writtenParts();
     this.heat = failed ? undefined : boardHeat(taken, seconds, this.live.parts, this.live.wires, (live) => this.context(live, written, failed));
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener();
   }
 
   /** For React's useSyncExternalStore. */

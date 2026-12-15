@@ -1860,6 +1860,39 @@ kbd {
   gap: 8px;
 }
 
+/* The board's clock, in the header between the trail and Undo: play or pause, a frame on, the time, and the rate */
+.time-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.time-bar .time-button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+}
+
+.time-bar .time-button:hover {
+  color: var(--text);
+}
+
+.time-now {
+  min-width: 56px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.time-bar .segmented button {
+  padding: 6px 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Build mode: the board */
 .board.moving,
 .board.moving * {

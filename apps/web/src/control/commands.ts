@@ -50,7 +50,12 @@ export type SessionCommand =
   /** A thumbstick pushed to (x, y), each −1 to 1: as a hand holds it, not an edit. */
   | { readonly op: 'push'; readonly what: string; readonly x: number; readonly y: number }
   /** A push button or a thumbstick pressed and held, or let go (a stick let go springs back to the middle too). */
-  | { readonly op: 'press'; readonly what: string; readonly down: boolean };
+  | { readonly op: 'press'; readonly what: string; readonly down: boolean }
+  /** The time bar: time stopped, or passing again (at a rate, if one's given: ¼ to 4 times the clock's). */
+  | { readonly op: 'pause' }
+  | { readonly op: 'play'; readonly rate?: number }
+  /** Time moved on a number of frames (20 ms each), and left paused there. */
+  | { readonly op: 'step'; readonly frames: number };
 
 /** Commands about the app: its projects and lessons, and where it is. */
 export type AppCommand =
@@ -84,4 +89,5 @@ export const GRAMMAR: readonly string[] = [
   'read [R1] · checks · select R1 W2 · show [R1] · undo · redo · say "…" · wait 500ms · put back (the car, to its start)',
   'push JS1 0.5,-1 (a thumbstick: x right, y away, each −1 to 1) · press S1 | press JS1 (held) · let go S1 | let go JS1',
   'walk 150m [2 walls] (you, with the remote, that far from the car: 0.5 to 400 m, 0 to 4 walls)',
+  'pause · play [at 0.5x] (time: ¼× to 4×) · step [5] (frames of 20 ms, then paused)',
 ];

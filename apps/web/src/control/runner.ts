@@ -13,6 +13,8 @@ import { runAppCommand } from './app';
 import { aboutApp, changesBoard, type BoardCommand, type Command } from './commands';
 import { parseAll } from './parse';
 import { readBoard } from './read';
+import { clockText } from '../components/clockText';
+import { FRAME } from '../sim/sim';
 
 export type Speed = 'instant' | 'fast' | 'normal' | 'slow';
 
@@ -158,7 +160,10 @@ export class Runner {
         // here instead, and the answer says so.
         const now = needSeat();
         let note = '';
-        if (document.visibilityState === 'visible') {
+        if (!now.session.sim.isPlaying()) {
+          note = `(Time is paused, at ${clockText(now.session.sim.getSnapshot().time)}: nothing on the board moves till it plays.)
+`;
+        } else if (document.visibilityState === 'visible') {
           const since = performance.now() - this.lastChange;
           if (since < SETTLE_MS) await sleep(SETTLE_MS - since, signal);
         } else {
@@ -191,7 +196,22 @@ export class Runner {
         return command.text;
       case 'wait':
         await sleep(command.ms, signal);
-        return `Waited ${String(command.ms)} ms.`;
+        return seat.session.sim.isPlaying() ? `Waited ${String(command.ms)} ms.` : `Waited ${String(command.ms)} ms, but time is paused: nothing on the board moved.`;
+      case 'pause':
+        seat.session.sim.setPlaying(false);
+        return `Paused time at ${clockText(seat.session.sim.getSnapshot().time)}.`;
+      case 'play': {
+        const sim = seat.session.sim;
+        if (command.rate !== undefined) sim.setRate(command.rate);
+        sim.setPlaying(true);
+        return `Time is passing${sim.getRate() === 1 ? '' : ` at ${String(sim.getRate())}× the clock’s`}.`;
+      }
+      case 'step': {
+        const sim = seat.session.sim;
+        sim.setPlaying(false);
+        for (let i = 0; i < command.frames; i++) await sim.stepFrame();
+        return `Moved on ${String(command.frames)} frame${command.frames === 1 ? '' : 's'} (${String(Math.round(command.frames * FRAME * 1000))} ms), to ${clockText(sim.getSnapshot().time)}; time is paused there.`;
+      }
       case 'walk': {
         const sim = seat.session.sim;
         if (!sim.carPlan) throw new Refusal('There’s no car on the board to walk away from: it needs a chassis.');

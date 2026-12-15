@@ -105,6 +105,18 @@ export function parse(line: string): Parsed | undefined {
       return rest[0]?.toLowerCase() === 'back' ? { command: { op: 'putback' } } : fail(text, 'put back puts the car back where it started');
     case 'putback':
       return { command: { op: 'putback' } };
+    case 'pause':
+      return { command: { op } };
+    case 'play': {
+      if (rest.length === 0) return { command: { op } };
+      const match = rest[0]?.toLowerCase() === 'at' ? /^(\d+(?:\.\d+)?)x$/i.exec(rest[1] ?? '') : null;
+      return match ? { command: { op, rate: Number(match[1]) } } : fail(text, 'play, or play at 0.5x (¼× to 4×)');
+    }
+    case 'step': {
+      if (rest.length === 0) return { command: { op, frames: 1 } };
+      const match = /^(\d+)$/.exec(rest[0] ?? '');
+      return match && Number(match[1]) >= 1 ? { command: { op, frames: Number(match[1]) } } : fail(text, 'step, or step 5 (frames of 20 ms)');
+    }
     case 'wait': {
       const match = /^(\d+(?:\.\d+)?)(ms|s)?$/i.exec(rest[0] ?? '');
       if (!match) return fail(text, 'wait takes a time: wait 500ms, wait 2s');

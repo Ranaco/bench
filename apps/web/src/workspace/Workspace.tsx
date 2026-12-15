@@ -11,6 +11,8 @@ import { openWindow, type Mode, type WindowId } from './layout';
 import { ShowWindowContext } from './show';
 import { WindowsMenu } from './WindowsMenu';
 import { useStickKeys } from '../builder/stickKeys';
+import { useTimeKeys } from '../builder/timeKeys';
+import { TimeBar } from '../components/TimeBar';
 
 /** A lesson with no circuit boards of its own. */
 const NO_BOARDS: readonly BoardKind[] = [];
@@ -74,6 +76,8 @@ export function Workspace({
   const progress = useLessonProgress(lesson, session.sim, session.board, session.meter);
   // The arrows push the board's thumbstick while nothing's picked (they nudge what is).
   useStickKeys(session.board, session.selection.parts.length === 0 && session.selection.boards.length === 0, session.stick);
+  // K plays or pauses time, . moves it on a frame.
+  useTimeKeys(session.sim);
   const narrow = useMediaQuery(NARROW);
   const [api, setApi] = useState<DockviewApi | undefined>(undefined);
   // The stacked layout closes the dock: forget its controls, so going wide again waits for the new dock's.
@@ -101,6 +105,7 @@ export function Workspace({
           <div className="app">
             <header>
               {nav}
+              <TimeBar sim={session.sim} />
               <div className="header-actions">
                 {actions}
                 <button type="button" className="ghost" disabled={!session.canUndo} onClick={session.undo} title="Undo (Ctrl+Z)">

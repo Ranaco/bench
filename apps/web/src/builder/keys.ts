@@ -1,5 +1,8 @@
-/** The keys that are still the board's while a part is in focus: letting go of it, and looking at it another way. */
-const IN_FOCUS: ReadonlySet<string> = new Set(['escape', 'f', 'h', 'x', 't', '2', '3']);
+/**
+ * The keys that are still the board's while a part is in focus: letting go of it, looking at it another way, and the
+ * time bar's (pausing and stepping are most wanted while watching a part close up).
+ */
+const IN_FOCUS: ReadonlySet<string> = new Set(['escape', 'f', 'h', 'x', 't', '2', '3', 'k', '.', ',']);
 
 /**
  * Whether a key pressed anywhere on the page is the board's to act on: not while typing (in a text field, the code
