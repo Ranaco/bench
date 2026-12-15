@@ -1,7 +1,7 @@
 import { adcReading, NotWrittenYet, TICK, USB_VOLTS, type Circuit, type Esp32Model, type Readings } from '@bench/engine';
 import type { ChipPin } from '../../sim/readings';
 import { record } from '../capacitor/model';
-import { defineKind } from '../kind';
+import { cutBack, defineKind } from '../kind';
 import { ESP32_ADC, ESP32_BODY, ESP32_GPIOS, ESP32_PINS } from './board';
 
 /** A pin's voltage over the last little while: what the Graph draws for an ESP32. */
@@ -26,6 +26,14 @@ interface ChipMemo {
    * time the board is (once a frame), where everything else is added up tick by tick.
    */
   usb: { joules: number; seconds: number; at: number | undefined };
+}
+
+/** What a rewind keeps of a chip's memo: everything but its traces, which are cut back instead. */
+interface ChipSaved {
+  readonly changes: [string, { level: ChipPin['level']; changes: number }][];
+  readonly analogSeen: [string, [number, number]][];
+  readonly brownout: ChipMemo['brownout'];
+  readonly usb: ChipMemo['usb'];
 }
 
 /** What a part method gives, or undefined while it isn't written. */
@@ -141,6 +149,20 @@ export const esp32 = defineKind<Esp32Model, ChipMemo>({
     }
   },
   trace: (memo, pinId) => (pinId === undefined ? undefined : memo.traces.get(pinId)),
+  // Its traces are cut back when time goes back (what's before then is as it was); the rest is small, and kept whole.
+  rewind: {
+    save: (memo): ChipSaved => ({ changes: [...memo.changes], analogSeen: [...memo.analogSeen], brownout: memo.brownout, usb: { ...memo.usb } }),
+    restore: (memo, saved, time) => {
+      const was = saved as ChipSaved;
+      for (const trace of memo.traces.values()) cutBack(trace, time);
+      memo.changes.clear();
+      for (const [id, change] of was.changes) memo.changes.set(id, change);
+      memo.analogSeen.clear();
+      for (const [id, range] of was.analogSeen) memo.analogSeen.set(id, range);
+      memo.brownout = was.brownout;
+      memo.usb = { ...was.usb };
+    },
+  },
   // A board on USB is fed from outside the circuit: its heat is what comes in by the cable, less what it passes on
   // to the rest of the board (which the engine has as watts it gave). Of that, its regulator's share is the drop
   // from its 5V pin to its 3V3 pin at the current the 3V3 side draws; the chip and the rest of the board have the

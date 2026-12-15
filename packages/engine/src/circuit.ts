@@ -253,6 +253,16 @@ export class Circuit {
   }
 
   /**
+   * Makes the solver start afresh, as if the circuit were new to it: what it's learnt of the circuit's shape, and the
+   * order it last chose to work through it, are forgotten. Its answers don't change, but their last digits depend on
+   * that history; a rewind (rewind/state.ts) forgets it wherever it saves the circuit and again wherever it puts it
+   * back, so time run on from there follows the same path, digit for digit, both times.
+   */
+  forgetSolver(): void {
+    this.solver.forget();
+  }
+
+  /**
    * Adds something that moves on with the circuit without being in it: a car on its wheels, whose motors are. It moves
    * on after the parts have settled, every step, fine ones too, with the same step length.
    */
@@ -897,14 +907,16 @@ class Assembly implements Stamp {
           this.ohms.set(key(a, b), ohms);
         }
       } else {
-        const size = this.pour(nodes).length;
+        // Poured into a solver of its own: the circuit's solver is left as its last solve left it.
+        const own = new SparseSolver();
+        const size = this.pour(nodes, own).length;
         const pushes = wanted.map(([a, b]) => {
           const push = new Float64Array(size);
           if (a !== GROUND) push[a - 1] += 1;
           if (b !== GROUND) push[b - 1] -= 1;
           return push;
         });
-        const volts = solveAllInPlace(this.solver.dense(), pushes, size);
+        const volts = solveAllInPlace(own.dense(), pushes, size);
         for (const [i, [a, b]] of wanted.entries()) {
           const moved = volts[i] ?? new Float64Array();
           this.ohms.set(key(a, b), voltageIn(moved, a) - voltageIn(moved, b));
@@ -914,12 +926,17 @@ class Assembly implements Stamp {
     return pairs.map(([a, b]) => (a === b ? 0 : (this.ohms.get(key(a, b)) ?? Infinity)));
   }
 
-  /** This solve's elimination, made again if the solver has run it for another since; undefined when the plain one solved it. */
+  /**
+   * This solve's elimination, made again if the solver has run it for another since (in a solver of this solve's own,
+   * so a late question about an old solve, after a rewind say, leaves the circuit's solver as it was); undefined when
+   * the plain one solved it.
+   */
   private again(nodes: number): Elimination | undefined {
     const eliminated = this.eliminated;
     if (!eliminated || eliminated.runs === this.eliminatedRun) return eliminated;
-    this.pour(nodes);
-    this.eliminated = this.solver.eliminate();
+    const own = new SparseSolver();
+    this.pour(nodes, own);
+    this.eliminated = own.eliminate();
     this.eliminatedRun = this.eliminated?.runs ?? -1;
     return this.eliminated;
   }

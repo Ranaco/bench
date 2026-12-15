@@ -1,5 +1,6 @@
 import { attach, freshRadio, HIGH, LOW, ProgramMistake, type Host, type PinLevel, type PinMode, type Radio, type Waiting } from './arduino';
 import { bytesOf } from './address';
+import { replayInto, type Logged, type Replayed } from './recorded';
 import type { Level } from '../lesson-6-microcontroller/gpio';
 
 /**
@@ -64,6 +65,22 @@ export interface Writes {
   readonly radio: RadioWrites;
   /** ADC2 pins it read with analogRead() while Wi-Fi had them: each read gave 0. */
   readonly blocked: number[];
+  /**
+   * What of the snapshot the program looked at in this turn: the pins it touched (wrote or set up: only whether they
+   * can drive matters), the ones it read with digitalRead() and analogRead(), and whether it looked at the supply,
+   * its address or Wi-Fi. All a rewind needs to give it again to run it the same way (see recorded.ts).
+   */
+  readonly seen: Seen;
+}
+
+/** What of a snapshot a program looked at in one turn (see Writes.seen). */
+export interface Seen {
+  readonly pins: number[];
+  readonly levels: number[];
+  readonly analog: number[];
+  readonly supply: boolean;
+  readonly mac: boolean;
+  readonly wifi: boolean;
 }
 
 /** A Host that reads from a snapshot and writes down what the program does. */
@@ -77,11 +94,23 @@ class SnapshotHost implements Host {
     servos: [number, number | null][];
     radio: { wifi: boolean | undefined; espnow: boolean | undefined; sent: { to: string; bytes: readonly number[] }[] };
     blocked: number[];
-  } = { modes: [], levels: [], printed: '', floating: [], analog: [], servos: [], radio: { wifi: undefined, espnow: undefined, sent: [] }, blocked: [] };
+    seen: { pins: number[]; levels: number[]; analog: number[]; supply: boolean; mac: boolean; wifi: boolean };
+  } = {
+    modes: [],
+    levels: [],
+    printed: '',
+    floating: [],
+    analog: [],
+    servos: [],
+    radio: { wifi: undefined, espnow: undefined, sent: [] },
+    blocked: [],
+    seen: { pins: [], levels: [], analog: [], supply: false, mac: false, wifi: false },
+  };
 
   constructor(private readonly snapshot: Snapshot) {}
 
   private pin(pin: number) {
+    if (!this.writes.seen.pins.includes(pin)) this.writes.seen.pins.push(pin);
     const found = this.snapshot.pins[pin];
     if (Number.isInteger(pin) && pin >= FLASH_PINS.from && pin <= FLASH_PINS.to) {
       throw new ProgramMistake(`GPIO${String(pin)} is wired to the flash memory that holds your program, so it can’t be used for anything else.`);
@@ -110,10 +139,12 @@ class SnapshotHost implements Host {
 
   digitalRead(pin: number): PinLevel {
     const { level, volts } = this.pin(pin);
+    if (!this.writes.seen.levels.includes(pin)) this.writes.seen.levels.push(pin);
     if (level === 'high') return HIGH;
     if (level === 'low') return LOW;
     // Could read either way: Bench picks the nearer side, and says so; a real chip could give either.
     this.writes.floating.push(pin);
+    this.writes.seen.supply = true;
     return volts >= this.snapshot.supplyVolts / 2 ? HIGH : LOW;
   }
 
@@ -121,6 +152,8 @@ class SnapshotHost implements Host {
     this.pin(pin);
     // ADC2 is Wi-Fi's while it's on (Espressif's ADC docs). Arduino's analogRead() ignores the error and gives 0.
     // Wi-Fi as the program has it now: switched on earlier in this same turn counts.
+    this.writes.seen.wifi = true;
+    if (!this.writes.seen.analog.includes(pin)) this.writes.seen.analog.push(pin);
     const wifi = this.writes.radio.wifi ?? this.snapshot.wifi ?? false;
     if (wifi && this.snapshot.adc2?.includes(pin)) {
       this.writes.blocked.push(pin);
@@ -144,6 +177,7 @@ class SnapshotHost implements Host {
   }
 
   mac(): string {
+    this.writes.seen.mac = true;
     return this.snapshot.mac ?? DEFAULT_ADDRESS;
   }
 
@@ -232,6 +266,14 @@ export class ProgramRunner {
   /** Where the program is, as plain data: what a worker sends back, so Bench knows when it's next due. */
   state(): RunnerState {
     return { until: this.session.waiting?.until, stage: this.stage, lastLoop: this.lastLoop, failed: this.failure !== undefined };
+  }
+
+  /**
+   * Runs a log of turns through this program, from where it is (a fresh one: from the top), throwing away what it
+   * does: how a rewind brings a program back to a turn it was at before (see recorded.ts).
+   */
+  replay(log: readonly Logged[]): Promise<Replayed> {
+    return replayInto(this, log, () => this.state());
   }
 
   /** The program's mistake or crash, once it's had one: it doesn't run again. */

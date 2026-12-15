@@ -3,13 +3,13 @@
  * there is one), what happens over time recorded, and a fresh reading of everything for whoever's drawing it.
  */
 import { electricalNets } from '../layout/copper';
-import { Circuit, DEFAULTS, TICK, type Air, type Esp32Model, type Part, type ServoModel } from '@bench/engine';
+import { capture, Circuit, DEFAULTS, enginePolicy, restore, TICK, type Air, type Esp32Model, type Part, type Policy, type Saved, type ServoModel } from '@bench/engine';
 import { type Board } from '../builder/board';
 import { ESP32_GPIOS } from '../kinds/esp32/board';
 import { flowSpeed } from '../flow';
 import { PLAIN, type ReadContext } from '../kinds/kind';
 import { LiveBoard, type CodeFor, type LivePart, type LiveWire } from './live';
-import { Programs, type ProgramFor, type ProgramHost } from './programs';
+import { Programs, type ProgramFor, type ProgramHost, type ProgramsSaved } from './programs';
 import type { BoardSnapshot, MeterReadout, PartReading, ServoSignal, Trace, WireReading, You } from './readings';
 import { makeAir, radioUnwritten, reachOf, YOU_AT_FIRST, YOU_LIMITS } from './air';
 import { boardHeat, type BoardHeat } from './heat';
@@ -40,6 +40,29 @@ const EMPTY: BoardSnapshot = {
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** How the board's objects are saved for a rewind: the engine's way, and the car's plan, which is the board's, kept. */
+const boardPolicy: Policy = (owner, key) => (owner instanceof CarLink && key === 'planned' ? 'reference' : enginePolicy(owner, key));
+
+/** Everything on the board at one moment, as save() took it: give it to restore() to go back there. */
+export interface Checkpoint {
+  /** The circuit's time then, s. */
+  readonly time: number;
+  readonly saved: Saved;
+  /** The memos that go back their own way (KindModel.rewind), and what each kept. */
+  readonly memos: readonly { readonly memo: unknown; readonly restore: (memo: unknown, saved: unknown, time: number) => void; readonly saved: unknown }[];
+  readonly programs: ProgramsSaved;
+  /** What the board's own records held then: kept by reference, since each is made afresh, never changed. */
+  readonly records: {
+    readonly quietSince: number | undefined;
+    readonly readoutAt: number;
+    readonly readout: MeterReadout | undefined;
+    readonly heat: BoardHeat | undefined;
+    readonly averages: Map<Part, number>;
+    readonly snapshot: BoardSnapshot;
+    readonly stepError: string | undefined;
+  };
 }
 
 /** The most circuit time a slow program can leave owing: past this, the board just runs behind real time. */
@@ -340,6 +363,74 @@ export class BoardSim {
     if (!live?.kind.tilt?.(live.part, x, y)) return;
     this.circuit.changed();
     this.step(0);
+  }
+
+  /**
+   * Everything on the board as it is now, to come back to with restore(): the circuit and every part in it, the car,
+   * the air, each chip (its pins, what it's printed, its radio) and where its program is, and the board's own records.
+   * The circuit's solver starts afresh from here, as it will after a restore, so time run on from here goes the same
+   * way both times, to the last digit. Take it between steps, not while the board is catching up on a program.
+   * Given the checkpoint before (`previous`), what hasn't changed since is shared with it, not kept again.
+   */
+  save(previous?: Checkpoint): Checkpoint {
+    this.circuit.forgetSolver();
+    const whole: object[] = [];
+    const memos: Checkpoint['memos'][number][] = [];
+    for (const live of this.live.parts.values()) {
+      const memo = live.memo;
+      if (typeof memo !== 'object' || memo === null) continue;
+      const rewind = live.kind.rewind;
+      if (rewind) {
+        memos.push({
+          memo,
+          restore: (back, saved, time) => {
+            rewind.restore(back, saved, time);
+          },
+          saved: rewind.save(memo),
+        });
+      }
+      else whole.push(memo);
+    }
+    return {
+      time: this.circuit.time,
+      saved: capture([this.circuit, ...this.programs.rewindRoots, this.car, this.air, this.flows, ...whole], boardPolicy, previous?.saved),
+      memos,
+      programs: this.programs.save(),
+      records: {
+        quietSince: this.quietSince,
+        readoutAt: this.readoutAt,
+        readout: this.readout,
+        heat: this.heat,
+        averages: this.averages,
+        snapshot: this.snapshot,
+        stepError: this.stepError,
+      },
+    };
+  }
+
+  /**
+   * Puts the board back as `checkpoint` had it, in the same objects: time goes back to then. Each chip's program is
+   * started afresh and given its turns up to then again, so it's back where it was. Resolves with the chips whose
+   * program did something different that second time (it isn't the same program run), once everything's back.
+   * Only for the board as it was saved: the same parts and wires (a rewind starts again after any change to them).
+   */
+  async restore(checkpoint: Checkpoint): Promise<string[]> {
+    await this.draining;
+    this.backlog = 0;
+    restore(checkpoint.saved);
+    for (const { memo, restore: back, saved } of checkpoint.memos) back(memo, saved, checkpoint.time);
+    this.circuit.forgetSolver();
+    const { records } = checkpoint;
+    this.quietSince = records.quietSince;
+    this.readoutAt = records.readoutAt;
+    this.readout = records.readout;
+    this.heat = records.heat;
+    this.averages = records.averages;
+    this.stepError = records.stepError;
+    const diverged = await this.programs.restore(checkpoint.programs);
+    this.snapshot = records.snapshot;
+    this.notify();
+    return diverged;
   }
 
   /** Swaps a burnt part for a fresh one of the same kind and value. */

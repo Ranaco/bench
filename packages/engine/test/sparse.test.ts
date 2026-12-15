@@ -394,13 +394,14 @@ describe('A circuit', () => {
     odd.siemens = -(1e-12 + 1e-3);
     expect(() => c.step(0.01)).toThrow(SingularMatrix);
     // The solver ran its order on those numbers, and spoilt what it held of the last good solve: asked for a
-    // resistance it hasn't worked out yet, it eliminates that solve's equations once more.
+    // resistance it hasn't worked out yet, that solve's equations are eliminated once more, in a solver of their own,
+    // so the circuit's solver is left as it was (a rewind relies on that: rewind/state.ts).
     const { chosen, reused } = c.solverReport();
     expect(c.resistanceBetween(top, mid) / before).toBeCloseTo(1, 9);
-    expect(c.solverReport().chosen + c.solverReport().reused).toBe(chosen + reused + 1);
+    expect(c.solverReport().chosen + c.solverReport().reused).toBe(chosen + reused);
     // One it has is simply given again.
     expect(c.resistanceBetween(mid, GROUND)).toBe(before);
-    expect(c.solverReport().chosen + c.solverReport().reused).toBe(chosen + reused + 1);
+    expect(c.solverReport().chosen + c.solverReport().reused).toBe(chosen + reused);
     odd.siemens = 0;
     c.step(0.01);
     expect(c.voltage(mid)).toBeCloseTo(6, 3);

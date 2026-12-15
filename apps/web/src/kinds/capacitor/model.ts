@@ -1,6 +1,6 @@
 import { UVR_25V, type ElectrolyticModel, type ElectrolyticSpec } from '@bench/engine';
 import type { Trace } from '../../sim/readings';
-import { defineKind, type Props } from '../kind';
+import { cutBack, defineKind, type Props } from '../kind';
 
 /** The capacitors on offer, µF: the Nichicon UVR 25 V ones, from small to large. */
 export const CAPACITOR_VALUES = [220, 330, 470, 1000, 2200] as const;
@@ -63,6 +63,13 @@ export const capacitor = defineKind<ElectrolyticModel, { times: number[]; volts:
     record(memo, c.time, part.held, TRACE_SECONDS);
   },
   trace: (memo) => memo,
+  // Its trace is cut back when time goes back: what's before then is as it was.
+  rewind: {
+    save: () => undefined,
+    restore: (memo, _saved, time) => {
+      cutBack(memo, time);
+    },
+  },
   // What it takes goes into its charge, and comes back out: none of that is heat. Its leak is: the little current
   // that gets through it for as long as it's charged, the most its datasheet allows.
   heat: ({ part }, { volts }) => {

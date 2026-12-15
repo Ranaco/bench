@@ -2,7 +2,7 @@
  * The programs running on the board's ESP32s, one per chip: starting one when a chip arrives, stopping it when the
  * chip goes, and the Inspector's multimeter-style readout of each chip's pins.
  */
-import { Machine, Machines, type Air, type Averages, type Circuit, type Esp32Model, type ModuleSource, type ProgramTransport, type Unwritten } from '@bench/engine';
+import { Machine, Machines, RecordedProgram, type Air, type Averages, type Circuit, type Esp32Model, type ModuleSource, type Replayable, type Unwritten } from '@bench/engine';
 import { ESP32_ADC } from '../kinds/esp32/board';
 import type { ChipProgram } from '../kinds/kind';
 import type { ChipPin, ChipReadout, ProgramReading, RadioReading, ReadoutPin } from './readings';
@@ -11,10 +11,13 @@ import type { ChipPin, ChipReadout, ProgramReading, RadioReading, ReadoutPin } f
  * How Bench runs a chip's program: given the chip, its part's id and its program's code, where the program runs (a
  * worker, or for tests, right here).
  */
-export type ProgramHost = (chip: Esp32Model, id: string, program: ModuleSource) => ProgramTransport & { stop?(): void };
+export type ProgramHost = (chip: Esp32Model, id: string, program: ModuleSource) => Replayable;
 
 /** Each chip's program, as code, by the chip's part id. */
 export type ProgramFor = (id: string) => ModuleSource;
+
+/** Each chip's program's place, as save() took it: by the chip's part id, its run and how many turns into it. */
+export type ProgramsSaved = ReadonlyMap<string, { readonly transport: RecordedProgram; readonly position: number }>;
 
 /** What a chip runs when nothing says otherwise: a program that does nothing. */
 const NOTHING: ProgramFor = (id) => ({ text: 'export function loop(): void {}', file: `${id}.ts` });
@@ -28,8 +31,8 @@ interface Running {
   readonly id: string;
   readonly chip: Esp32Model;
   machine: Machine;
-  /** Where the program runs now: a reset swaps in a fresh one. */
-  transport: ReturnType<ProgramHost>;
+  /** Where the program runs now, written down turn by turn (so a rewind can bring it back): a reset swaps in a fresh run. */
+  transport: RecordedProgram;
   /** The program's code it was started with. */
   readonly text: string;
   /**
@@ -74,11 +77,12 @@ export class Programs {
     for (const [id, chip] of chips) {
       if (this.running.has(id)) continue;
       const program = this.programFor(id);
-      const transport = host(chip, id, program);
+      const start = () => host(chip, id, program);
+      const transport = new RecordedProgram(start);
       // After a reset (a brownout), the same program from the top: a fresh run, its variables new again.
       const restart = () => {
-        run.transport.stop?.();
-        run.transport = host(chip, id, program);
+        run.transport.stop();
+        run.transport = new RecordedProgram(start);
         return run.transport;
       };
       const run: Running = { id, chip, machine: new Machine(this.circuit, chip, transport, ESP32_ADC, restart), transport, text: program.text, last: undefined };
@@ -100,9 +104,37 @@ export class Programs {
   private stop(id: string): void {
     const run = this.running.get(id);
     if (!run) return;
-    run.transport.stop?.();
+    run.transport.stop();
     this.machines.delete(run.machine);
     this.running.delete(id);
+  }
+
+  /** What a rewind saves of the programs besides their machines (see save()): the machines themselves, to walk. */
+  get rewindRoots(): readonly object[] {
+    return [this.machines];
+  }
+
+  /** Where each chip's program is: which run, and how many turns into it. */
+  save(): ProgramsSaved {
+    const saved = new Map<string, { readonly transport: RecordedProgram; readonly position: number }>();
+    for (const [id, run] of this.running) saved.set(id, { transport: run.transport, position: run.transport.log.position });
+    return saved;
+  }
+
+  /**
+   * Puts each chip's program back where `saved` had it: its run started afresh, and that many of its turns given to
+   * it again. Resolves with the chips whose program didn't do the same thing again.
+   */
+  async restore(saved: ProgramsSaved): Promise<string[]> {
+    const diverged: string[] = [];
+    // One after another: programs on this thread (the tests') share one set of Arduino functions.
+    for (const [id, { transport, position }] of saved) {
+      const run = this.running.get(id);
+      if (!run) continue;
+      run.transport = transport;
+      if ((await transport.rebuild(position)) !== undefined) diverged.push(id);
+    }
+    return diverged;
   }
 
   /** The air the chips' messages go through. */

@@ -82,7 +82,10 @@ export { BROWNOUT_MESSAGE, Machine, type Averages, type FloatingRead, type PinAv
 export { Air, FADING_DB, NEAREST, type Antenna, type Hearing, type Places } from './program/air';
 export { addressFor, BROADCAST } from './program/address';
 export { Machines } from './program/machines';
-export { FRESH, isDue, ProgramRunner, type Delivery, type Program, type RadioWrites, type RunnerState, type Snapshot, type Writes } from './program/runner';
+export { FRESH, isDue, ProgramRunner, type Delivery, type Program, type RadioWrites, type RunnerState, type Seen, type Snapshot, type Writes } from './program/runner';
+export { cutDown, hashWrites, RecordedProgram, replayInto, RunLog, turnOf, type Logged, type Replayable, type Replayed } from './program/recorded';
+export { capture, restore, sizeOf, type Keeping, type Policy, type Saved } from './rewind/state';
+export { enginePolicy } from './rewind/policy';
 export { ProgramMistake } from './program/arduino';
 export * as arduino from './program/arduino';
 export * as yourProgram from './lesson-6-microcontroller/program';

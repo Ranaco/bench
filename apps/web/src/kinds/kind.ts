@@ -103,6 +103,12 @@ export interface KindModel<P extends Part = Part, M = unknown> {
   tilt?(part: P, x: number, y: number): boolean;
   /** A record over time the Graph can draw, from a part's memo: a capacitor's voltage, or one ESP32 pin's (`key`). */
   trace?(memo: M, key: string | undefined): Trace | undefined;
+  /**
+   * How its memo goes back in time (sim.ts, save and restore): for a memo with long records over time, which are cut
+   * back to the moment time goes back to instead of being copied every time the board is saved. Left out: the memo
+   * is saved whole.
+   */
+  rewind?: Rewinding<M>;
   /** A power source: whether it's supplying current right now. */
   supplies?(ctx: ReadContext<P, M>): boolean;
   /**
@@ -113,6 +119,20 @@ export interface KindModel<P extends Part = Part, M = unknown> {
   heat?(ctx: PartContext<P, M>, window: HeatWindow): KindHeat;
   /** The ground symbol: voltages are measured from it while it's wired in. */
   readonly grounds?: boolean;
+}
+
+/** How a kind's memo goes back in time (KindModel.rewind): what's kept of it now, and putting it back to `time`. */
+export interface Rewinding<M> {
+  save(memo: M): unknown;
+  restore(memo: M, saved: unknown, time: number): void;
+}
+
+/** Cuts a record over time back to `time`: what came after hasn't happened yet. */
+export function cutBack(trace: { times: number[]; volts: number[] }, time: number): void {
+  const after = trace.times.findIndex((t) => t > time);
+  if (after === -1) return;
+  trace.times.length = after;
+  trace.volts.length = after;
 }
 
 /** Declares a kind. Its part and record types are its own business: the registry holds every kind alike. */
