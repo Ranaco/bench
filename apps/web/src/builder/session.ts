@@ -12,6 +12,7 @@ import {
   type BendView,
   type Board,
   type PartKind,
+  type PlacedPart,
   type Landing,
   type Rotation,
 } from './board';
@@ -21,6 +22,7 @@ import { freeSpot } from './route';
 import { afterSplits, METER_START, type MeterMode, type MeterState, type ProbeTarget, type Tool } from './meter';
 import { loadBoard, saveBoard } from './save';
 import { all, isEmpty, NOTHING, only, prune, type Selection } from './selection';
+import { NOT_WORKING, onBoard, takeUp, type Work, type Working } from './working';
 import { BoardSim } from '../sim';
 import type { ModuleSource } from '@bench/engine';
 import type { CodeFor } from '../sim';
@@ -68,6 +70,13 @@ export interface Session {
   readonly boards: readonly BoardKind[];
   readonly selection: Selection;
   readonly select: (selection: Selection) => void;
+  /**
+   * What you're working on: the ESP32 whose program the Code window and the Serial Monitor show, and the part whose
+   * source the Code window shows. What you last asked for, whatever is picked on the board since (working.ts).
+   */
+  readonly working: { readonly chip: PlacedPart | undefined; readonly part: PlacedPart | undefined };
+  /** Takes a part up to work on, for its program or its source: Edit program, Edit source, a window's own tabs. */
+  readonly workOn: (id: string, as: Work) => void;
   /** A part being carried in from the parts box, drawn where it would land. */
   readonly ghost: { readonly kind: PartKind; readonly at: Point } | undefined;
   readonly canvas: RefObject<CanvasApi | null>;
@@ -319,6 +328,8 @@ export function useSessionState(source: SessionSource, parts: readonly PartKind[
   }, [sim, programFor]);
   const [picked, select] = useState<Selection>(NOTHING);
   const selection = prune(board, picked); // undo can take selected things away
+  // What you're working on (working.ts): changed by asking, never by what's picked.
+  const [working, keep] = useState<Working>(NOT_WORKING);
   const [ghost, setGhost] = useState<Session['ghost']>(undefined);
   const [canPaste, setCanPaste] = useState(clipboard !== undefined);
   const [meter, setMeter] = useState<MeterState>(METER_START);
@@ -540,6 +551,10 @@ export function useSessionState(source: SessionSource, parts: readonly PartKind[
     boards,
     selection,
     select,
+    working: onBoard(working, board),
+    workOn: (id, as) => {
+      keep((now) => takeUp(now, board, id, as));
+    },
     ghost,
     canvas,
     history: history.store,

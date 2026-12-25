@@ -9,6 +9,7 @@ import 'monaco-editor/editor/editor.main';
 import { ModuleKind, ModuleResolutionKind, ScriptTarget, typescriptDefaults } from 'monaco-editor/languages/features/typescript/register';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import { completions } from './completions';
+import { reopen, type Reopened } from './unsaved';
 // Monaco's TypeScript worker, asking for what it leaves out: names not imported yet, and their imports.
 import TsWorker from './ts.worker?worker';
 
@@ -87,16 +88,52 @@ function shimAround(path: string): void {
   typescriptDefaults.addExtraLib("export * from 'bench/arduino';\n", `${base}program/arduino.ts`);
 }
 
-/** The model for a file: one per path, so moving between tabs keeps undo history and the cursor. */
+/** What each file is taken to hold, by its path: an editor's text that differs from it has changes not saved. */
+const savedText = new Map<string, string>();
+
+const uriOf = (path: string) => monaco.Uri.parse(`${ROOT}home/${path}`);
+
+/** What the editor for `path` would open with, the file holding `text` now (unsaved.ts). Changes nothing. */
+export function opening(path: string, text: string): Reopened {
+  return reopen(monaco.editor.getModel(uriOf(path))?.getValue(), savedText.get(path), text);
+}
+
+/**
+ * The model for a file: one per path, kept when its editor goes, so coming back to a file finds its undo history, its
+ * cursor, and whatever you'd typed and not saved (`opening` says what it opens with).
+ */
 export function modelFor(path: string, text: string): monaco.editor.ITextModel {
   shimAround(path);
-  const uri = monaco.Uri.parse(`${ROOT}home/${path}`);
+  const uri = uriOf(path);
+  const opened = opening(path, text);
+  savedText.set(path, opened.saved);
   const existing = monaco.editor.getModel(uri);
-  if (existing) {
-    if (existing.getValue() !== text) existing.setValue(text);
-    return existing;
-  }
-  return monaco.editor.createModel(text, 'typescript', uri);
+  if (!existing) return monaco.editor.createModel(opened.text, 'typescript', uri);
+  if (existing.getValue() !== opened.text) existing.setValue(opened.text);
+  return existing;
+}
+
+/** What the file at `path` is taken to hold: what its editor's text is compared with, to say "not saved". */
+export const savedAt = (path: string): string | undefined => savedText.get(path);
+
+/** The file at `path` holds `text` now: saved from here, or read in from disk. */
+export function markSaved(path: string, text: string): void {
+  savedText.set(path, text);
+}
+
+/**
+ * The file at `path` is gone, on purpose (a project's copy of a part, deleted to go back to the base): what was typed
+ * in it and not saved goes with it, so whatever opens at that path next opens as it's written.
+ */
+export function forget(path: string): void {
+  savedText.delete(path);
+}
+
+/** Whether the file at `path` has changes typed here and not saved, whether or not its editor is showing. */
+export function hasUnsaved(path: string): boolean {
+  const saved = savedText.get(path);
+  const kept = monaco.editor.getModel(uriOf(path))?.getValue();
+  return saved !== undefined && kept !== undefined && kept !== saved;
 }
 
 export { monaco };

@@ -5333,6 +5333,17 @@ a.lesson-card:active {
   color: var(--text);
 }
 
+/* A chip's tab with changes typed and not saved: a dot after its name. */
+.code-tab-unsaved {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+}
+
 .code-what {
   margin: 0;
   font-size: 13px;
@@ -5363,6 +5374,22 @@ a.lesson-card:active {
 /* From a chip's source back to its program: at the end of the tabs, apart from them. */
 .code-tabs .code-switch {
   margin-left: auto;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+/* What's open, and beside it the offer to show the part that's picked instead: on the title's own lines, so picking a
+   part doesn't move the editor. */
+.code-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.code-title .code-what {
+  min-width: 0;
+}
+.code-title .code-switch {
+  flex: none;
   padding: 4px 10px;
   font-size: 13px;
 }

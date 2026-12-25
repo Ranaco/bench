@@ -18,6 +18,8 @@ import { jointsShown, takesSolder, unsoldered } from '../layout/solder';
 import { kindInfo } from '../layout/boards';
 import { hasTwoEnds } from '../builder/ends';
 import { only as onlyOne, size } from '../builder/selection';
+import { chipsOn } from '../builder/working';
+import { ChipTabs } from '../components/ChipTabs';
 import { ProjectList } from '../builder/ProjectList';
 import { valueText } from '../builder/partSearch';
 import { recentParts } from '../builder/recentParts';
@@ -83,7 +85,8 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
   const [standing, setStanding] = useState<ReadonlySet<string>>(() => new Set());
   const show = useShowWindow();
   const hasCode = useCode() !== undefined;
-  const showCode = (what: CodeView) => {
+  const showCode = (what: CodeView, part: string) => {
+    session.workOn(part, what.view);
     askFor(what);
     show('code');
   };
@@ -460,13 +463,13 @@ export function BoardWindow({ shown = true }: { readonly shown?: boolean }) {
 
 /**
  * What a right-click offers: on empty board, parts to add there; on parts and wires, what to do with the selection.
- * `showCode` opens the Code window, where there's code to edit.
+ * `showCode` opens the Code window, where there's code to edit, on the part it's asked for.
  */
 function menuEntries(
   session: Session,
   target: MenuTarget,
   at: Point,
-  showCode: ((what: CodeView) => void) | undefined,
+  showCode: ((what: CodeView, part: string) => void) | undefined,
   /** Which drawing of the board the menu was opened on: a wire's bends are its own in each. */
   seen: BendView,
   /** Looks closer at a part (Focus). */
@@ -607,7 +610,7 @@ function menuEntries(
       entries.push({
         label: 'Edit program',
         onSelect: () => {
-          showCode({ view: 'program' });
+          showCode({ view: 'program' }, only.id);
         },
       });
     }
@@ -615,7 +618,7 @@ function menuEntries(
       {
         label: 'Edit source',
         onSelect: () => {
-          showCode({ view: 'source' });
+          showCode({ view: 'source' }, only.id);
         },
       },
       'separator',
@@ -706,7 +709,8 @@ export function InspectorWindow() {
         onShow3d={() => {
           show('view3d');
         }}
-        onShowCode={(what) => {
+        onShowCode={(what, part) => {
+          s.workOn(part, what.view);
           askFor(what);
           show('code');
         }}
@@ -726,18 +730,20 @@ const floatingPins = (reads: readonly { readonly pin: number }[]) => [...new Set
 
 /**
  * The Serial Monitor: what the ESP32's program prints with Serial.println(), newest at the bottom, and whether it's
- * running, waiting for your pin model, or stopped (and why).
+ * running, waiting for your pin model, or stopped (and why). With more than one ESP32 on the board it shows the one
+ * you're working on (builder/working.ts), whatever is picked on the board: a thumbstick pushed with the arrow keys
+ * (nothing picked) still prints here. Its tabs go to another chip's, and take the Code window along.
  */
 export function SerialWindow() {
-  const { sim, board, selection, select } = useSession();
+  const { sim, board, working, workOn } = useSession();
   const code = useCode();
   const show = useShowWindow();
   const snapshot = useSyncExternalStore(sim.subscribe, sim.getSnapshot);
-  // Each ESP32 prints on its own: the one selected, or the first.
-  const chips = Object.keys(snapshot.programs);
-  const shownId = chips.find((id) => selection.parts.includes(id)) ?? chips.at(0);
-  const program = shownId === undefined ? undefined : snapshot.programs[shownId];
-  const chipLabel = chips.length > 1 ? board.parts.find((p) => p.id === shownId)?.label : undefined;
+  // Each ESP32 prints on its own: the one being worked on (the first, until one has been asked for).
+  const chips = chipsOn(board).filter((chip) => Object.hasOwn(snapshot.programs, chip.id));
+  const shown = chips.find((chip) => chip.id === working.chip?.id) ?? chips.at(0);
+  const program = shown === undefined ? undefined : snapshot.programs[shown.id];
+  const chipLabel = chips.length > 1 ? shown?.label : undefined;
   const log = useRef<HTMLPreElement>(null);
   const serial = program?.serial;
   // Each new line scrolls it to the bottom, where the newest is.
@@ -755,6 +761,14 @@ export function SerialWindow() {
   const floating = floatingPins(program.floating);
   return (
     <div className="pane serial-pane">
+      <ChipTabs
+        chips={chips}
+        shown={program.chip}
+        label="Serial Monitors"
+        onPick={(id) => {
+          workOn(id, 'program');
+        }}
+      />
       <div className="serial-head">
         <p className={program.failure ? 'serial-status stopped' : 'serial-status'}>
           {chipLabel !== undefined && <strong>{`${chipLabel}: `}</strong>}
@@ -769,7 +783,8 @@ export function SerialWindow() {
             type="button"
             className="ghost"
             onClick={() => {
-              select(onlyOne('part', program.chip));
+              // Its program, without picking the chip on the board: what's picked there stays picked.
+              workOn(program.chip, 'program');
               askFor({ view: 'program' });
               show('code');
             }}
@@ -1073,7 +1088,7 @@ function PaceNote({ sim }: { readonly sim: BoardSim }) {
 /** A card over the board when something needs you: a part model to write, or a circuit that won't settle. */
 function StatusCard({ sim }: { readonly sim: BoardSim }) {
   const snapshot = useSyncExternalStore(sim.subscribe, sim.getSnapshot);
-  const { board, select } = useSession();
+  const { board, select, workOn } = useSession();
   const code = useCode();
   const show = useShowWindow();
   const [folded, setFolded] = useState(false);
@@ -1114,7 +1129,10 @@ function StatusCard({ sim }: { readonly sim: BoardSim }) {
                 home={code?.store.home}
                 onOpen={() => {
                   const part = board.parts.find((p) => p.label === missing.part);
-                  if (part) select(onlyOne('part', part.id));
+                  if (part) {
+                    select(onlyOne('part', part.id));
+                    workOn(part.id, 'source');
+                  }
                   askFor({ view: 'source', module: moduleOf(missing.file) });
                   show('code');
                 }}

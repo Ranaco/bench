@@ -3,18 +3,24 @@
  * edited in a project is that project's own copy. The base, what every other project runs, is changed where it's
  * written: Bench's default in Bench's code, the part a lesson has you write in that lesson. Loaded only when the
  * window first opens: the editor is big.
+ *
+ * What it shows is what you asked for (builder/working.ts), not whatever is picked on the board: your program stays
+ * up while you push a thumbstick, flip a switch or pick nothing. Picking a part only gets an offer to show its source.
+ * And what you've typed and not saved is kept while the editor shows something else (unsaved.ts).
  */
 import type { ModuleId } from '@bench/engine';
 import { initVimMode } from 'monaco-vim';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { partTitle, type PlacedPart } from '../builder/board';
 import { CATALOG } from '../builder/catalog';
 import { useSession } from '../builder/session';
+import { chipsOn, hasSource, offered, pickedAlone } from '../builder/working';
+import { ChipTabs } from '../components/ChipTabs';
 import { lessonById } from '../lessons/lessons';
 import { defaultText, portable, removeSource } from './actions';
 import { useAsked, type CodeView } from './asked';
 import { useCode } from './context';
-import { modelFor, monaco } from './monaco';
+import { forget, hasUnsaved, markSaved, modelFor, monaco, opening, savedAt } from './monaco';
 import { vimKeys } from './prefs';
 import { projectCodeFile, type Chosen } from './resolve';
 import { DEFAULT_FILES, isLessonModule, LESSON_MODULES } from './sources';
@@ -53,7 +59,7 @@ interface Opened {
 }
 
 export default function CodeWindow() {
-  const { board, selection } = useSession();
+  const { working, workOn } = useSession();
   const code = useCode();
   // Whatever opened the window ("Edit program", "Edit source") says what to show, over what was shown before.
   const asked = useAsked();
@@ -65,62 +71,72 @@ export default function CodeWindow() {
     setView(asked.view);
     setPicked(asked.view === 'source' ? asked.module : undefined);
   }
-  const partId = selection.parts.length === 1 ? selection.parts[0] : undefined;
-  const part = board.parts.find((p) => p.id === partId);
+  // The chip whose program is open, or the part whose source is: what was asked for, whatever's picked since.
+  const part = view === 'program' ? working.chip : working.part;
   const modules = part ? CATALOG[part.kind].modules : [];
   const module = picked !== undefined && modules.includes(picked) ? picked : modules.at(0);
+  /** Goes to a part's source: asked for from here, as Edit source asks from the Inspector. */
+  const showSource = (id: string) => {
+    workOn(id, 'source');
+    setView('source');
+  };
 
   if (!code) return <div className="pane pane-scroll"><p className="pane-note">Code isn’t available here.</p></div>;
-  if (!part || module === undefined) return <PickPart part={part} view={view} />;
-  if (view === 'program' && part.kind === 'esp32') return <ProgramView code={code} chip={part} />;
-  if (view === 'program') {
-    return (
-      <div className="pane pane-scroll">
-        <p className="pane-note">{`${partTitle(part)} has no program: only an ESP32 runs one. What it does is its source.`}</p>
-        <div className="code-actions">
-          <button type="button" className="ghost" onClick={() => { setView('source'); }}>
-            Edit source
-          </button>
-        </div>
-      </div>
-    );
-  }
+  if (!part || module === undefined) return <PickPart view={view} onSource={showSource} />;
+  if (view === 'program') return <ProgramView code={code} chip={part} onSource={showSource} />;
   return (
     <SourceView
       code={code}
       part={part}
       module={module}
       onPick={setPicked}
+      onSource={showSource}
       onProgram={() => {
+        workOn(part.id, 'program');
         setView('program');
       }}
     />
   );
 }
 
-/** Nothing (or wiring) selected: the parts that have what this view shows, to pick one. */
-function PickPart({ part, view }: { readonly part: PlacedPart | undefined; readonly view: CodeView['view'] }) {
-  const { board, select } = useSession();
-  const shown = board.parts.filter((p) => (view === 'program' ? p.kind === 'esp32' : CATALOG[p.kind].modules.length > 0));
-  const note = part
-    ? `${partTitle(part)} is wiring: it has no code.`
-    : view === 'program'
-      ? shown.length > 0
-        ? 'Pick an ESP32 to edit its program:'
-        : 'Put an ESP32 on the board: its program is yours to write.'
-      : 'Pick a part to see its source:';
+/**
+ * Nothing to show yet: no ESP32 on the board for the program view, no part's source asked for in the source view.
+ * Says what would put something here, and for a part picked on the board, what there is of it to see.
+ */
+function PickPart({ view, onSource }: { readonly view: CodeView['view']; readonly onSource: (id: string) => void }) {
+  const { board, selection, select } = useSession();
+  const picked = board.parts.find((p) => p.id === pickedAlone(selection));
+  const withSource = board.parts.filter(hasSource);
   return (
     <div className="pane pane-scroll">
-      <p className="pane-note">{note}</p>
-      {!part && shown.length > 0 && (
+      {picked && !hasSource(picked) && <p className="pane-note">{`${partTitle(picked)} is wiring: it has no code.`}</p>}
+      {view === 'program' && picked && hasSource(picked) && (
+        <>
+          <p className="pane-note">{`${partTitle(picked)} has no program: only an ESP32 runs one. What it does is its source.`}</p>
+          <div className="code-actions">
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                onSource(picked.id);
+              }}
+            >
+              Edit source
+            </button>
+          </div>
+        </>
+      )}
+      <p className="pane-note">{view === 'program' ? 'Put an ESP32 on the board: its program is yours to write.' : 'Pick a part to see its source:'}</p>
+      {view === 'source' && withSource.length > 0 && (
         <ul className="code-parts">
-          {shown.map((p) => (
+          {withSource.map((p) => (
             <li key={p.id}>
               <button
                 type="button"
                 className="ghost"
                 onClick={() => {
                   select({ parts: [p.id], wires: [], boards: [] });
+                  onSource(p.id);
                 }}
               >
                 <strong>{partTitle(p)}</strong> {CATALOG[p.kind].name}
@@ -133,17 +149,57 @@ function PickPart({ part, view }: { readonly part: PlacedPart | undefined; reado
   );
 }
 
-/** An ESP32's program: each chip has its own. */
-function ProgramView({ code, chip }: { readonly code: BoardCode; readonly chip: PlacedPart }) {
+/**
+ * The part picked on the board, offered: the window stays on what you asked for, so going to what you've just picked
+ * is a button here, beside the title (on its line: picking and unpicking mustn't move the editor up and down).
+ * Nothing when the picked part's source is the one open, or it's wiring.
+ */
+function ShowPicked({ open, onSource }: { readonly open: PlacedPart | undefined; readonly onSource: (id: string) => void }) {
+  const { board, selection } = useSession();
+  const part = offered(board, selection, open);
+  if (!part) return null;
+  return (
+    <button
+      type="button"
+      className="ghost code-switch"
+      onClick={() => {
+        onSource(part.id);
+      }}
+    >
+      {`Show ${partTitle(part)}’s source`}
+    </button>
+  );
+}
+
+/** An ESP32's program: each chip has its own, and a tab when the board has more than one. */
+function ProgramView({ code, chip, onSource }: { readonly code: BoardCode; readonly chip: PlacedPart; readonly onSource: (id: string) => void }) {
+  const { board, workOn } = useSession();
+  // Drawn again when the editor's text becomes saved or not, so the tabs' marks keep up.
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   const program = code.programFor(chip.id);
   const opened: Opened = { text: program.text, file: program.file, readOnly: false, what: `${partTitle(chip)}’s program` };
   return (
     <div className="pane code-pane">
-      <p className="code-what">
-        <strong>{partTitle(chip)}</strong>’s program
-        <span className="code-file">{program.file}</span>
-      </p>
-      <Editor key={program.file} opened={opened} onSaved={code.reload} />
+      <div className="code-head">
+        <ChipTabs
+          chips={chipsOn(board)}
+          shown={chip.id}
+          label="Programs"
+          onPick={(id) => {
+            workOn(id, 'program');
+          }}
+          unsaved={(one) => hasUnsaved(code.programFor(one.id).file)}
+        />
+        <div className="code-title">
+          <p className="code-what">
+            <strong>{partTitle(chip)}</strong>’s program
+            <span className="code-file">{program.file}</span>
+          </p>
+          {/* In the program view nothing's source is open: whatever is picked is offered. */}
+          <ShowPicked open={undefined} onSource={onSource} />
+        </div>
+      </div>
+      <Editor key={program.file} opened={opened} onSaved={code.reload} onUnsaved={redraw} />
     </div>
   );
 }
@@ -162,14 +218,17 @@ interface SourceViewProps {
   readonly part: PlacedPart;
   readonly module: ModuleId;
   readonly onPick: (module: ModuleId) => void;
+  /** Goes to this part's program (an ESP32's). */
   readonly onProgram: () => void;
+  /** Goes to another part's source. */
+  readonly onSource: (id: string) => void;
 }
 
 /**
  * A part's source, one module at a time (an ESP32 has two: the board, and one pin). In a project, saving keeps the
  * project's own copy; in a lesson, the part it has you write is your lesson file, and the rest are read-only.
  */
-function SourceView({ code, part, module, onPick, onProgram }: SourceViewProps) {
+function SourceView({ code, part, module, onPick, onProgram, onSource }: SourceViewProps) {
   const modules = CATALOG[part.kind].modules;
   const chosen = code.chosen(module);
   const base = describeBase(module, code.base(module));
@@ -227,18 +286,26 @@ function SourceView({ code, part, module, onPick, onProgram }: SourceViewProps) 
             )}
           </div>
         )}
-        <p className="code-what">
-          <strong>{partTitle(part)}</strong>
-          {` runs ${opened.what}`}
-          <span className="code-file">{own ? own.file : base.file}</span>
-        </p>
+        <div className="code-title">
+          <p className="code-what">
+            <strong>{partTitle(part)}</strong>
+            {` runs ${opened.what}`}
+            <span className="code-file">{own ? own.file : base.file}</span>
+          </p>
+          <ShowPicked open={part} onSource={onSource} />
+        </div>
         {note !== undefined && <p className="code-note">{note}</p>}
         {own && (
           <div className="code-actions">
             <RemoveButton
               label="Go back to the base"
               onRemove={() => {
-                run(removeSource(code.store, own.file));
+                // The copy goes, and with it whatever was typed in it and not saved: the base opens as it's written.
+                run(
+                  removeSource(code.store, own.file).then(() => {
+                    forget(own.file);
+                  }),
+                );
               }}
             />
           </div>
@@ -273,16 +340,32 @@ function RemoveButton({ label, onRemove }: { readonly label: string; readonly on
   );
 }
 
-/** The editor itself, for one file: Ctrl+S saves. A change on disk loads in, unless you have unsaved changes. */
-function Editor({ opened, onSaved }: { readonly opened: Opened; readonly onSaved: () => void }) {
+/**
+ * The editor itself, for one file: Ctrl+S saves. A change on disk loads in, unless you have unsaved changes. Its text
+ * outlives it: taken away (another chip's program shown instead) and brought back, it has what you'd typed, saved or
+ * not (unsaved.ts). `onUnsaved` is told whenever its text becomes saved or not.
+ */
+function Editor({ opened, onSaved, onUnsaved }: { readonly opened: Opened; readonly onSaved: () => void; readonly onUnsaved?: () => void }) {
   const code = useCode();
   const host = useRef<HTMLDivElement>(null);
   const status = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | undefined>(undefined);
-  const saved = useRef(opened.text);
-  const [dirty, setDirty] = useState(false);
-  const [changedOnDisk, setChangedOnDisk] = useState(false);
+  // Made once for this file (a different file is a different Editor, by its key), from the text it opened with: what
+  // comes after (a save, a reload of the board's code) mustn't pull it out from under your cursor.
+  const [start] = useState(opened);
+  const path = start.file ?? `defaults/${start.what}.ts`;
+  // What it opens with: the file, or what was typed here before and never saved.
+  const [dirty, setDirty] = useState(() => {
+    const found = opening(path, start.text);
+    return found.text !== found.saved;
+  });
+  const [changedOnDisk, setChangedOnDisk] = useState(() => opening(path, start.text).changedOnDisk);
   const [saving, setSaving] = useState(false);
+
+  // Said to the window when it changes: its tabs mark a chip whose program has changes not saved.
+  useEffect(() => {
+    onUnsaved?.();
+  }, [dirty, onUnsaved]);
 
   const save = () => {
     const file = opened.file;
@@ -292,8 +375,9 @@ function Editor({ opened, onSaved }: { readonly opened: Opened; readonly onSaved
     void code.store
       .write(file, text)
       .then(() => {
-        saved.current = text;
-        setDirty(false);
+        markSaved(path, text);
+        // Typed on while it was being written: that's not saved yet.
+        setDirty(editor.current !== undefined && editor.current.getValue() !== text);
         setChangedOnDisk(false);
         onSaved();
       })
@@ -306,9 +390,6 @@ function Editor({ opened, onSaved }: { readonly opened: Opened; readonly onSaved
     saveRef.current = save;
   });
 
-  // Made once for this file (a different file is a different Editor, by its key), from the text it opened with: what
-  // comes after (a save, a reload of the board's code) mustn't pull it out from under your cursor.
-  const first = useRef(opened);
   const { readOnly } = opened;
   useEffect(() => {
     editor.current?.updateOptions({ readOnly });
@@ -316,8 +397,7 @@ function Editor({ opened, onSaved }: { readonly opened: Opened; readonly onSaved
   useEffect(() => {
     const node = host.current;
     if (!node) return;
-    const start = first.current;
-    const model = modelFor(start.file ?? `defaults/${start.what}.ts`, start.text);
+    const model = modelFor(path, start.text);
     const made = monaco.editor.create(node, {
       model,
       theme: 'bench',
@@ -335,7 +415,7 @@ function Editor({ opened, onSaved }: { readonly opened: Opened; readonly onSaved
       saveRef.current();
     });
     const changed = made.onDidChangeModelContent(() => {
-      setDirty(made.getValue() !== saved.current);
+      setDirty(made.getValue() !== savedAt(path));
     });
     const vim = vimKeys() && status.current ? initVimMode(made, status.current) : undefined;
     return () => {
@@ -344,26 +424,32 @@ function Editor({ opened, onSaved }: { readonly opened: Opened; readonly onSaved
       made.dispose();
       editor.current = undefined;
     };
-  }, []);
+  }, [path, start]);
 
   // Saved somewhere else (your editor): load it in, or say so if you've changes of your own here.
   useEffect(() => {
     const file = opened.file;
     if (!code || file === undefined) return;
-    return code.store.onChange((path) => {
-      if (path !== file) return;
+    return code.store.onChange((changed) => {
+      if (changed !== file) return;
       void code.store.read(file).then((text) => {
-        if (text === undefined || text === editor.current?.getValue()) return;
-        if (editor.current?.getValue() === saved.current) {
-          saved.current = text;
-          editor.current.setValue(text);
+        const shown = editor.current?.getValue();
+        if (text === undefined || shown === undefined) return;
+        if (text === shown) {
+          // The file now holds just what's here: nothing left to save, nothing to choose between.
+          markSaved(path, text);
+          setDirty(false);
+          setChangedOnDisk(false);
+        } else if (shown === savedAt(path)) {
+          markSaved(path, text);
+          editor.current?.setValue(text);
           setDirty(false);
         } else {
           setChangedOnDisk(true);
         }
       });
     });
-  }, [code, opened.file]);
+  }, [code, opened.file, path]);
 
   return (
     <>
@@ -379,9 +465,10 @@ function Editor({ opened, onSaved }: { readonly opened: Opened; readonly onSaved
               onClick={() => {
                 const file = opened.file;
                 if (!code || file === undefined) return;
-                void code.store.read(file).then((text) => {
-                  if (text === undefined) return;
-                  saved.current = text;
+                void code.store.read(file).then((found) => {
+                  // A file that's gone since: what runs in its place (the window's own text for it).
+                  const text = found ?? opened.text;
+                  markSaved(path, text);
                   editor.current?.setValue(text);
                   setDirty(false);
                   setChangedOnDisk(false);
@@ -390,7 +477,19 @@ function Editor({ opened, onSaved }: { readonly opened: Opened; readonly onSaved
             >
               Load it
             </button>
-            <button type="button" className="ghost" onClick={() => { setChangedOnDisk(false); }}>
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                setChangedOnDisk(false);
+                // Yours is the one kept: the file as it is now is what it's unsaved against, so it isn't asked again.
+                const file = opened.file;
+                if (!code || file === undefined) return;
+                void code.store.read(file).then((text) => {
+                  if (text !== undefined) markSaved(path, text);
+                });
+              }}
+            >
               Keep mine
             </button>
           </span>

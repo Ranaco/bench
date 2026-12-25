@@ -42,8 +42,8 @@ interface InspectorProps {
   readonly onShowSpec: () => void;
   /** Brings up the 3D window. */
   readonly onShow3d: () => void;
-  /** Brings up the Code window: at an ESP32's program, or at a part's source. */
-  readonly onShowCode?: (what: CodeView) => void;
+  /** Brings up the Code window: at an ESP32's program, or at a part's source. `part` is the one it's asked for. */
+  readonly onShowCode?: (what: CodeView, part: string) => void;
 }
 
 /** A wire's resistance at room temperature, from its length, copper and its size: what the circuit uses for it. */
@@ -221,7 +221,7 @@ function PartInspector(
               type="button"
               className="ghost spec-link"
               onClick={() => {
-                props.onShowCode?.({ view: 'program' });
+                props.onShowCode?.({ view: 'program' }, part.id);
               }}
             >
               Edit program
@@ -232,7 +232,7 @@ function PartInspector(
               type="button"
               className="ghost spec-link"
               onClick={() => {
-                props.onShowCode?.({ view: 'source' });
+                props.onShowCode?.({ view: 'source' }, part.id);
               }}
             >
               Edit source

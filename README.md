@@ -242,8 +242,8 @@ Pop-out windows (a window in its own browser window, for a second screen) are no
   fully on.
 - **The ESP32** (an ESP32-DevKitC, a handful of its pins: 3V3, GND, GPIO 2, 4, 5, 18, 19, 21, 32, 33 and 34) runs
   its own program (the *Program* tab in the Code window), as soon as the pins' code is written. Each ESP32 on a board
-  runs a program of its own, in a worker of its own. What one prints goes to the **Serial Monitor** (the selected
-  ESP32's, or the first's),
+  runs a program of its own, in a worker of its own. What one prints goes to the **Serial Monitor** (the ESP32 you're
+  working on: the one whose tab or program you last opened, or the first until you open one),
   with a warning whenever it read a pin that could have gone either way. The Inspector shows each pin's mode, what it
   reads (HIGH, LOW or "?"), its voltage and current; an unconnected pin says so rather than show a voltage that means
   nothing. The **Graph** draws each wired pin's voltage over the last 5 s, with the band between the datasheet's HIGH
@@ -349,6 +349,14 @@ switch's contacts, the ESP32's own pins. Both open in the **Code** window, below
   is that project's own copy, for every part of that kind in it; every other project carries on with the base.
   *Go back to the base* deletes the copy. In a lesson, the part it has you write is your lesson file; the rest are
   read-only.
+- **They stay on what you asked for.** The Code window and the Serial Monitor change only when you ask: *Edit
+  program*, *Edit source*, or a tab. What's picked on the board doesn't move them, so the program you're writing and
+  what it prints stay in view while you push a thumbstick, flip a switch, read the other ESP32's pins in the
+  Inspector, or pick nothing at all (the arrow keys push a thumbstick only while nothing is picked). With more than
+  one ESP32 on the board, both windows have a tab for each, and a tab moves both. When a part is picked, the Code
+  window offers *Show R1's source* rather than going there by itself. What you've typed and not saved is kept while
+  the editor shows something else, the chip's tab marked with a dot, until you save it or load the file again
+  (`builder/working.ts`, `code/unsaved.ts`).
 
 To change a part in every project, change its base where it's written: the part a lesson has you write in that
 lesson's file, Bench's default in Bench's code.
@@ -637,7 +645,8 @@ apps/web          the bench: React + Vite
   src/projects    projects as folders
   src/files       your home folder, or this browser's storage
   src/builder     the board: its document (board.ts), the edits that take several steps (edits.ts), undo
-                  (history.ts), selection, editor and shared session, and what's open (seat.ts)
+                  (history.ts), selection, what you're working on (working.ts), editor and shared session, and what's
+                  open (seat.ts)
   src/layout      circuit boards at true size: breadboards, perfboards, stripboards, PCBs, a car's chassis, their
                   holes and copper, parts' footprints, mounting, solder, checks
   src/control     Claude's commands: read (parse.ts), found by label (address.ts), done (apply.ts), read back
