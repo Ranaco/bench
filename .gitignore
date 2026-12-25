@@ -1,0 +1,4 @@
+# Bench makes these in a home folder, with this computer's paths in them.
+/tsconfig.json
+/types.ts
+/thermal.ts
